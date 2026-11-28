@@ -69,6 +69,7 @@ import com.locnguyen.ecommerce.domains.returns.repository.ReturnDecisionReposito
 import com.locnguyen.ecommerce.domains.returns.enums.ReturnStatus;
 import com.locnguyen.ecommerce.domains.returns.service.OrderReturnService;
 import jakarta.persistence.EntityManager;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -137,6 +138,7 @@ class MockPaymentCommerceLifecycleIntegrationTest {
     @Autowired private PaymentService paymentService;
     @Autowired private MockMvc mockMvc;
     @Autowired private EntityManager entityManager;
+    @Autowired private JdbcClient jdbc;
     @Autowired private OrderItemRepository orderItemRepository;
     @Autowired private PromotionRepository promotionRepository;
     @Autowired private VoucherRepository voucherRepository;
@@ -146,6 +148,88 @@ class MockPaymentCommerceLifecycleIntegrationTest {
     @Autowired private ReturnRefundService returnRefundService;
     @Autowired private PaymentRefundService paymentRefundService;
     @Autowired private PaymentRefundRepository paymentRefundRepository;
+
+    private Voucher checkoutVoucher() {
+        return checkoutVoucher(new BigDecimal("1000"));
+    }
+
+    Voucher checkoutVoucher(BigDecimal amount) {
+        var promotion = new Promotion();
+        promotion.setName("Checkout confirmation fixture");
+        promotion.setDiscountType(DiscountType.FIXED_AMOUNT);
+        promotion.setDiscountValue(amount);
+        promotion.setStartDate(LocalDateTime.now().minusDays(1));
+        promotion.setEndDate(LocalDateTime.now().plusDays(1));
+        promotion.setActive(true);
+        promotion = promotionRepository.saveAndFlush(promotion);
+        var voucher = new Voucher();
+        voucher.setCode("CONFIRM-" + UUID.randomUUID());
+        voucher.setPromotion(promotion);
+        voucher.setStartDate(promotion.getStartDate());
+        voucher.setEndDate(promotion.getEndDate());
+        voucher.setUsageLimit(1);
+        voucher.setActive(true);
+        return voucherRepository.saveAndFlush(voucher);
+    }
+
+    @Test
+    void concurrentCheckoutReplaysOnceAndRejectsDifferentPayload() throws Exception {
+        var fixture = createFixture();
+        addProductToCart(fixture);
+        var request = new CreateOrderRequest();
+        request.setShippingAddressId(fixture.addressId());
+        request.setPaymentMethod(PaymentMethod.COD);
+        var key = UUID.randomUUID().toString();
+        var voucher = checkoutVoucher();
+        request.setVoucherCode(voucher.getCode());
+        var ready = new CountDownLatch(2);
+        var start = new CountDownLatch(1);
+        java.util.function.Supplier<OrderResponse> submit = () -> {
+            ready.countDown();
+            try {
+                if (!start.await(10, java.util.concurrent.TimeUnit.SECONDS)) {
+                    throw new IllegalStateException("Checkout start signal missed");
+                }
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException(ex);
+            }
+            try {
+                return orderService.createOrder(fixture.customer(), request, key);
+            } catch (AppException ex) {
+                assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.IDEMPOTENCY_REQUEST_IN_PROGRESS);
+                return null;
+            }
+        };
+        var first = CompletableFuture.supplyAsync(submit);
+        var second = CompletableFuture.supplyAsync(submit);
+        assertThat(ready.await(10, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+        start.countDown();
+        var firstResult = first.get(30, java.util.concurrent.TimeUnit.SECONDS);
+        var secondResult = second.get(30, java.util.concurrent.TimeUnit.SECONDS);
+        assertThat(firstResult != null || secondResult != null).isTrue();
+        var replay = orderService.createOrder(fixture.customer(), request, key);
+        if (firstResult != null) assertThat(firstResult.getId()).isEqualTo(replay.getId());
+        if (secondResult != null) assertThat(secondResult.getId()).isEqualTo(replay.getId());
+        assertThat(orderRepository.findByCustomerIdOrderByCreatedAtDesc(fixture.customer().getId(), PageRequest.of(0, 5)))
+                .hasSize(1);
+        assertThat(paymentRepository.findByOrderId(replay.getId())).isPresent();
+        assertThat(jdbc.sql("SELECT COUNT(*) FROM audit_logs WHERE entity_id = :code AND action = 'ORDER_CREATED'")
+                .param("code", replay.getOrderCode()).query(Integer.class).single()).isEqualTo(1);
+        assertInventory(fixture.inventoryId(), INITIAL_ON_HAND, ORDER_QUANTITY);
+        assertThat(voucherRepository.findById(voucher.getId()).orElseThrow().getUsageCount()).isEqualTo(1);
+        request.setCustomerNote("different payload");
+        assertThatThrownBy(() -> orderService.createOrder(fixture.customer(), request, key))
+                .isInstanceOfSatisfying(AppException.class, error ->
+                        assertThat(error.getErrorCode()).isEqualTo(ErrorCode.IDEMPOTENCY_KEY_CONFLICT));
+
+        var other = createFixture();
+        addProductToCart(other);
+        request.setShippingAddressId(other.addressId());
+        request.setVoucherCode(null);
+        var otherOrder = orderService.createOrder(other.customer(), request, key);
+        assertThat(otherOrder.getId()).isNotEqualTo(replay.getId());
+    }
 
     @Test
     void returnRefund_reservesPartialAmountsWithoutLegacyCompletion() throws Exception {

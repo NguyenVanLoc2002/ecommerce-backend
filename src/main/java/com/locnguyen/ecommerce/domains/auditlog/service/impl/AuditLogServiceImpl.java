@@ -35,6 +35,25 @@ public class AuditLogServiceImpl implements AuditLogService {
     private final AuditLogRepository auditLogRepository;
 
     @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void logInTransaction(AuditAction action, String entityType, String entityId, String details) {
+        AuditLog entry = new AuditLog();
+        entry.setAction(action);
+        entry.setEntityType(entityType);
+        entry.setEntityId(entityId);
+        entry.setActor(fitAuditColumn(SecurityUtils.getCurrentUsernameOrSystem(), 100));
+        entry.setIpAddress(fitAuditColumn(resolveClientIp(), 50));
+        entry.setRequestId(fitAuditColumn(MDC.get(AppConstants.MDC_REQUEST_ID), 100));
+        entry.setDetails(details);
+        auditLogRepository.save(entry);
+    }
+
+    private static String fitAuditColumn(String value, int size) {
+        return value == null || value.codePointCount(0, value.length()) <= size
+                ? value : value.substring(0, value.offsetByCodePoints(0, size));
+    }
+
+    @Override
     @Async("auditLogExecutor")
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void log(AuditAction action, String entityType, String entityId, String details) {

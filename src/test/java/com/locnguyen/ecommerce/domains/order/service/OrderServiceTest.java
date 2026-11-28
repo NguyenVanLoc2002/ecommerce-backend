@@ -114,6 +114,13 @@ class OrderServiceTest {
     @Mock InvoiceService invoiceService;
 
     @Mock OrderTaxEstimates orderTaxEstimates;
+    @Mock CheckoutTransaction checkoutTransaction;
+
+    @org.junit.jupiter.api.BeforeEach
+    void executeCheckoutTransactionsInline() {
+        lenient().when(checkoutTransaction.execute(any())).thenAnswer(call ->
+                call.<java.util.function.Supplier<OrderResponse>>getArgument(0).get());
+    }
     @InjectMocks OrderServiceImpl orderService;
 
     // ─── factories ───────────────────────────────────────────────────────────

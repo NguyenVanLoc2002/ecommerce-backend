@@ -20,7 +20,7 @@ public interface IdempotencyService {
      *   <li>COMPLETED + same hash → return for replay (caller must use resourceId)</li>
      *   <li>COMPLETED + different hash → throw {@code IDEMPOTENCY_KEY_CONFLICT}</li>
      *   <li>PROCESSING + same hash + recent → throw {@code IDEMPOTENCY_REQUEST_IN_PROGRESS}</li>
-     *   <li>PROCESSING + same hash + stale → delete old, insert new PROCESSING</li>
+     *   <li>PROCESSING + same hash + stale checkout → replace the inactive claim under lock</li>
      *   <li>PROCESSING + different hash → throw {@code IDEMPOTENCY_KEY_CONFLICT}</li>
      *   <li>FAILED + same hash + retryable action → insert new PROCESSING</li>
      *   <li>FAILED + same hash + non-retryable → throw {@code IDEMPOTENCY_REPLAY_NOT_AVAILABLE}</li>
@@ -36,6 +36,9 @@ public interface IdempotencyService {
      */
     IdempotencyKey findOrCreateProcessing(UUID userId, IdempotencyActionType actionType,
                                           String key, String requestHash);
+
+    /** Holds the claim through checkout commit, fencing an expired worker before side effects. */
+    void lockCheckoutClaim(Long id);
 
     /**
      * Mark the record COMPLETED with a resource reference.
