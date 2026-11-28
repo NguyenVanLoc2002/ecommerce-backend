@@ -393,7 +393,7 @@ Sau khi backend chạy local:
 **Khuyến nghị thêm:**
 - `docs/security.md`
 - `docs/order-lifecycle.md`
-- `docs/inventory-lifecycle.md`
+- `docs/checkout-order-operations.md`
 - `docs/deployment.md`
 
 ---
