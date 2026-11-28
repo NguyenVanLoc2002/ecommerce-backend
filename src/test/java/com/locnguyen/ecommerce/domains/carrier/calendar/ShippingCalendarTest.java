@@ -1,5 +1,6 @@
 package com.locnguyen.ecommerce.domains.carrier.calendar;
 
+import com.locnguyen.ecommerce.domains.carrier.calendar.model.ShippingCalendar;
 import java.time.DayOfWeek;
 import java.time.Instant;
 import java.time.LocalDate;

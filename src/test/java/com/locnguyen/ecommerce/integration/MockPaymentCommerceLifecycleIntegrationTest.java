@@ -1,12 +1,14 @@
 package com.locnguyen.ecommerce.integration;
 
+import com.locnguyen.ecommerce.domains.shippingpolicy.model.FreeShippingModels;
+
 import com.locnguyen.ecommerce.common.security.JwtTokenProvider;
 import com.locnguyen.ecommerce.domains.address.entity.Address;
 import com.locnguyen.ecommerce.domains.carrier.entity.Carrier;
 import com.locnguyen.ecommerce.domains.carrier.enums.CarrierProviderType;
 import com.locnguyen.ecommerce.domains.carrier.repository.CarrierRepository;
-import com.locnguyen.ecommerce.domains.shippingpolicy.FreeShippingPolicyService;
-import com.locnguyen.ecommerce.domains.shippingpolicy.FreeShippingPolicyService.Change;
+import com.locnguyen.ecommerce.domains.shippingpolicy.service.FreeShippingPolicyService;
+import com.locnguyen.ecommerce.domains.shippingpolicy.model.FreeShippingModels.Change;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import javax.sql.DataSource;
 import com.locnguyen.ecommerce.domains.address.repository.AddressRepository;
@@ -20,7 +22,7 @@ import com.locnguyen.ecommerce.domains.inventory.entity.Inventory;
 import com.locnguyen.ecommerce.domains.inventory.entity.Warehouse;
 import com.locnguyen.ecommerce.domains.inventory.repository.InventoryRepository;
 import com.locnguyen.ecommerce.domains.inventory.repository.InventoryReservationRepository;
-import com.locnguyen.ecommerce.domains.inventory.service.InventoryScheduler;
+import com.locnguyen.ecommerce.domains.order.checkout.InventoryScheduler;
 import com.locnguyen.ecommerce.domains.inventory.service.InventoryService;
 import com.locnguyen.ecommerce.domains.inventory.dto.ReserveStockRequest;
 import com.locnguyen.ecommerce.domains.inventory.repository.WarehouseRepository;
@@ -257,7 +259,7 @@ class MockPaymentCommerceLifecycleIntegrationTest {
         jdbc.sql("UPDATE tax_categories SET rate_revision=1 WHERE code='STANDARD_REDUCIBLE'").update();
     }
 
-    private void restoreFreeShipping(FreeShippingPolicyService.Policy previous) {
+    private void restoreFreeShipping(FreeShippingModels.Policy previous) {
         freeShippingPolicy.update(new Change(previous.enabled(), previous.threshold(), freeShippingPolicy.get().revision()));
     }
 

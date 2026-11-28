@@ -17,8 +17,8 @@ import com.locnguyen.ecommerce.domains.productvariant.enums.ProductVariantStatus
 import com.locnguyen.ecommerce.domains.productvariant.repository.ProductVariantRepository;
 import com.locnguyen.ecommerce.domains.product.entity.ProductMedia;
 import com.locnguyen.ecommerce.domains.product.enums.MediaType;
-import com.locnguyen.ecommerce.domains.order.service.tax.OrderTaxEstimates;
-import com.locnguyen.ecommerce.domains.shippingpolicy.FreeShippingPolicyService;
+import com.locnguyen.ecommerce.domains.order.tax.service.OrderTaxEstimates;
+import com.locnguyen.ecommerce.domains.shippingpolicy.service.FreeShippingPolicyService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataIntegrityViolationException;

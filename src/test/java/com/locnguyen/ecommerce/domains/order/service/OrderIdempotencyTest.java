@@ -15,7 +15,9 @@ import com.locnguyen.ecommerce.domains.idempotency.service.IdempotencyService;
 import com.locnguyen.ecommerce.domains.inventory.repository.InventoryRepository;
 import com.locnguyen.ecommerce.domains.inventory.service.InventoryService;
 import com.locnguyen.ecommerce.domains.notification.service.NotificationService;
+import com.locnguyen.ecommerce.domains.order.checkout.CheckoutPricingConfirmation;
 import com.locnguyen.ecommerce.domains.order.dto.CreateOrderRequest;
+import com.locnguyen.ecommerce.domains.order.dto.OrderResponse;
 import com.locnguyen.ecommerce.domains.order.entity.Order;
 import com.locnguyen.ecommerce.domains.order.enums.OrderStatus;
 import com.locnguyen.ecommerce.domains.order.enums.PaymentMethod;
@@ -24,25 +26,24 @@ import com.locnguyen.ecommerce.domains.order.mapper.OrderMapper;
 import com.locnguyen.ecommerce.domains.order.repository.OrderItemRepository;
 import com.locnguyen.ecommerce.domains.order.repository.OrderRepository;
 import com.locnguyen.ecommerce.domains.order.service.impl.OrderServiceImpl;
-import com.locnguyen.ecommerce.domains.order.service.tax.OrderTaxEstimates;
+import com.locnguyen.ecommerce.domains.order.tax.service.OrderTaxEstimates;
 import com.locnguyen.ecommerce.domains.payment.service.PaymentService;
-import com.locnguyen.ecommerce.domains.order.dto.OrderResponse;
+import com.locnguyen.ecommerce.domains.product.service.OrderImageLookup;
+import com.locnguyen.ecommerce.domains.shippingpolicy.service.FreeShippingPolicyService;
+import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.Optional;
+import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import com.locnguyen.ecommerce.domains.shippingpolicy.FreeShippingPolicyService;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import org.springframework.test.util.ReflectionTestUtils;
-
-import java.math.BigDecimal;
-import java.util.ArrayList;
-import java.util.Optional;
-import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.*;
@@ -80,6 +81,7 @@ class OrderIdempotencyTest {
     @Mock OrderTaxEstimates orderTaxEstimates;
     @Mock FreeShippingPolicyService freeShippingPolicy;
     @Mock CheckoutPricingConfirmation pricingConfirmation;
+    @Mock OrderImageLookup orderImages;
     @Mock CheckoutTransaction checkoutTransaction;
 
     @org.junit.jupiter.api.BeforeEach

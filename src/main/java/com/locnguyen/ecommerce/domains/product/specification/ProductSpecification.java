@@ -28,6 +28,10 @@ public final class ProductSpecification {
 
     private ProductSpecification() {}
 
+    public static Specification<Product> forSearchReindex() {
+        return (root, query, cb) -> cb.conjunction();
+    }
+
     public static Specification<Product> withFilter(ProductFilter filter) {
         return (root, query, cb) -> {
             List<Predicate> predicates = new ArrayList<>();

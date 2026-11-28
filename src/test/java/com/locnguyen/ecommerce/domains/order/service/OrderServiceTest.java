@@ -15,17 +15,22 @@ import com.locnguyen.ecommerce.domains.cart.enums.CartStatus;
 import com.locnguyen.ecommerce.domains.cart.repository.CartItemRepository;
 import com.locnguyen.ecommerce.domains.cart.repository.CartRepository;
 import com.locnguyen.ecommerce.domains.customer.entity.Customer;
-import com.locnguyen.ecommerce.domains.user.entity.User;
+import com.locnguyen.ecommerce.domains.idempotency.entity.IdempotencyKey;
+import com.locnguyen.ecommerce.domains.idempotency.enums.IdempotencyStatus;
+import com.locnguyen.ecommerce.domains.idempotency.service.IdempotencyService;
 import com.locnguyen.ecommerce.domains.inventory.entity.Inventory;
 import com.locnguyen.ecommerce.domains.inventory.entity.Warehouse;
 import com.locnguyen.ecommerce.domains.inventory.repository.InventoryRepository;
 import com.locnguyen.ecommerce.domains.inventory.service.InventoryService;
+import com.locnguyen.ecommerce.domains.invoice.service.InvoiceService;
+import com.locnguyen.ecommerce.domains.notification.service.NotificationService;
+import com.locnguyen.ecommerce.domains.order.checkout.CheckoutPricingConfirmation;
 import com.locnguyen.ecommerce.domains.order.dto.CreateOrderRequest;
-import com.locnguyen.ecommerce.domains.order.dto.OrderPreviewResponse;
 import com.locnguyen.ecommerce.domains.order.dto.OrderAdminFilter;
-import com.locnguyen.ecommerce.domains.order.dto.OrderResponse;
 import com.locnguyen.ecommerce.domains.order.dto.OrderFilter;
 import com.locnguyen.ecommerce.domains.order.dto.OrderItemResponse;
+import com.locnguyen.ecommerce.domains.order.dto.OrderPreviewResponse;
+import com.locnguyen.ecommerce.domains.order.dto.OrderResponse;
 import com.locnguyen.ecommerce.domains.order.entity.Order;
 import com.locnguyen.ecommerce.domains.order.entity.OrderItem;
 import com.locnguyen.ecommerce.domains.order.enums.OrderStatus;
@@ -34,52 +39,45 @@ import com.locnguyen.ecommerce.domains.order.enums.PaymentStatus;
 import com.locnguyen.ecommerce.domains.order.mapper.OrderMapper;
 import com.locnguyen.ecommerce.domains.order.repository.OrderItemRepository;
 import com.locnguyen.ecommerce.domains.order.repository.OrderRepository;
-import com.locnguyen.ecommerce.domains.shipment.service.ShipmentService;
-import com.locnguyen.ecommerce.domains.shipment.service.ShipmentListSummary;
-import com.locnguyen.ecommerce.domains.shipment.enums.ShipmentStatus;
 import com.locnguyen.ecommerce.domains.order.service.impl.OrderServiceImpl;
-import com.locnguyen.ecommerce.domains.order.service.tax.OrderTaxEstimates;
-import com.locnguyen.ecommerce.domains.invoice.service.InvoiceService;
-import com.locnguyen.ecommerce.domains.idempotency.entity.IdempotencyKey;
-import com.locnguyen.ecommerce.domains.idempotency.enums.IdempotencyStatus;
-import com.locnguyen.ecommerce.domains.idempotency.service.IdempotencyService;
-import com.locnguyen.ecommerce.domains.notification.service.NotificationService;
+import com.locnguyen.ecommerce.domains.order.tax.service.OrderTaxEstimates;
 import com.locnguyen.ecommerce.domains.payment.service.PaymentService;
 import com.locnguyen.ecommerce.domains.product.entity.Product;
-import com.locnguyen.ecommerce.domains.product.entity.ProductMedia;
-import com.locnguyen.ecommerce.domains.product.enums.MediaType;
-import com.locnguyen.ecommerce.domains.product.repository.ProductMediaRepository;
+import com.locnguyen.ecommerce.domains.product.service.OrderImageLookup;
 import com.locnguyen.ecommerce.domains.productvariant.entity.ProductVariant;
 import com.locnguyen.ecommerce.domains.promotion.dto.CheckoutVoucher;
 import com.locnguyen.ecommerce.domains.promotion.dto.ValidateVoucherResponse;
 import com.locnguyen.ecommerce.domains.promotion.service.VoucherService;
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Nested;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.ArgumentCaptor;
-import com.locnguyen.ecommerce.domains.shippingpolicy.FreeShippingPolicyService;
-import org.mockito.InjectMocks;
-import org.mockito.Mock;
-import org.mockito.junit.jupiter.MockitoExtension;
-import org.mockito.junit.jupiter.MockitoSettings;
-import org.mockito.quality.Strictness;
-import org.springframework.test.util.ReflectionTestUtils;
-import org.springframework.data.domain.PageImpl;
-import org.springframework.data.domain.PageRequest;
-
+import com.locnguyen.ecommerce.domains.shipment.enums.ShipmentStatus;
+import com.locnguyen.ecommerce.domains.shipment.service.ShipmentListSummary;
+import com.locnguyen.ecommerce.domains.shipment.service.ShipmentService;
+import com.locnguyen.ecommerce.domains.shippingpolicy.service.FreeShippingPolicyService;
+import com.locnguyen.ecommerce.domains.user.entity.User;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.mockito.junit.jupiter.MockitoSettings;
+import org.mockito.quality.Strictness;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
-import java.util.UUID;
 /**
  * Unit tests for {@link OrderService}.
  *
@@ -109,7 +107,7 @@ class OrderServiceTest {
     @Mock NotificationService notificationService;
     @Mock IdempotencyService idempotencyService;
     @Mock CarrierCheckoutService carrierCheckoutService;
-    @Mock ProductMediaRepository productMediaRepository;
+    @Mock OrderImageLookup orderImages;
     @Mock VoucherService voucherService;
     @Mock ShipmentService shipmentService;
     @Mock InvoiceService invoiceService;
@@ -220,19 +218,6 @@ class OrderServiceTest {
         ci.setVariant(variant);
         ci.setQuantity(quantity);
         return ci;
-    }
-
-    private ProductMedia media(UUID id, Product product, ProductVariant variant, String mediaUrl,
-                               boolean primary, int sortOrder) {
-        ProductMedia media = new ProductMedia();
-        setId(media, id);
-        media.setProduct(product);
-        media.setVariant(variant);
-        media.setMediaUrl(mediaUrl);
-        media.setMediaType(MediaType.IMAGE);
-        media.setPrimary(primary);
-        media.setSortOrder(sortOrder);
-        return media;
     }
 
     private Inventory inventory(UUID id, ProductVariant variant, int onHand, int reserved) {
@@ -616,22 +601,15 @@ class OrderServiceTest {
         }
 
         @Test
-        void order_item_snapshots_primary_variant_image_when_available() {
+        void order_item_snapshots_image_returned_by_catalog() {
             Customer cust = customer(uuid(1));
             Cart cart = activeCart(uuid(5), cust);
             ProductVariant v = variant(uuid(1), new BigDecimal("100000"), null);
             CartItem ci = cartItem(cart, v, 1);
             Address addr = address(uuid(10), cust);
             Inventory inv = inventory(uuid(20), v, 10, 0);
-            ProductMedia variantImage = media(uuid(30), v.getProduct(), v,
-                    "https://cdn.example.com/variant-primary.jpg", true, 10);
-            ProductMedia earlierVariantImage = media(uuid(31), v.getProduct(), v,
-                    "https://cdn.example.com/variant-earlier.jpg", false, 0);
-
             stubSuccessfulCreateOrder(cust, cart, List.of(ci), addr, List.of(inv));
-            when(productMediaRepository.findByProductIdAndVariantIdAndMediaTypeOrderBySortOrderAsc(
-                    v.getProduct().getId(), v.getId(), MediaType.IMAGE))
-                    .thenReturn(List.of(earlierVariantImage, variantImage));
+            when(orderImages.resolve(v.getProduct().getId(), v.getId())).thenReturn("https://cdn.example.com/variant-primary.jpg");
 
             orderService.createOrder(cust, createRequest(uuid(10), "COD"), "idem-key");
 
@@ -641,35 +619,6 @@ class OrderServiceTest {
                     .singleElement()
                     .extracting(OrderItem::getProductImageUrl)
                     .isEqualTo("https://cdn.example.com/variant-primary.jpg");
-        }
-
-        @Test
-        void order_item_falls_back_to_product_image_when_variant_has_no_image() {
-            Customer cust = customer(uuid(1));
-            Cart cart = activeCart(uuid(5), cust);
-            ProductVariant v = variant(uuid(1), new BigDecimal("100000"), null);
-            CartItem ci = cartItem(cart, v, 1);
-            Address addr = address(uuid(10), cust);
-            Inventory inv = inventory(uuid(20), v, 10, 0);
-            ProductMedia productImage = media(uuid(30), v.getProduct(), null,
-                    "https://cdn.example.com/product-primary.jpg", true, 0);
-
-            stubSuccessfulCreateOrder(cust, cart, List.of(ci), addr, List.of(inv));
-            when(productMediaRepository.findByProductIdAndVariantIdAndMediaTypeOrderBySortOrderAsc(
-                    v.getProduct().getId(), v.getId(), MediaType.IMAGE))
-                    .thenReturn(List.of());
-            when(productMediaRepository.findByProductIdAndVariantIsNullAndMediaTypeOrderBySortOrderAsc(
-                    v.getProduct().getId(), MediaType.IMAGE))
-                    .thenReturn(List.of(productImage));
-
-            orderService.createOrder(cust, createRequest(uuid(10), "COD"), "idem-key");
-
-            ArgumentCaptor<Order> captor = ArgumentCaptor.forClass(Order.class);
-            verify(orderRepository).save(captor.capture());
-            assertThat(captor.getValue().getItems())
-                    .singleElement()
-                    .extracting(OrderItem::getProductImageUrl)
-                    .isEqualTo("https://cdn.example.com/product-primary.jpg");
         }
 
         @Test
@@ -1204,7 +1153,6 @@ class OrderServiceTest {
             verify(inventoryService).releaseStock("ORDER", order.getOrderCode());
             verify(invoiceService).voidByOrderId(eq(order.getId()), anyString());
         }
-
 
         @Test
         void customer_can_cancel_PENDING_order() {

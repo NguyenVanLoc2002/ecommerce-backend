@@ -8,7 +8,6 @@ import com.locnguyen.ecommerce.common.utils.RequestHashUtils;
 import com.locnguyen.ecommerce.common.utils.SecurityUtils;
 import com.locnguyen.ecommerce.domains.address.entity.Address;
 import com.locnguyen.ecommerce.domains.address.repository.AddressRepository;
-import com.locnguyen.ecommerce.domains.admin.dto.AdminOrderListItemResponse;
 import com.locnguyen.ecommerce.domains.auditlog.enums.AuditAction;
 import com.locnguyen.ecommerce.domains.auditlog.service.AuditLogService;
 import com.locnguyen.ecommerce.domains.carrier.dto.CheckoutCarrierQuoteResponse;
@@ -28,71 +27,69 @@ import com.locnguyen.ecommerce.domains.inventory.dto.ReserveStockRequest;
 import com.locnguyen.ecommerce.domains.inventory.entity.Inventory;
 import com.locnguyen.ecommerce.domains.inventory.repository.InventoryRepository;
 import com.locnguyen.ecommerce.domains.inventory.service.InventoryService;
+import com.locnguyen.ecommerce.domains.invoice.service.InvoiceService;
 import com.locnguyen.ecommerce.domains.notification.enums.NotificationType;
 import com.locnguyen.ecommerce.domains.notification.service.NotificationService;
-import com.locnguyen.ecommerce.domains.returns.enums.ReturnPolicy;
-import com.locnguyen.ecommerce.domains.order.dto.ExchangePriceSnapshot;
-import com.locnguyen.ecommerce.domains.order.dto.ReturnFinancialLine;
-import com.locnguyen.ecommerce.domains.order.dto.CreateOrderRequest;
+import com.locnguyen.ecommerce.domains.order.checkout.CheckoutPricingConfirmation;
+import com.locnguyen.ecommerce.domains.order.checkout.policy.CheckoutHoldPolicy;
+import com.locnguyen.ecommerce.domains.order.dto.AdminOrderListItemResponse;
 import com.locnguyen.ecommerce.domains.order.dto.CancellationOrderContext;
+import com.locnguyen.ecommerce.domains.order.dto.CreateOrderRequest;
+import com.locnguyen.ecommerce.domains.order.dto.ExchangePriceSnapshot;
 import com.locnguyen.ecommerce.domains.order.dto.OrderAdminFilter;
 import com.locnguyen.ecommerce.domains.order.dto.OrderFilter;
 import com.locnguyen.ecommerce.domains.order.dto.OrderListItemResponse;
 import com.locnguyen.ecommerce.domains.order.dto.OrderPreviewResponse;
-import com.locnguyen.ecommerce.domains.order.dto.StorefrontVatSummary;
 import com.locnguyen.ecommerce.domains.order.dto.OrderResponse;
+import com.locnguyen.ecommerce.domains.order.dto.ReturnFinancialLine;
+import com.locnguyen.ecommerce.domains.order.dto.StorefrontVatSummary;
 import com.locnguyen.ecommerce.domains.order.entity.Order;
 import com.locnguyen.ecommerce.domains.order.entity.OrderDeliverySla;
+import com.locnguyen.ecommerce.domains.order.entity.OrderFreeShipping;
 import com.locnguyen.ecommerce.domains.order.entity.OrderItem;
 import com.locnguyen.ecommerce.domains.order.enums.OrderStatus;
 import com.locnguyen.ecommerce.domains.order.enums.PaymentMethod;
 import com.locnguyen.ecommerce.domains.order.enums.PaymentStatus;
 import com.locnguyen.ecommerce.domains.order.mapper.OrderMapper;
-import com.locnguyen.ecommerce.domains.order.repository.OrderItemRepository;
 import com.locnguyen.ecommerce.domains.order.repository.OrderItemCountProjection;
+import com.locnguyen.ecommerce.domains.order.repository.OrderItemRepository;
 import com.locnguyen.ecommerce.domains.order.repository.OrderRepository;
-import com.locnguyen.ecommerce.domains.order.service.OrderService;
-import com.locnguyen.ecommerce.domains.order.service.tax.OrderTaxEstimates;
-import com.locnguyen.ecommerce.domains.shippingpolicy.FreeShippingPolicyService;
-import com.locnguyen.ecommerce.domains.shippingpolicy.FreeShippingPolicyService.Progress;
-import com.locnguyen.ecommerce.domains.order.entity.OrderFreeShipping;
+import com.locnguyen.ecommerce.domains.order.service.CheckoutTransaction;
 import com.locnguyen.ecommerce.domains.order.service.OrderHoldService;
-import com.locnguyen.ecommerce.domains.order.service.CheckoutHoldPolicy;
-import com.locnguyen.ecommerce.domains.invoice.service.InvoiceService;
+import com.locnguyen.ecommerce.domains.order.service.OrderService;
+import com.locnguyen.ecommerce.domains.order.service.OrderVoucherAllocation;
+import com.locnguyen.ecommerce.domains.order.tax.service.OrderTaxEstimates;
 import com.locnguyen.ecommerce.domains.payment.service.PaymentService;
-import com.locnguyen.ecommerce.domains.shipment.service.ShipmentService;
-import com.locnguyen.ecommerce.domains.shipment.service.ShipmentListSummary;
-import com.locnguyen.ecommerce.domains.shipment.enums.ShipmentStatus;
-import com.locnguyen.ecommerce.domains.product.entity.ProductMedia;
-import com.locnguyen.ecommerce.domains.product.enums.MediaType;
-import com.locnguyen.ecommerce.domains.product.repository.ProductMediaRepository;
+import com.locnguyen.ecommerce.domains.product.service.OrderImageLookup;
 import com.locnguyen.ecommerce.domains.productvariant.entity.ProductVariant;
 import com.locnguyen.ecommerce.domains.promotion.dto.CheckoutVoucher;
-import com.locnguyen.ecommerce.domains.promotion.dto.VoucherLine;
-import com.locnguyen.ecommerce.domains.order.service.OrderVoucherAllocation;
-import com.locnguyen.ecommerce.domains.order.service.CheckoutPricingConfirmation;
-import com.locnguyen.ecommerce.domains.order.service.CheckoutTransaction;
-import java.time.Instant;
 import com.locnguyen.ecommerce.domains.promotion.dto.ValidateVoucherResponse;
+import com.locnguyen.ecommerce.domains.promotion.dto.VoucherLine;
 import com.locnguyen.ecommerce.domains.promotion.service.VoucherService;
-import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
-import org.springframework.data.domain.Page;
-import org.springframework.data.domain.Pageable;
-import org.springframework.data.domain.PageRequest;
-import org.springframework.data.domain.Sort;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.annotation.Propagation;
-
+import com.locnguyen.ecommerce.domains.returns.enums.ReturnPolicy;
+import com.locnguyen.ecommerce.domains.shipment.enums.ShipmentStatus;
+import com.locnguyen.ecommerce.domains.shipment.service.ShipmentListSummary;
+import com.locnguyen.ecommerce.domains.shipment.service.ShipmentService;
+import com.locnguyen.ecommerce.domains.shippingpolicy.model.FreeShippingModels.Progress;
+import com.locnguyen.ecommerce.domains.shippingpolicy.service.FreeShippingPolicyService;
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.UUID;
 import java.util.Set;
+import java.util.UUID;
 import java.util.stream.Collectors;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
 @Slf4j
 @Service
@@ -113,7 +110,7 @@ public class OrderServiceImpl implements OrderService {
     private final AuditLogService auditLogService;
     private final IdempotencyService idempotencyService;
     private final CarrierCheckoutService carrierCheckoutService;
-    private final ProductMediaRepository productMediaRepository;
+    private final OrderImageLookup orderImages;
     private final VoucherService voucherService;
     private final ShipmentService shipmentService;
     private final InvoiceService invoiceService;
@@ -346,7 +343,7 @@ public class OrderServiceImpl implements OrderService {
         item.setProductName(purchased.getProductName());
         item.setVariantName(alternate.getVariantName());
         item.setSku(alternate.getSku());
-        item.setProductImageUrl(resolveOrderItemImageUrl(alternate));
+        item.setProductImageUrl(orderImages.resolve(alternate.getProduct().getId(), alternate.getId()));
         item.setUnitPrice(BigDecimal.ZERO);
         item.setQuantity(quantity);
         item.setLineTotal(BigDecimal.ZERO);
@@ -738,7 +735,7 @@ public class OrderServiceImpl implements OrderService {
             item.setVariantName(variant.getVariantName());
             item.setSku(variant.getSku());
             if (captureItemImages) {
-                item.setProductImageUrl(resolveOrderItemImageUrl(variant));
+                item.setProductImageUrl(orderImages.resolve(variant.getProduct().getId(), variant.getId()));
             }
             item.setUnitPrice(variant.getBasePrice());
             item.setSalePrice(variant.getSalePrice());
@@ -758,33 +755,6 @@ public class OrderServiceImpl implements OrderService {
         order.setShippingFee(BigDecimal.ZERO);
         order.setTotalAmount(subTotal.subtract(discountAmount));
         return order;
-    }
-
-    private String resolveOrderItemImageUrl(ProductVariant variant) {
-        UUID productId = variant.getProduct().getId();
-        UUID variantId = variant.getId();
-
-        String variantImage = selectPreferredImage(productMediaRepository
-                .findByProductIdAndVariantIdAndMediaTypeOrderBySortOrderAsc(
-                        productId, variantId, MediaType.IMAGE));
-        if (variantImage != null) {
-            return variantImage;
-        }
-
-        return selectPreferredImage(productMediaRepository
-                .findByProductIdAndVariantIsNullAndMediaTypeOrderBySortOrderAsc(
-                        productId, MediaType.IMAGE));
-    }
-
-    private String selectPreferredImage(List<ProductMedia> media) {
-        return media.stream()
-                .filter(ProductMedia::isPrimary)
-                .map(ProductMedia::getMediaUrl)
-                .findFirst()
-                .orElseGet(() -> media.stream()
-                        .map(ProductMedia::getMediaUrl)
-                        .findFirst()
-                        .orElse(null));
     }
 
     private Progress evaluateFreeShipping(Order order) {

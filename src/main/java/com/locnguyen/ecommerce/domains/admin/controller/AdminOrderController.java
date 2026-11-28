@@ -3,7 +3,7 @@ package com.locnguyen.ecommerce.domains.admin.controller;
 import com.locnguyen.ecommerce.common.constants.AppConstants;
 import com.locnguyen.ecommerce.common.response.ApiResponse;
 import com.locnguyen.ecommerce.common.response.PagedResponse;
-import com.locnguyen.ecommerce.domains.admin.dto.AdminOrderListItemResponse;
+import com.locnguyen.ecommerce.domains.order.dto.AdminOrderListItemResponse;
 import com.locnguyen.ecommerce.domains.order.dto.OrderAdminFilter;
 import com.locnguyen.ecommerce.domains.order.dto.OrderResponse;
 import com.locnguyen.ecommerce.domains.order.service.OrderService;

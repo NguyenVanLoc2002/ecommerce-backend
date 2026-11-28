@@ -1,7 +1,7 @@
 package com.locnguyen.ecommerce.domains.customer.specification;
 
 import com.locnguyen.ecommerce.common.specification.SoftDeleteSpecificationHelper;
-import com.locnguyen.ecommerce.domains.admin.dto.AdminCustomerFilter;
+import com.locnguyen.ecommerce.domains.customer.dto.AdminCustomerFilter;
 import com.locnguyen.ecommerce.domains.customer.entity.Customer;
 import com.locnguyen.ecommerce.domains.user.entity.User;
 import jakarta.persistence.criteria.Join;

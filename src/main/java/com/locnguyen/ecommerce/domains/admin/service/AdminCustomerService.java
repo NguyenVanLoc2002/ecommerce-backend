@@ -1,7 +1,7 @@
 package com.locnguyen.ecommerce.domains.admin.service;
 
 import com.locnguyen.ecommerce.common.response.PagedResponse;
-import com.locnguyen.ecommerce.domains.admin.dto.AdminCustomerFilter;
+import com.locnguyen.ecommerce.domains.customer.dto.AdminCustomerFilter;
 import com.locnguyen.ecommerce.domains.admin.dto.AdminCustomerResponse;
 import com.locnguyen.ecommerce.domains.admin.dto.UpdateCustomerRequest;
 import com.locnguyen.ecommerce.domains.admin.dto.UpdateCustomerStatusRequest;
