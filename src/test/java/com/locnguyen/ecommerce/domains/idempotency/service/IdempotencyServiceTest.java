@@ -8,6 +8,7 @@ import com.locnguyen.ecommerce.domains.idempotency.enums.IdempotencyActionType;
 import com.locnguyen.ecommerce.domains.idempotency.enums.IdempotencyStatus;
 import com.locnguyen.ecommerce.domains.idempotency.repository.IdempotencyKeyRepository;
 import com.locnguyen.ecommerce.domains.idempotency.service.impl.IdempotencyServiceImpl;
+import com.locnguyen.ecommerce.domains.idempotency.service.impl.IdempotencyClaimWriter;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -54,6 +55,7 @@ class IdempotencyServiceTest {
     private static final String OTHER_HASH = "11223344";
 
     @Mock IdempotencyKeyRepository repository;
+    @Mock IdempotencyClaimWriter claimWriter;
     @Mock AppProperties appProperties;
     @Mock AppProperties.Idempotency idempotencyConfig;
 
@@ -65,6 +67,9 @@ class IdempotencyServiceTest {
         when(idempotencyConfig.getTtlHours()).thenReturn(24L);
         when(idempotencyConfig.getStaleProcessingMinutes()).thenReturn(5L);
         when(repository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(claimWriter.insert(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(claimWriter.recover(any())).thenAnswer(inv ->
+                inv.<java.util.function.Supplier<IdempotencyKey>>getArgument(0).get());
     }
 
     private IdempotencyKey record(IdempotencyStatus status, String hash) {
@@ -93,7 +98,7 @@ class IdempotencyServiceTest {
             IdempotencyKey result = service.findOrCreateProcessing(
                     USER_ID, IdempotencyActionType.CHECKOUT, KEY, HASH);
 
-            verify(repository).save(any(IdempotencyKey.class));
+            verify(claimWriter).insert(any(IdempotencyKey.class));
             assertThat(result.getStatus()).isEqualTo(IdempotencyStatus.PROCESSING);
         }
 
@@ -101,7 +106,7 @@ class IdempotencyServiceTest {
         void returns_COMPLETED_record_for_replay_when_hash_matches() {
             IdempotencyKey completed = record(IdempotencyStatus.COMPLETED, HASH);
             completed.setResourceId(UUID.randomUUID().toString());
-            when(repository.save(any())).thenThrow(new DataIntegrityViolationException("dup"));
+            when(claimWriter.insert(any())).thenThrow(new DataIntegrityViolationException("dup"));
             when(repository.findByUserIdAndActionTypeAndIdempotencyKey(any(), any(), any()))
                     .thenReturn(Optional.of(completed));
 
@@ -114,7 +119,7 @@ class IdempotencyServiceTest {
         @Test
         void throws_IDEMPOTENCY_KEY_CONFLICT_when_COMPLETED_but_hash_differs() {
             IdempotencyKey completed = record(IdempotencyStatus.COMPLETED, HASH);
-            when(repository.save(any())).thenThrow(new DataIntegrityViolationException("dup"));
+            when(claimWriter.insert(any())).thenThrow(new DataIntegrityViolationException("dup"));
             when(repository.findByUserIdAndActionTypeAndIdempotencyKey(any(), any(), any()))
                     .thenReturn(Optional.of(completed));
 
@@ -129,7 +134,7 @@ class IdempotencyServiceTest {
         void throws_IDEMPOTENCY_REQUEST_IN_PROGRESS_when_PROCESSING_recent_and_hash_matches() {
             IdempotencyKey processing = record(IdempotencyStatus.PROCESSING, HASH);
             // createdAt = now → not stale
-            when(repository.save(any())).thenThrow(new DataIntegrityViolationException("dup"));
+            when(claimWriter.insert(any())).thenThrow(new DataIntegrityViolationException("dup"));
             when(repository.findByUserIdAndActionTypeAndIdempotencyKey(any(), any(), any()))
                     .thenReturn(Optional.of(processing));
 
@@ -145,7 +150,7 @@ class IdempotencyServiceTest {
             IdempotencyKey stale = record(IdempotencyStatus.PROCESSING, HASH);
             // Make it stale: 10 minutes old (threshold is 5)
             stale.setCreatedAt(LocalDateTime.now().minusMinutes(10));
-            when(repository.save(any())).thenThrow(new DataIntegrityViolationException("dup"))
+            when(claimWriter.insert(any())).thenThrow(new DataIntegrityViolationException("dup"))
                     .thenAnswer(inv -> inv.getArgument(0));
             when(repository.findByUserIdAndActionTypeAndIdempotencyKey(any(), any(), any()))
                     .thenReturn(Optional.of(stale));
@@ -161,7 +166,7 @@ class IdempotencyServiceTest {
         @Test
         void throws_IDEMPOTENCY_KEY_CONFLICT_when_PROCESSING_and_hash_differs() {
             IdempotencyKey processing = record(IdempotencyStatus.PROCESSING, HASH);
-            when(repository.save(any())).thenThrow(new DataIntegrityViolationException("dup"));
+            when(claimWriter.insert(any())).thenThrow(new DataIntegrityViolationException("dup"));
             when(repository.findByUserIdAndActionTypeAndIdempotencyKey(any(), any(), any()))
                     .thenReturn(Optional.of(processing));
 
@@ -175,7 +180,7 @@ class IdempotencyServiceTest {
         @Test
         void allows_retry_of_FAILED_for_retryable_action_CHECKOUT() {
             IdempotencyKey failed = record(IdempotencyStatus.FAILED, HASH);
-            when(repository.save(any())).thenThrow(new DataIntegrityViolationException("dup"))
+            when(claimWriter.insert(any())).thenThrow(new DataIntegrityViolationException("dup"))
                     .thenAnswer(inv -> inv.getArgument(0));
             when(repository.findByUserIdAndActionTypeAndIdempotencyKey(any(), any(), any()))
                     .thenReturn(Optional.of(failed));
@@ -191,7 +196,7 @@ class IdempotencyServiceTest {
         void allows_retry_of_FAILED_for_retryable_action_PAYMENT_INITIATE() {
             IdempotencyKey failed = record(IdempotencyStatus.FAILED, HASH);
             failed.setActionType(IdempotencyActionType.PAYMENT_INITIATE);
-            when(repository.save(any())).thenThrow(new DataIntegrityViolationException("dup"))
+            when(claimWriter.insert(any())).thenThrow(new DataIntegrityViolationException("dup"))
                     .thenAnswer(inv -> inv.getArgument(0));
             when(repository.findByUserIdAndActionTypeAndIdempotencyKey(any(), any(), any()))
                     .thenReturn(Optional.of(failed));
@@ -208,7 +213,7 @@ class IdempotencyServiceTest {
             IdempotencyKey failed = record(IdempotencyStatus.FAILED, HASH);
             failed.setActionType(IdempotencyActionType.ORDER_CONFIRM);
             failed.setErrorCode("ORDER_STATUS_INVALID");
-            when(repository.save(any())).thenThrow(new DataIntegrityViolationException("dup"));
+            when(claimWriter.insert(any())).thenThrow(new DataIntegrityViolationException("dup"));
             when(repository.findByUserIdAndActionTypeAndIdempotencyKey(any(), any(), any()))
                     .thenReturn(Optional.of(failed));
 
@@ -222,7 +227,7 @@ class IdempotencyServiceTest {
         @Test
         void throws_IDEMPOTENCY_KEY_CONFLICT_when_FAILED_and_hash_differs() {
             IdempotencyKey failed = record(IdempotencyStatus.FAILED, HASH);
-            when(repository.save(any())).thenThrow(new DataIntegrityViolationException("dup"));
+            when(claimWriter.insert(any())).thenThrow(new DataIntegrityViolationException("dup"));
             when(repository.findByUserIdAndActionTypeAndIdempotencyKey(any(), any(), any()))
                     .thenReturn(Optional.of(failed));
 

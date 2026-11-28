@@ -51,6 +51,7 @@ import com.locnguyen.ecommerce.domains.order.repository.OrderItemRepository;
 import com.locnguyen.ecommerce.domains.order.repository.OrderItemCountProjection;
 import com.locnguyen.ecommerce.domains.order.repository.OrderRepository;
 import com.locnguyen.ecommerce.domains.order.service.OrderService;
+import com.locnguyen.ecommerce.domains.order.service.CheckoutTransaction;
 import com.locnguyen.ecommerce.domains.order.service.tax.OrderTaxEstimates;
 import com.locnguyen.ecommerce.domains.order.service.OrderHoldService;
 import com.locnguyen.ecommerce.domains.order.service.CheckoutHoldPolicy;
@@ -76,6 +77,7 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Propagation;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -110,6 +112,7 @@ public class OrderServiceImpl implements OrderService {
     private final ShipmentService shipmentService;
     private final InvoiceService invoiceService;
     private final OrderTaxEstimates orderTaxEstimates;
+    private final CheckoutTransaction checkoutTransaction;
 
     private static final int CUSTOMER_ORDER_ITEM_PREVIEW_LIMIT = 3;
     private static final Set<String> ADMIN_ORDER_SORT_FIELDS = Set.of("orderCode", "status", "createdAt", "totalAmount");
@@ -128,7 +131,7 @@ public class OrderServiceImpl implements OrderService {
     }
 
     @Override
-    @Transactional
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public OrderResponse createOrder(Customer customer, CreateOrderRequest request, String idempotencyKey) {
         String requestHash = RequestHashUtils.hash(request, customer.getId());
         IdempotencyKey idem = idempotencyService.findOrCreateProcessing(
@@ -136,18 +139,26 @@ public class OrderServiceImpl implements OrderService {
 
         if (idem.getStatus() == IdempotencyStatus.COMPLETED) {
             UUID existingOrderId = UUID.fromString(idem.getResourceId());
-            return buildOrderResponse(orderRepository.findById(existingOrderId)
-                    .orElseThrow(() -> new AppException(ErrorCode.ORDER_NOT_FOUND)));
+            return checkoutTransaction.execute(() -> buildOrderResponse(orderRepository.findById(existingOrderId)
+                    .filter(order -> order.getCustomer().getId().equals(customer.getId()))
+                    .orElseThrow(() -> new AppException(ErrorCode.ORDER_NOT_FOUND))));
         }
 
         try {
-            return executeCheckout(customer, request, idem);
-        } catch (AppException e) {
-            idempotencyService.markFailed(idem.getId(), e.getErrorCode().getCode());
-            throw e;
-        } catch (Exception e) {
-            idempotencyService.markFailed(idem.getId(), ErrorCode.INTERNAL_SERVER_ERROR.getCode());
-            throw e;
+            return checkoutTransaction.execute(() -> {
+                idempotencyService.lockCheckoutClaim(idem.getId());
+                return executeCheckout(customer, request, idem);
+            });
+        } catch (RuntimeException ex) {
+            ErrorCode code = ex instanceof AppException error
+                    ? error.getErrorCode() : ErrorCode.INTERNAL_SERVER_ERROR;
+            try {
+                idempotencyService.markFailed(idem.getId(), code.getCode());
+            } catch (RuntimeException markingFailure) {
+                ex.addSuppressed(markingFailure);
+                log.warn("Could not mark failed checkout claim {}", idem.getId(), markingFailure);
+            }
+            throw ex;
         }
     }
 
@@ -213,7 +224,7 @@ public class OrderServiceImpl implements OrderService {
         log.info("Order created: code={} customerId={} items={} total={} payment={} by={}",
                 orderCode, customer.getId(), draft.cartItems().size(), order.getTotalAmount(),
                 paymentMethod, SecurityUtils.getCurrentUsernameOrSystem());
-        auditLogService.log(AuditAction.ORDER_CREATED, "ORDER", orderCode,
+        auditLogService.logInTransaction(AuditAction.ORDER_CREATED, "ORDER", orderCode,
                 "items=" + draft.cartItems().size() + " total=" + order.getTotalAmount());
 
         idempotencyService.markComplete(idem.getId(), "ORDER", order.getId().toString(), 201);

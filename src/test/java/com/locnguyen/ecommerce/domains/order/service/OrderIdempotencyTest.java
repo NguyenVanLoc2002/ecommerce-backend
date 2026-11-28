@@ -26,6 +26,7 @@ import com.locnguyen.ecommerce.domains.order.repository.OrderRepository;
 import com.locnguyen.ecommerce.domains.order.service.impl.OrderServiceImpl;
 import com.locnguyen.ecommerce.domains.order.service.tax.OrderTaxEstimates;
 import com.locnguyen.ecommerce.domains.payment.service.PaymentService;
+import com.locnguyen.ecommerce.domains.order.dto.OrderResponse;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -76,6 +77,13 @@ class OrderIdempotencyTest {
     @Mock IdempotencyService idempotencyService;
 
     @Mock OrderTaxEstimates orderTaxEstimates;
+    @Mock CheckoutTransaction checkoutTransaction;
+
+    @org.junit.jupiter.api.BeforeEach
+    void executeCheckoutTransactionsInline() {
+        lenient().when(checkoutTransaction.execute(any())).thenAnswer(call ->
+                call.<java.util.function.Supplier<OrderResponse>>getArgument(0).get());
+    }
     @InjectMocks OrderServiceImpl orderService;
 
     private Customer customer;

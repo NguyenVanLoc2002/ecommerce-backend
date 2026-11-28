@@ -35,21 +35,29 @@ public class IdempotencyServiceImpl implements IdempotencyService {
 
     private final IdempotencyKeyRepository repository;
     private final AppProperties appProperties;
+    private final IdempotencyClaimWriter claimWriter;
 
     // ─── Public API ──────────────────────────────────────────────────────────
 
     @Override
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public IdempotencyKey findOrCreateProcessing(UUID userId, IdempotencyActionType actionType,
                                                  String key, String requestHash) {
         try {
-            return insertProcessing(userId, actionType, key, requestHash);
+            return claimWriter.insert(newProcessing(userId, actionType, key, requestHash));
         } catch (DataIntegrityViolationException dive) {
             // Concurrent request already inserted — reload and evaluate
             log.debug("Idempotency DIVE for userId={} action={} key={} — loading existing",
                     userId, actionType, key);
-            return loadAndEvaluate(userId, actionType, key, requestHash);
+            return claimWriter.recover(() -> loadAndEvaluate(userId, actionType, key, requestHash));
         }
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void lockCheckoutClaim(Long id) {
+        repository.lockProcessingCheckout(id, IdempotencyActionType.CHECKOUT, IdempotencyStatus.PROCESSING)
+                .orElseThrow(() -> new AppException(ErrorCode.IDEMPOTENCY_REQUEST_IN_PROGRESS));
     }
 
     @Override
@@ -86,7 +94,7 @@ public class IdempotencyServiceImpl implements IdempotencyService {
 
     // ─── Private helpers ─────────────────────────────────────────────────────
 
-    private IdempotencyKey insertProcessing(UUID userId, IdempotencyActionType actionType,
+    private IdempotencyKey newProcessing(UUID userId, IdempotencyActionType actionType,
                                             String key, String requestHash) {
         IdempotencyKey record = new IdempotencyKey();
         record.setUserId(userId);
@@ -96,7 +104,7 @@ public class IdempotencyServiceImpl implements IdempotencyService {
         record.setStatus(IdempotencyStatus.PROCESSING);
         record.setExpiresAt(LocalDateTime.now().plusHours(
                 appProperties.getIdempotency().getTtlHours()));
-        return repository.save(record);
+        return record;
     }
 
     private IdempotencyKey loadAndEvaluate(UUID userId, IdempotencyActionType actionType,
@@ -117,13 +125,13 @@ public class IdempotencyServiceImpl implements IdempotencyService {
 
             case PROCESSING -> {
                 long staleMinutes = appProperties.getIdempotency().getStaleProcessingMinutes();
-                if (existing.isStaleProcessing(staleMinutes)) {
+                if (actionType == IdempotencyActionType.CHECKOUT && existing.isStaleProcessing(staleMinutes)) {
                     // Previous request crashed — replace stale record with fresh PROCESSING
                     log.warn("Replacing stale PROCESSING idempotency record: id={} key={}",
                             existing.getId(), key);
                     repository.delete(existing);
                     repository.flush();
-                    yield insertProcessing(userId, actionType, key, requestHash);
+                    yield repository.save(newProcessing(userId, actionType, key, requestHash));
                 }
                 throw new AppException(ErrorCode.IDEMPOTENCY_REQUEST_IN_PROGRESS,
                         "A request with this Idempotency-Key is already being processed");
@@ -135,7 +143,7 @@ public class IdempotencyServiceImpl implements IdempotencyService {
                     log.info("Retrying FAILED idempotency action={} key={}", actionType, key);
                     repository.delete(existing);
                     repository.flush();
-                    yield insertProcessing(userId, actionType, key, requestHash);
+                    yield repository.save(newProcessing(userId, actionType, key, requestHash));
                 }
                 throw new AppException(ErrorCode.IDEMPOTENCY_REPLAY_NOT_AVAILABLE,
                         "Previous attempt failed with: " + existing.getErrorCode());
