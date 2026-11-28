@@ -781,7 +781,7 @@ See [shipping operating calendars](shipping-calendar.md) for calendar, audit and
 
 See [delivery estimate rules](delivery-estimate-rules.md) for the two-level destination, priority and preview contract.
 
-Order detail may include the optional checkout delivery estimate captured at order creation. [Field semantics and Operations configuration](issue-88-delivery-estimates.md)
+Order detail may include the optional checkout delivery estimate captured at order creation. [Field semantics and Operations configuration](checkout-order-operations.md#delivery-estimates)
 
 ## 5. Inventory
 
@@ -2235,4 +2235,4 @@ A badge uses `{ code, label, active, priority, version? }`. Codes must be unique
 
 ## VAT configuration and order tax estimates (#87)
 
-See [VAT configuration and snapshot contract](issue-87-tax-configuration-api.md) for tax category, revision, assignment, permissions and order estimate routes.
+See [VAT configuration and snapshot contract](checkout-order-operations.md#vat-configuration-and-snapshots) for tax category, revision, assignment, permissions and order estimate routes.

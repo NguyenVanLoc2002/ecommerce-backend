@@ -1001,7 +1001,7 @@ mark the order SHIPPED; pickup does. COD collection remains a separate action.
 
 ### Checkout delivery estimates
 
-Checkout continues to return the selected service and Backend fee. New ETA values are omitted until an approved provider or administrative two-level destination route can be verified. Previously recorded estimate snapshots remain available on their orders. See [delivery estimate rollout](issue-88-delivery-estimates.md).
+Checkout continues to return the selected service and Backend fee. New ETA values are omitted until an approved provider or administrative two-level destination route can be verified. Previously recorded estimate snapshots remain available on their orders. See [delivery estimate rollout](checkout-order-operations.md#delivery-estimates).
 
 
 ## Cart free shipping and VAT (#34)
