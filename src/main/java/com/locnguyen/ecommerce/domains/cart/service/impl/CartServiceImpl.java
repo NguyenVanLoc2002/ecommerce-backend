@@ -53,8 +53,11 @@ public class CartServiceImpl implements CartService {
      */
     @Transactional(readOnly = true)
     public CartResponse getMyCart(Customer customer) {
-        return cartRepository.findByCustomerIdAndStatus(customer.getId(), CartStatus.ACTIVE)
-                .map(this::buildCartResponse)
+        return cartRepository.findForSummaryByCustomerIdAndStatus(customer.getId(), CartStatus.ACTIVE)
+                .map(cart -> buildCartResponse(cart, cart.getItems().stream()
+                        .distinct()
+                        .sorted(java.util.Comparator.comparing(CartItem::getCreatedAt).thenComparing(CartItem::getId))
+                        .toList()))
                 .orElseGet(() -> CartResponse.builder()
                         .items(List.of())
                         .totalItems(0)
@@ -229,8 +232,10 @@ public class CartServiceImpl implements CartService {
     }
 
     private CartResponse buildCartResponse(Cart cart) {
-        List<CartItem> items = cartItemRepository.findByCartIdOrderByCreatedAtAsc(cart.getId());
+        return buildCartResponse(cart, cartItemRepository.findByCartIdOrderByCreatedAtAsc(cart.getId()));
+    }
 
+    private CartResponse buildCartResponse(Cart cart, List<CartItem> items) {
         var variantIds = items.stream().map(item -> item.getVariant().getId()).distinct().toList();
         Map<UUID, Integer> stockByVariant = variantIds.isEmpty() ? Map.of()
                 : inventoryRepository.sumAvailableByVariantIds(variantIds).stream().collect(Collectors.toMap(

@@ -117,15 +117,60 @@ public class OrderTaxEstimates {
 
     private record CheckoutRates(Map<String, String> categories, Map<String, EffectiveRate> rates) {}
 
+    private record CheckoutRateRow(String productId, String categoryCode, EffectiveRate rate) {}
+
     private CheckoutRates resolveCheckoutRates(List<String> products, boolean includeShipping, Instant now) {
-        Map<String, String> overrides = assignments(products);
-        Map<String, String> categories = new java.util.LinkedHashMap<>();
-        products.forEach(product -> categories.put(product, overrides.getOrDefault(product, defaultProductCategory())));
+        String defaultCategory = defaultProductCategory();
+        var categories = new java.util.LinkedHashMap<String, String>();
+        products.forEach(product -> categories.put(product, defaultCategory));
         if (includeShipping) {
             categories.put(SHIPPING_KEY, settings.shippingCategory());
         }
-        var codes = categories.values().stream().distinct().toList();
-        var rates = codes.isEmpty() ? Map.<String, EffectiveRate>of() : effectiveRates(codes, now.atZone(TAX_ZONE).toLocalDate());
+        if (categories.isEmpty()) {
+            return new CheckoutRates(Map.of(), Map.of());
+        }
+
+        var rows = jdbc.sql("""
+                WITH requested_categories AS (
+                    SELECT product_id, category_code FROM product_tax_categories WHERE product_id IN (:products)
+                    UNION ALL SELECT NULL, :defaultCategory
+                    UNION ALL SELECT NULL, :shippingCategory WHERE :includeShipping
+                )
+                SELECT requested.product_id, requested.category_code, c.treatment, c.rate_revision,
+                       r.fraction, r.effective_from
+                FROM requested_categories requested
+                LEFT JOIN tax_categories c ON c.code=requested.category_code AND c.active=TRUE
+                LEFT JOIN tax_rates r ON r.category_code=c.code AND r.revision=c.rate_revision AND r.active=TRUE
+                    AND r.effective_from<=:date AND (r.effective_until IS NULL OR r.effective_until>:date)
+                """).param("products", products.isEmpty() ? List.of("") : products)
+                .param("defaultCategory", defaultCategory)
+                .param("shippingCategory", includeShipping ? settings.shippingCategory() : defaultCategory)
+                .param("includeShipping", includeShipping)
+                .param("date", now.atZone(TAX_ZONE).toLocalDate())
+                .query((row, index) -> {
+                    String code = row.getString("category_code");
+                    LocalDate from = row.getObject("effective_from", LocalDate.class);
+                    EffectiveRate rate = from == null ? null : new EffectiveRate(code,
+                            Treatment.valueOf(row.getString("treatment")), row.getInt("rate_revision"),
+                            row.getBigDecimal("fraction"), from);
+                    return new CheckoutRateRow(row.getString("product_id"), code, rate);
+                }).list();
+
+        for (CheckoutRateRow row : rows) {
+            if (row.productId() != null) {
+                categories.put(row.productId(), row.categoryCode());
+            }
+        }
+        var usedCategories = new java.util.HashSet<>(categories.values());
+        Map<String, EffectiveRate> rates = new HashMap<>();
+        for (CheckoutRateRow row : rows) {
+            if (row.rate() != null && usedCategories.contains(row.categoryCode())) {
+                var prior = rates.putIfAbsent(row.categoryCode(), row.rate());
+                if (prior != null && !prior.equals(row.rate())) {
+                    throw unavailable("Multiple active tax rates for category " + row.categoryCode());
+                }
+            }
+        }
         return new CheckoutRates(categories, rates);
     }
 

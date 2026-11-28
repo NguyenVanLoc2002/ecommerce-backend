@@ -902,7 +902,7 @@ class OrderServiceTest {
 
             when(cartRepository.findByCustomerIdAndStatus(cust.getId(), CartStatus.ACTIVE))
                     .thenReturn(Optional.of(cart));
-            when(cartItemRepository.findByCartIdOrderByCreatedAtAsc(cart.getId()))
+            when(cartItemRepository.findForPricingByCartIdOrderByCreatedAtAsc(cart.getId()))
                     .thenReturn(List.of(ci));
             when(addressRepository.findByIdAndDeletedFalse(addr.getId())).thenReturn(Optional.of(addr));
             when(carrierCheckoutService.quote(eq(carrierId), any(Order.class)))
@@ -939,7 +939,7 @@ class OrderServiceTest {
             request.setVoucherCode("SAVE50");
 
             when(cartRepository.findByCustomerIdAndStatus(cust.getId(), CartStatus.ACTIVE)).thenReturn(Optional.of(cart));
-            when(cartItemRepository.findByCartIdOrderByCreatedAtAsc(cart.getId())).thenReturn(List.of(item));
+            when(cartItemRepository.findForPricingByCartIdOrderByCreatedAtAsc(cart.getId())).thenReturn(List.of(item));
             when(addressRepository.findByIdAndDeletedFalse(addr.getId())).thenReturn(Optional.of(addr));
             when(voucherService.quoteCheckoutVoucher(eq("SAVE50"), eq(cust), anyList()))
                     .thenReturn(new CheckoutVoucher(ValidateVoucherResponse.builder()

@@ -15,6 +15,9 @@ public interface CartItemRepository extends JpaRepository<CartItem, UUID> {
     @EntityGraph(attributePaths = {"variant", "variant.product", "variant.product.brand", "variant.product.media"})
     List<CartItem> findByCartIdOrderByCreatedAtAsc(UUID cartId);
 
+    @EntityGraph(attributePaths = {"variant", "variant.product", "variant.product.brand", "variant.product.categories"})
+    List<CartItem> findForPricingByCartIdOrderByCreatedAtAsc(UUID cartId);
+
     Optional<CartItem> findByCartIdAndVariantId(UUID cartId, UUID variantId);
 
     boolean existsByCartIdAndVariantId(UUID cartId, UUID variantId);
