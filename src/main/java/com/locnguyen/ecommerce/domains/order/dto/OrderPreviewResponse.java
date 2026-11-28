@@ -8,6 +8,7 @@ import lombok.Builder;
 import lombok.Getter;
 
 import com.locnguyen.ecommerce.domains.returns.enums.ReturnPolicy;
+import com.locnguyen.ecommerce.domains.shippingpolicy.FreeShippingPolicyService.Progress;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.UUID;
@@ -17,6 +18,7 @@ import java.util.UUID;
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public class OrderPreviewResponse {
 
+    private final String confirmationToken;
     private final UUID carrierId;
     private final String carrierCode;
     private final String carrierName;
@@ -25,6 +27,8 @@ public class OrderPreviewResponse {
     private final DeliveryEstimateResponse deliveryEstimate;
     private final PaymentMethod paymentMethod;
     private final BigDecimal subTotal;
+    private final Progress freeShipping;
+    private final StorefrontVatSummary vatSummary;
     private final BigDecimal discountAmount;
     private final BigDecimal shippingFee;
     private final BigDecimal totalAmount;

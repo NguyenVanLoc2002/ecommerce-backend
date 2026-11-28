@@ -4,6 +4,8 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.locnguyen.ecommerce.common.exception.AppException;
 import com.locnguyen.ecommerce.common.exception.ErrorCode;
+import com.locnguyen.ecommerce.domains.order.dto.StorefrontVatSummary;
+import com.locnguyen.ecommerce.domains.order.dto.StorefrontVatSummary.Kind;
 import com.locnguyen.ecommerce.domains.order.entity.Order;
 import com.locnguyen.ecommerce.domains.order.entity.OrderItem;
 import com.locnguyen.ecommerce.domains.order.service.tax.InclusiveVatCalculator.*;
@@ -52,19 +54,98 @@ public class OrderTaxEstimates {
         return settings.orderEstimatesEnabled();
     }
 
+    /** Merchandise only. Publication requires a price-mode approval independent of order estimates. */
+    public StorefrontVatSummary summarizeMerchandise(List<UUID> productIds) {
+        if (!settings.storefrontVatInclusive() || productIds.isEmpty()) {
+            return null;
+        }
+        List<String> products = productIds.stream().distinct().map(UUID::toString).toList();
+        try {
+            var resolved = resolveCheckoutRates(products, false, Instant.now());
+            return summarizeRates(resolved.categories(), resolved.rates());
+        } catch (AppException ex) {
+            if (ex.getErrorCode() == ErrorCode.CONFLICT) {
+                return null;
+            }
+            throw ex;
+        }
+    }
+
+    private StorefrontVatSummary summarizeRates(Map<String, String> categories, Map<String, EffectiveRate> resolvedRates) {
+        var codes = categories.entrySet().stream().filter(entry -> !SHIPPING_KEY.equals(entry.getKey()))
+                .map(Map.Entry::getValue).distinct().toList();
+        if (codes.isEmpty() || !resolvedRates.keySet().containsAll(codes)) {
+            return null;
+        }
+        var rates = codes.stream().map(resolvedRates::get).toList();
+        if (rates.stream().allMatch(rate -> rate.treatment() == Treatment.NON_TAXABLE)) {
+            return new StorefrontVatSummary(Kind.NOT_TAXABLE, null);
+        }
+        var taxable = rates.stream().filter(rate -> rate.treatment() == Treatment.TAXABLE)
+                .map(rate -> rate.fraction().stripTrailingZeros()).distinct().toList();
+        boolean hasNonTaxable = rates.stream().anyMatch(rate -> rate.treatment() == Treatment.NON_TAXABLE);
+        return taxable.size() == 1 && !hasNonTaxable
+                ? new StorefrontVatSummary(Kind.INCLUDED_SINGLE_RATE, taxable.get(0))
+                : new StorefrontVatSummary(Kind.INCLUDED_MULTIPLE_RATES, null);
+    }
+
+    public record CheckoutTax(StorefrontVatSummary summary, List<String> financialTerms) {}
+
+    public CheckoutTax resolveCheckoutTax(Order order, Instant now) {
+        if (!settings.storefrontVatInclusive() && !enabled()) {
+            return new CheckoutTax(null, List.of());
+        }
+        List<String> products = order.getItems().stream().map(OrderTaxEstimates::productId).distinct().sorted().toList();
+        boolean includeShipping = enabled() && order.getShippingFee().signum() > 0 && hasText(settings.shippingCategory());
+        CheckoutRates resolved;
+        try {
+            resolved = resolveCheckoutRates(products, includeShipping, now);
+        } catch (AppException ex) {
+            if (!enabled() && ex.getErrorCode() == ErrorCode.CONFLICT) {
+                return new CheckoutTax(null, List.of("UNAVAILABLE"));
+            }
+            throw ex;
+        }
+        var summary = settings.storefrontVatInclusive() ? summarizeRates(resolved.categories(), resolved.rates()) : null;
+        var terms = resolved.categories().entrySet().stream().map(entry -> {
+            EffectiveRate rate = resolved.rates().get(entry.getValue());
+            return entry.getKey() + ":" + (rate == null ? "UNAVAILABLE"
+                    : rate.treatment() + ":" + rate.fraction().stripTrailingZeros().toPlainString());
+        }).toList();
+        return new CheckoutTax(summary, terms);
+    }
+
+    private record CheckoutRates(Map<String, String> categories, Map<String, EffectiveRate> rates) {}
+
+    private CheckoutRates resolveCheckoutRates(List<String> products, boolean includeShipping, Instant now) {
+        Map<String, String> overrides = assignments(products);
+        Map<String, String> categories = new java.util.LinkedHashMap<>();
+        products.forEach(product -> categories.put(product, overrides.getOrDefault(product, defaultProductCategory())));
+        if (includeShipping) {
+            categories.put(SHIPPING_KEY, settings.shippingCategory());
+        }
+        var codes = categories.values().stream().distinct().toList();
+        var rates = codes.isEmpty() ? Map.<String, EffectiveRate>of() : effectiveRates(codes, now.atZone(TAX_ZONE).toLocalDate());
+        return new CheckoutRates(categories, rates);
+    }
+
+    private String defaultProductCategory() {
+        return hasText(settings.defaultProductCategory()) ? settings.defaultProductCategory() : "STANDARD_REDUCIBLE";
+    }
+
     @Transactional(propagation = Propagation.MANDATORY)
     public void capture(Order order) {
         capture(order, Instant.now());
     }
 
-    void capture(Order order, Instant estimateTime) {
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void capture(Order order, Instant estimateTime) {
         LocalDate date = estimateTime.atZone(TAX_ZONE).toLocalDate();
         List<String> products = order.getItems().stream().map(OrderTaxEstimates::productId).distinct().toList();
         Map<String, String> overrides = assignments(products);
         Map<String, String> categoryByLine = new HashMap<>();
         for (OrderItem item : order.getItems()) {
-            categoryByLine.put(item.getId().toString(), overrides.getOrDefault(productId(item),
-                    hasText(settings.defaultProductCategory()) ? settings.defaultProductCategory() : "STANDARD_REDUCIBLE"));
+            categoryByLine.put(item.getId().toString(), overrides.getOrDefault(productId(item), defaultProductCategory()));
         }
 
         if (order.getShippingFee().signum() > 0) {

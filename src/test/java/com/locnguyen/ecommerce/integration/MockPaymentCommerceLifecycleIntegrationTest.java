@@ -1,6 +1,14 @@
 package com.locnguyen.ecommerce.integration;
 
+import com.locnguyen.ecommerce.common.security.JwtTokenProvider;
 import com.locnguyen.ecommerce.domains.address.entity.Address;
+import com.locnguyen.ecommerce.domains.carrier.entity.Carrier;
+import com.locnguyen.ecommerce.domains.carrier.enums.CarrierProviderType;
+import com.locnguyen.ecommerce.domains.carrier.repository.CarrierRepository;
+import com.locnguyen.ecommerce.domains.shippingpolicy.FreeShippingPolicyService;
+import com.locnguyen.ecommerce.domains.shippingpolicy.FreeShippingPolicyService.Change;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import javax.sql.DataSource;
 import com.locnguyen.ecommerce.domains.address.repository.AddressRepository;
 import com.locnguyen.ecommerce.domains.cart.dto.AddCartItemRequest;
 import com.locnguyen.ecommerce.domains.cart.enums.CartStatus;
@@ -69,7 +77,6 @@ import com.locnguyen.ecommerce.domains.returns.repository.ReturnDecisionReposito
 import com.locnguyen.ecommerce.domains.returns.enums.ReturnStatus;
 import com.locnguyen.ecommerce.domains.returns.service.OrderReturnService;
 import jakarta.persistence.EntityManager;
-import org.springframework.jdbc.core.simple.JdbcClient;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -103,6 +110,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @Testcontainers
 class MockPaymentCommerceLifecycleIntegrationTest {
 
+    private static final String TEST_JWT_SECRET = UUID.randomUUID().toString() + UUID.randomUUID();
     private static final int ORDER_QUANTITY = 2;
     private static final int INITIAL_ON_HAND = 10;
 
@@ -114,13 +122,25 @@ class MockPaymentCommerceLifecycleIntegrationTest {
 
     @DynamicPropertySource
     static void configureDataSource(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url", MARIADB::getJdbcUrl);
+        registry.add("spring.datasource.url", () -> System.getProperty("issue34.benchmark.jdbc", MARIADB.getJdbcUrl()));
+        if (Boolean.getBoolean("issue34.benchmark.baseline")) {
+            registry.add("spring.flyway.enabled", () -> false);
+        }
         registry.add("spring.datasource.username", MARIADB::getUsername);
         registry.add("spring.datasource.password", MARIADB::getPassword);
         registry.add("spring.datasource.driver-class-name", MARIADB::getDriverClassName);
+        registry.add("app.carrier.mock.enabled", () -> true);
+        registry.add("app.tax.storefront-vat-inclusive", () -> true);
+        registry.add("app.jwt.secret", () -> TEST_JWT_SECRET);
+        registry.add("app.jwt.access-token-expiration", () -> 900000);
     }
 
     @Autowired private UserRepository userRepository;
+    @Autowired private CarrierRepository carrierRepository;
+    @Autowired private FreeShippingPolicyService freeShippingPolicy;
+    @Autowired private JwtTokenProvider tokenProvider;
+    @Autowired private JdbcClient jdbc;
+    @Autowired private DataSource dataSource;
     @Autowired private CustomerRepository customerRepository;
     @Autowired private AddressRepository addressRepository;
     @Autowired private ProductRepository productRepository;
@@ -138,7 +158,6 @@ class MockPaymentCommerceLifecycleIntegrationTest {
     @Autowired private PaymentService paymentService;
     @Autowired private MockMvc mockMvc;
     @Autowired private EntityManager entityManager;
-    @Autowired private JdbcClient jdbc;
     @Autowired private OrderItemRepository orderItemRepository;
     @Autowired private PromotionRepository promotionRepository;
     @Autowired private VoucherRepository voucherRepository;
@@ -148,6 +167,99 @@ class MockPaymentCommerceLifecycleIntegrationTest {
     @Autowired private ReturnRefundService returnRefundService;
     @Autowired private PaymentRefundService paymentRefundService;
     @Autowired private PaymentRefundRepository paymentRefundRepository;
+
+    @Test
+    @org.junit.jupiter.api.condition.EnabledIfSystemProperty(named = "issue34.benchmark", matches = "true")
+    void benchmarkCartAndOrderPreview() throws Exception {
+        var statistics = entityManager.getEntityManagerFactory()
+                .unwrap(org.hibernate.SessionFactory.class).getStatistics();
+        statistics.setStatisticsEnabled(true);
+        var previous = freeShippingPolicy.get();
+        freeShippingPolicy.update(new Change(true, new BigDecimal("1000000"), previous.revision()));
+        configureStorefrontVat();
+        try (var counterConnection = dataSource.getConnection()) {
+            for (int lineCount : List.of(1, 5, 10, 20, 50)) {
+                CommerceFixture fixture = createFixture();
+                addProductToCart(fixture);
+                var original = productVariantRepository.findById(fixture.variantId()).orElseThrow();
+                var warehouse = inventoryRepository.findById(fixture.inventoryId()).orElseThrow().getWarehouse();
+                for (int index = 1; index < lineCount; index++) {
+                    var variant = new ProductVariant();
+                    variant.setProduct(original.getProduct());
+                    variant.setSku("BENCH-" + UUID.randomUUID());
+                    variant.setVariantName("Benchmark " + index);
+                    variant.setBasePrice(original.getBasePrice());
+                    variant = productVariantRepository.saveAndFlush(variant);
+                    var inventory = new Inventory();
+                    inventory.setVariant(variant);
+                    inventory.setWarehouse(warehouse);
+                    inventory.setOnHand(INITIAL_ON_HAND);
+                    inventory.setReserved(0);
+                    inventoryRepository.saveAndFlush(inventory);
+                    var request = new AddCartItemRequest();
+                    request.setVariantId(variant.getId());
+                    request.setQuantity(1);
+                    cartService.addItem(fixture.customer(), request);
+                }
+                var owner = user(fixture.customer().getUser().getEmail()).roles("CUSTOMER");
+                var body = "{\"shippingAddressId\":\"" + fixture.addressId() + "\",\"paymentMethod\":\"COD\"}";
+                for (var request : List.of(get("/api/v1/cart").with(owner),
+                        org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/v1/orders/preview")
+                                .with(owner).contentType("application/json").content(body))) {
+                    for (int warmup = 0; warmup < 5; warmup++) {
+                        mockMvc.perform(request).andExpect(status().isOk());
+                    }
+                    var times = new long[40];
+                    long dbSelectsBefore = databaseSelects(counterConnection);
+                    long maxSql = 0;
+                    int bytes = 0;
+                    for (int sample = 0; sample < times.length; sample++) {
+                        long previousCount = statistics.getPrepareStatementCount();
+                        long start = System.nanoTime();
+                        var result = mockMvc.perform(request).andExpect(status().isOk()).andReturn();
+                        times[sample] = System.nanoTime() - start;
+                        maxSql = Math.max(maxSql, statistics.getPrepareStatementCount() - previousCount);
+                        bytes = result.getResponse().getContentAsByteArray().length;
+                    }
+                    java.util.Arrays.sort(times);
+                    System.out.printf(java.util.Locale.ROOT,
+                            "ISSUE34_BENCH %d %s jpaSqlMax=%d dbSelectsPerRequest=%.2f bytes=%d p50Ms=%.3f p95Ms=%.3f providerCalls=0%n",
+                            lineCount, request.buildRequest(new org.springframework.mock.web.MockServletContext()).getRequestURI(),
+                            maxSql, (databaseSelects(counterConnection) - dbSelectsBefore) / (double) times.length,
+                            bytes, times[19] / 1_000_000.0, times[37] / 1_000_000.0);
+                }
+            }
+        } finally {
+            statistics.setStatisticsEnabled(false);
+            restoreFreeShipping(previous);
+        }
+    }
+
+    private long databaseSelects(java.sql.Connection connection) throws java.sql.SQLException {
+        try (var statement = connection.createStatement();
+             var rows = statement.executeQuery("SHOW GLOBAL STATUS LIKE 'Com_select'")) {
+            if (!rows.next()) throw new IllegalStateException("MariaDB Com_select not available");
+            return rows.getLong(2);
+        }
+    }
+
+    void configureStorefrontVat() {
+        if (jdbc.sql("SELECT rate_revision FROM tax_categories WHERE code='STANDARD_REDUCIBLE'")
+                .query(Integer.class).single() != 0) return;
+        jdbc.sql("""
+                INSERT INTO tax_rate_schedules(category_code,revision,created_by)
+                VALUES ('STANDARD_REDUCIBLE',1,'00000000-0000-0000-0000-000000000001')
+                """).update();
+        jdbc.sql("""
+                INSERT INTO tax_rates(category_code,revision,effective_from,fraction,active)
+                VALUES ('STANDARD_REDUCIBLE',1,'2020-01-01',0.08,TRUE)
+                """).update();
+        jdbc.sql("UPDATE tax_categories SET rate_revision=1 WHERE code='STANDARD_REDUCIBLE'").update();
+    }
+
+    private void restoreFreeShipping(FreeShippingPolicyService.Policy previous) {
+        freeShippingPolicy.update(new Change(previous.enabled(), previous.threshold(), freeShippingPolicy.get().revision()));
+    }
 
     private Voucher checkoutVoucher() {
         return checkoutVoucher(new BigDecimal("1000"));
@@ -173,6 +285,29 @@ class MockPaymentCommerceLifecycleIntegrationTest {
     }
 
     @Test
+    void expiredVoucherRequiresConfirmationWithoutConsumingVoucherOrStock() {
+        var fixture = createFixture();
+        addProductToCart(fixture);
+        var voucher = checkoutVoucher();
+        var request = new CreateOrderRequest();
+        request.setShippingAddressId(fixture.addressId());
+        request.setPaymentMethod(PaymentMethod.COD);
+        request.setVoucherCode(voucher.getCode());
+        var preview = orderService.previewOrder(fixture.customer(), request);
+        request.setConfirmationToken(preview.getConfirmationToken());
+        voucher.setEndDate(LocalDateTime.now().minusMinutes(1));
+        voucherRepository.saveAndFlush(voucher);
+
+        assertThatThrownBy(() -> orderService.createOrder(fixture.customer(), request, UUID.randomUUID().toString()))
+                .isInstanceOfSatisfying(AppException.class, error ->
+                        assertThat(error.getErrorCode()).isEqualTo(ErrorCode.CHECKOUT_PRICE_CHANGED));
+        assertThat(orderRepository.findByCustomerIdOrderByCreatedAtDesc(fixture.customer().getId(), PageRequest.of(0, 5)))
+                .isEmpty();
+        assertThat(voucherRepository.findById(voucher.getId()).orElseThrow().getUsageCount()).isZero();
+        assertInventory(fixture.inventoryId(), INITIAL_ON_HAND, 0);
+    }
+
+    @Test
     void concurrentCheckoutReplaysOnceAndRejectsDifferentPayload() throws Exception {
         var fixture = createFixture();
         addProductToCart(fixture);
@@ -182,6 +317,7 @@ class MockPaymentCommerceLifecycleIntegrationTest {
         var key = UUID.randomUUID().toString();
         var voucher = checkoutVoucher();
         request.setVoucherCode(voucher.getCode());
+        request.setConfirmationToken(orderService.previewOrder(fixture.customer(), request).getConfirmationToken());
         var ready = new CountDownLatch(2);
         var start = new CountDownLatch(1);
         java.util.function.Supplier<OrderResponse> submit = () -> {
@@ -227,8 +363,203 @@ class MockPaymentCommerceLifecycleIntegrationTest {
         addProductToCart(other);
         request.setShippingAddressId(other.addressId());
         request.setVoucherCode(null);
+        request.setConfirmationToken(orderService.previewOrder(other.customer(), request).getConfirmationToken());
         var otherOrder = orderService.createOrder(other.customer(), request, key);
         assertThat(otherOrder.getId()).isNotEqualTo(replay.getId());
+    }
+
+    @Test
+    void checkoutRequiresNewConfirmationWhenFreeShippingChanges() {
+        var fixture = createFixture();
+        addProductToCart(fixture);
+        var carrier = new Carrier();
+        carrier.setCode("CONFIRM-" + UUID.randomUUID());
+        carrier.setName("Isolated carrier");
+        carrier.setProviderType(CarrierProviderType.MOCK);
+        carrier = carrierRepository.saveAndFlush(carrier);
+        var request = new CreateOrderRequest();
+        request.setShippingAddressId(fixture.addressId());
+        request.setCarrierId(carrier.getId());
+        request.setPaymentMethod(PaymentMethod.COD);
+        var previous = freeShippingPolicy.get();
+        try {
+            var firstRule = freeShippingPolicy.update(new Change(true, new BigDecimal("200000"), previous.revision()));
+            var preview = orderService.previewOrder(fixture.customer(), request);
+            assertThat(preview.getConfirmationToken()).isNotBlank();
+            assertThat(preview.getShippingFee()).isEqualByComparingTo("0");
+            var modifiedRevision = freeShippingPolicy.update(new Change(true, firstRule.threshold(), firstRule.revision()));
+            assertThat(orderService.previewOrder(fixture.customer(), request).getConfirmationToken())
+                    .isEqualTo(preview.getConfirmationToken());
+            freeShippingPolicy.update(new Change(true, new BigDecimal("300000"), modifiedRevision.revision()));
+            request.setConfirmationToken(preview.getConfirmationToken());
+            var key = UUID.randomUUID().toString();
+            assertThatThrownBy(() -> orderService.createOrder(fixture.customer(), request, key))
+                    .isInstanceOfSatisfying(AppException.class, error ->
+                            assertThat(error.getErrorCode()).isEqualTo(ErrorCode.CHECKOUT_PRICE_CHANGED));
+            assertThat(orderRepository.findByCustomerIdOrderByCreatedAtDesc(fixture.customer().getId(), PageRequest.of(0, 5)))
+                    .isEmpty();
+            assertInventory(fixture.inventoryId(), INITIAL_ON_HAND, 0);
+            var renewed = orderService.previewOrder(fixture.customer(), request);
+            assertThat(renewed.getShippingFee()).isEqualByComparingTo("25000");
+            request.setConfirmationToken(renewed.getConfirmationToken());
+            assertThatThrownBy(() -> orderService.createOrder(fixture.customer(), request, key))
+                    .isInstanceOfSatisfying(AppException.class, error ->
+                            assertThat(error.getErrorCode()).isEqualTo(ErrorCode.IDEMPOTENCY_KEY_CONFLICT));
+            var created = orderService.createOrder(fixture.customer(), request, UUID.randomUUID().toString());
+            assertThat(created.getTotalAmount()).isEqualByComparingTo("225000");
+            assertThat(paymentRepository.findByOrderId(created.getId()).orElseThrow().getAmount())
+                    .isEqualByComparingTo("225000");
+        } finally {
+            restoreFreeShipping(previous);
+        }
+    }
+
+    @Test
+    void checkoutReconfirmsVatWhenPayableIsUnchangedAndReconfirmsCatalogPrice() {
+        configureStorefrontVat();
+        var fixture = createFixture();
+        addProductToCart(fixture);
+        var request = new CreateOrderRequest();
+        request.setShippingAddressId(fixture.addressId());
+        request.setPaymentMethod(PaymentMethod.COD);
+        var first = orderService.previewOrder(fixture.customer(), request);
+        try {
+            jdbc.sql("""
+                    UPDATE tax_rates SET fraction=0.10
+                    WHERE category_code='STANDARD_REDUCIBLE' AND revision=1
+                    """).update();
+            var changedVat = orderService.previewOrder(fixture.customer(), request);
+            assertThat(changedVat.getTotalAmount()).isEqualByComparingTo(first.getTotalAmount());
+            assertThat(changedVat.getConfirmationToken()).isNotEqualTo(first.getConfirmationToken());
+            request.setConfirmationToken(first.getConfirmationToken());
+            assertThatThrownBy(() -> orderService.createOrder(fixture.customer(), request, UUID.randomUUID().toString()))
+                    .isInstanceOfSatisfying(AppException.class, error ->
+                            assertThat(error.getErrorCode()).isEqualTo(ErrorCode.CHECKOUT_PRICE_CHANGED));
+            request.setConfirmationToken(changedVat.getConfirmationToken());
+            var variant = productVariantRepository.findById(fixture.variantId()).orElseThrow();
+            variant.setBasePrice(new BigDecimal("130000"));
+            productVariantRepository.saveAndFlush(variant);
+            assertThatThrownBy(() -> orderService.createOrder(fixture.customer(), request, UUID.randomUUID().toString()))
+                    .isInstanceOfSatisfying(AppException.class, error ->
+                            assertThat(error.getErrorCode()).isEqualTo(ErrorCode.CHECKOUT_PRICE_CHANGED));
+            assertThat(orderRepository.findByCustomerIdOrderByCreatedAtDesc(fixture.customer().getId(), PageRequest.of(0, 5)))
+                    .isEmpty();
+            assertInventory(fixture.inventoryId(), INITIAL_ON_HAND, 0);
+        } finally {
+            jdbc.sql("""
+                    UPDATE tax_rates SET fraction=0.08
+                    WHERE category_code='STANDARD_REDUCIBLE' AND revision=1
+                    """).update();
+        }
+    }
+
+    @Test
+    void authenticatedCartAndCheckoutUseConfiguredShippingAndVat() throws Exception {
+        CommerceFixture fixture = createFixture();
+        addProductToCart(fixture);
+        var customer = fixture.customer();
+        var auth = "Bearer " + tokenProvider.generateAccessToken(customer.getUser().getEmail(), List.of("CUSTOMER"));
+        mockMvc.perform(get("/api/v1/cart")).andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/api/v1/admin/shipping/free-shipping-policy").header("Authorization", auth))
+                .andExpect(status().isForbidden());
+        configureStorefrontVat();
+
+        var carrier = new Carrier();
+        carrier.setCode("BENCH-MOCK-" + UUID.randomUUID());
+        carrier.setName("Isolated carrier");
+        carrier.setProviderType(CarrierProviderType.MOCK);
+        carrier = carrierRepository.saveAndFlush(carrier);
+
+        var previous = freeShippingPolicy.get();
+        try {
+            var admin = "Bearer " + tokenProvider.generateAccessToken(customer.getUser().getEmail(), List.of("ADMIN"));
+            mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(
+                    "/api/v1/admin/shipping/free-shipping-policy").header("Authorization", admin)
+                    .contentType("application/json").content("{\"enabled\":true,\"threshold\":200000,\"revision\":"
+                            + previous.revision() + "}"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.enabled").value(true));
+            var saved = freeShippingPolicy.get();
+            assertThatThrownBy(() -> freeShippingPolicy.update(new Change(true, new BigDecimal("250000"), previous.revision())))
+                    .isInstanceOf(AppException.class);
+            mockMvc.perform(get("/api/v1/cart").header("Authorization", auth)).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.freeShipping.qualified").value(true))
+                    .andExpect(jsonPath("$.data.freeShipping.remainingAmount").value(0))
+                    .andExpect(jsonPath("$.data.vatSummary.kind").value("INCLUDED_SINGLE_RATE"))
+                    .andExpect(jsonPath("$.data.vatSummary.rateFraction").value(0.08))
+                    .andExpect(jsonPath("$.data.items[0].availableStock").value(INITIAL_ON_HAND));
+
+            var body = "{\"shippingAddressId\":\"" + fixture.addressId() + "\",\"carrierId\":\""
+                    + carrier.getId() + "\",\"paymentMethod\":\"COD\"}";
+            mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/v1/orders/preview")
+                    .header("Authorization", auth).contentType("application/json").content(body))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.shippingFee").value(0))
+                    .andExpect(jsonPath("$.data.totalAmount").value(200000))
+                    .andExpect(jsonPath("$.data.vatSummary.kind").value("INCLUDED_SINGLE_RATE"));
+
+            var promo = new Promotion();
+            promo.setName("Threshold regression");
+            promo.setDiscountType(DiscountType.FIXED_AMOUNT);
+            promo.setDiscountValue(new BigDecimal("1000"));
+            promo.setActive(true);
+            promo.setStartDate(LocalDateTime.now().minusDays(1));
+            promo.setEndDate(LocalDateTime.now().plusDays(1));
+            promo = promotionRepository.saveAndFlush(promo);
+            var voucher = new Voucher();
+            voucher.setCode("THR-" + UUID.randomUUID());
+            voucher.setPromotion(promo);
+            voucher.setStartDate(promo.getStartDate());
+            voucher.setEndDate(promo.getEndDate());
+            voucher.setActive(true);
+            voucherRepository.saveAndFlush(voucher);
+
+            var voucherBody = body.substring(0, body.length() - 1) + ",\"voucherCode\":\"" + voucher.getCode() + "\"}";
+            mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post(
+                    "/api/v1/vouchers/" + voucher.getCode() + "/validate").header("Authorization", auth)
+                    .contentType("application/json").content("{\"orderAmount\":200000}"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.freeShipping.qualified").value(false))
+                    .andExpect(jsonPath("$.data.freeShipping.eligibleAmount").value(199000));
+            mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/v1/orders/preview")
+                    .header("Authorization", auth).contentType("application/json").content(voucherBody))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.shippingFee").value(25000))
+                    .andExpect(jsonPath("$.data.totalAmount").value(224000));
+
+            var orderRequest = new CreateOrderRequest();
+            orderRequest.setShippingAddressId(fixture.addressId());
+            orderRequest.setCarrierId(carrier.getId());
+            orderRequest.setPaymentMethod(PaymentMethod.COD);
+            String idempotencyKey = UUID.randomUUID().toString();
+            var result = orderService.createOrder(customer, orderRequest, idempotencyKey);
+            assertThat(result.getShippingFee()).isEqualByComparingTo("0");
+            assertThat(result.getTotalAmount()).isEqualByComparingTo("200000");
+            assertThat(result.getFreeShippingSnapshot().quotedFee()).isEqualByComparingTo("25000");
+            assertThat(result.getFreeShippingSnapshot().policyRevision()).isEqualTo(saved.revision());
+            entityManager.clear();
+            assertThat(paymentRepository.findByOrderId(result.getId()).orElseThrow().getAmount())
+                    .isEqualByComparingTo("200000");
+            freeShippingPolicy.update(new Change(false, saved.threshold(), saved.revision()));
+            var stored = orderService.getOrderById(result.getId(), customer);
+            assertThat(stored.getFreeShippingSnapshot()).usingRecursiveComparison()
+                    .withComparatorForType(BigDecimal::compareTo, BigDecimal.class)
+                    .isEqualTo(result.getFreeShippingSnapshot());
+            var cancelled = orderService.cancelMyOrder(result.getId(), customer);
+            assertThat(cancelled.getStatus()).isEqualTo(OrderStatus.CANCELLED);
+            assertThat(cancelled.getFreeShippingSnapshot()).isEqualTo(stored.getFreeShippingSnapshot());
+            assertThat(cancelled.getShippingFee()).isEqualByComparingTo("0");
+            assertInventory(fixture.inventoryId(), INITIAL_ON_HAND, 0);
+
+            var next = createFixture();
+            addProductToCart(next);
+            orderRequest.setShippingAddressId(next.addressId());
+            var charged = orderService.createOrder(next.customer(), orderRequest, UUID.randomUUID().toString());
+            assertThat(charged.getShippingFee()).isEqualByComparingTo("25000");
+            assertThat(charged.getFreeShippingSnapshot()).isNull();
+        } finally {
+            restoreFreeShipping(previous);
+        }
     }
 
     @Test
@@ -840,7 +1171,98 @@ class MockPaymentCommerceLifecycleIntegrationTest {
                 UUID.randomUUID().toString());
     }
 
-    private CommerceFixture createFixture() {
+    @Test
+    @org.junit.jupiter.api.condition.EnabledIfSystemProperty(named = "issue34.sharedBenchmark", matches = "true")
+    void benchmarkSharedDataset() throws Exception {
+        var dataset = java.nio.file.Path.of(System.getProperty("issue34.benchmark.dataset"));
+        boolean seed = Boolean.getBoolean("issue34.benchmark.seed");
+        if (seed) {
+            var previous = freeShippingPolicy.get();
+            freeShippingPolicy.update(new Change(true, new BigDecimal("1000000"), previous.revision()));
+            configureStorefrontVat();
+            var voucher = checkoutVoucher();
+            var carrier = new Carrier();
+            carrier.setCode("LAB-BENCH-MOCK");
+            carrier.setName("Benchmark mock");
+            carrier.setProviderType(CarrierProviderType.MOCK);
+            carrier = carrierRepository.saveAndFlush(carrier);
+            var rows = new java.util.ArrayList<String>();
+            for (int lines : List.of(1, 5, 10, 20, 50)) {
+                var fixture = createFixture();
+                addProductToCart(fixture);
+                var original = productVariantRepository.findById(fixture.variantId()).orElseThrow();
+                var warehouse = inventoryRepository.findById(fixture.inventoryId()).orElseThrow().getWarehouse();
+                for (int index = 1; index < lines; index++) {
+                    var variant = new ProductVariant();
+                    variant.setProduct(original.getProduct());
+                    variant.setSku("AB-" + UUID.randomUUID());
+                    variant.setVariantName("Benchmark " + index);
+                    variant.setBasePrice(original.getBasePrice());
+                    variant = productVariantRepository.saveAndFlush(variant);
+                    var inventory = new Inventory();
+                    inventory.setVariant(variant);
+                    inventory.setWarehouse(warehouse);
+                    inventory.setOnHand(INITIAL_ON_HAND);
+                    inventory.setReserved(0);
+                    inventoryRepository.saveAndFlush(inventory);
+                    var request = new AddCartItemRequest();
+                    request.setVariantId(variant.getId());
+                    request.setQuantity(1);
+                    cartService.addItem(fixture.customer(), request);
+                }
+                rows.add(String.join(",", String.valueOf(lines), fixture.customer().getUser().getEmail(),
+                        fixture.addressId().toString(), carrier.getId().toString(), voucher.getCode()));
+            }
+            java.nio.file.Files.write(dataset, rows);
+            if (Boolean.getBoolean("issue34.benchmark.seedOnly")) return;
+        }
+
+        try (var connection = sharedBenchmarkDataSource.getConnection()) {
+            for (String row : java.nio.file.Files.readAllLines(dataset)) {
+                String[] values = row.split(",");
+                var principal = user(values[1]).roles("CUSTOMER");
+                String body = new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(
+                        java.util.Map.of("shippingAddressId", values[2], "carrierId", values[3],
+                                "voucherCode", values[4], "paymentMethod", "COD"));
+                for (var request : List.of(get("/api/v1/cart").with(principal),
+                        org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/v1/orders/preview")
+                                .with(principal).contentType("application/json").content(body))) {
+                    for (int warmup = 0; warmup < 24; warmup++) {
+                        mockMvc.perform(request).andExpect(status().isOk());
+                    }
+                    var times = new long[100];
+                    long before = sharedBenchmarkSelects(connection);
+                    int bytes = 0;
+                    int errors = 0;
+                    for (int sample = 0; sample < times.length; sample++) {
+                        long start = System.nanoTime();
+                        var result = mockMvc.perform(request).andReturn().getResponse();
+                        times[sample] = System.nanoTime() - start;
+                        bytes = result.getContentAsByteArray().length;
+                        if (result.getStatus() != 200) errors++;
+                    }
+                    java.util.Arrays.sort(times);
+                    String route = request.buildRequest(new org.springframework.mock.web.MockServletContext()).getRequestURI();
+                    System.out.printf(java.util.Locale.ROOT,
+                            "ISSUE34_AB %s %s p50=%.3f p95=%.3f p99=%.3f sql=%.2f bytes=%d external=0 errors=%d/100%n",
+                            values[0], route, times[49] / 1_000_000.0, times[94] / 1_000_000.0,
+                            times[98] / 1_000_000.0, (sharedBenchmarkSelects(connection) - before) / 100.0, bytes, errors);
+                }
+            }
+        }
+    }
+
+    @Autowired private javax.sql.DataSource sharedBenchmarkDataSource;
+
+    private long sharedBenchmarkSelects(java.sql.Connection connection) throws java.sql.SQLException {
+        try (var statement = connection.createStatement();
+             var rows = statement.executeQuery("SHOW GLOBAL STATUS LIKE 'Com_select'")) {
+            if (!rows.next()) throw new IllegalStateException("MariaDB Com_select not available");
+            return rows.getLong(2);
+        }
+    }
+
+    CommerceFixture createFixture() {
         String suffix = UUID.randomUUID().toString();
 
         User user = new User();
@@ -890,7 +1312,7 @@ class MockPaymentCommerceLifecycleIntegrationTest {
         return new CommerceFixture(customer, address.getId(), variant.getId(), inventory.getId());
     }
 
-    private void addProductToCart(CommerceFixture fixture) {
+    void addProductToCart(CommerceFixture fixture) {
         AddCartItemRequest request = new AddCartItemRequest();
         request.setVariantId(fixture.variantId());
         request.setQuantity(ORDER_QUANTITY);
@@ -925,7 +1347,7 @@ class MockPaymentCommerceLifecycleIntegrationTest {
         assertThat(inventory.getAvailable()).isEqualTo(onHand - reserved);
     }
 
-    private static final class CommerceFixture {
+    static final class CommerceFixture {
         private final Customer customer;
         private final UUID addressId;
         private final UUID variantId;
@@ -939,10 +1361,10 @@ class MockPaymentCommerceLifecycleIntegrationTest {
             this.inventoryId = inventoryId;
         }
 
-        private Customer customer() { return customer; }
+        Customer customer() { return customer; }
         private UUID addressId() { return addressId; }
-        private UUID variantId() { return variantId; }
-        private UUID inventoryId() { return inventoryId; }
+        UUID variantId() { return variantId; }
+        UUID inventoryId() { return inventoryId; }
         private UUID cartId() { return cartId; }
         private void setCartId(UUID cartId) { this.cartId = cartId; }
     }

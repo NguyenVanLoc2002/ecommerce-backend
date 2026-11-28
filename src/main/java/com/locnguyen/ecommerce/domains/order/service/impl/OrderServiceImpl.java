@@ -39,6 +39,7 @@ import com.locnguyen.ecommerce.domains.order.dto.OrderAdminFilter;
 import com.locnguyen.ecommerce.domains.order.dto.OrderFilter;
 import com.locnguyen.ecommerce.domains.order.dto.OrderListItemResponse;
 import com.locnguyen.ecommerce.domains.order.dto.OrderPreviewResponse;
+import com.locnguyen.ecommerce.domains.order.dto.StorefrontVatSummary;
 import com.locnguyen.ecommerce.domains.order.dto.OrderResponse;
 import com.locnguyen.ecommerce.domains.order.entity.Order;
 import com.locnguyen.ecommerce.domains.order.entity.OrderDeliverySla;
@@ -51,8 +52,10 @@ import com.locnguyen.ecommerce.domains.order.repository.OrderItemRepository;
 import com.locnguyen.ecommerce.domains.order.repository.OrderItemCountProjection;
 import com.locnguyen.ecommerce.domains.order.repository.OrderRepository;
 import com.locnguyen.ecommerce.domains.order.service.OrderService;
-import com.locnguyen.ecommerce.domains.order.service.CheckoutTransaction;
 import com.locnguyen.ecommerce.domains.order.service.tax.OrderTaxEstimates;
+import com.locnguyen.ecommerce.domains.shippingpolicy.FreeShippingPolicyService;
+import com.locnguyen.ecommerce.domains.shippingpolicy.FreeShippingPolicyService.Progress;
+import com.locnguyen.ecommerce.domains.order.entity.OrderFreeShipping;
 import com.locnguyen.ecommerce.domains.order.service.OrderHoldService;
 import com.locnguyen.ecommerce.domains.order.service.CheckoutHoldPolicy;
 import com.locnguyen.ecommerce.domains.invoice.service.InvoiceService;
@@ -67,6 +70,9 @@ import com.locnguyen.ecommerce.domains.productvariant.entity.ProductVariant;
 import com.locnguyen.ecommerce.domains.promotion.dto.CheckoutVoucher;
 import com.locnguyen.ecommerce.domains.promotion.dto.VoucherLine;
 import com.locnguyen.ecommerce.domains.order.service.OrderVoucherAllocation;
+import com.locnguyen.ecommerce.domains.order.service.CheckoutPricingConfirmation;
+import com.locnguyen.ecommerce.domains.order.service.CheckoutTransaction;
+import java.time.Instant;
 import com.locnguyen.ecommerce.domains.promotion.dto.ValidateVoucherResponse;
 import com.locnguyen.ecommerce.domains.promotion.service.VoucherService;
 import lombok.RequiredArgsConstructor;
@@ -112,7 +118,9 @@ public class OrderServiceImpl implements OrderService {
     private final ShipmentService shipmentService;
     private final InvoiceService invoiceService;
     private final OrderTaxEstimates orderTaxEstimates;
+    private final CheckoutPricingConfirmation pricingConfirmation;
     private final CheckoutTransaction checkoutTransaction;
+    private final FreeShippingPolicyService freeShippingPolicy;
 
     private static final int CUSTOMER_ORDER_ITEM_PREVIEW_LIMIT = 3;
     private static final Set<String> ADMIN_ORDER_SORT_FIELDS = Set.of("orderCode", "status", "createdAt", "totalAmount");
@@ -124,10 +132,22 @@ public class OrderServiceImpl implements OrderService {
         if (request.getPaymentMethod() == PaymentMethod.EXCHANGE) {
             throw new AppException(ErrorCode.BAD_REQUEST, "Replacement orders are created from an approved exchange");
         }
-        Order order = buildDraftOrder(customer, draft.address(), draft.cartItems(), request, CodeGenerator.generateOrderCode());
-        applyVoucherPreview(order, customer, request.getVoucherCode());
-        CheckoutCarrierQuoteResponse quote = applyShippingSelection(order, request.getCarrierId());
-        return buildPreviewResponse(order, quote);
+        Order order = buildDraftOrder(customer, draft.address(), draft.cartItems(), request, CodeGenerator.generateOrderCode(), false);
+        CheckoutVoucher voucher = applyVoucherPreview(order, customer, request.getVoucherCode());
+        Progress progress = evaluateFreeShipping(order);
+        CheckoutCarrierQuoteResponse quote = applyShippingSelection(order, request.getCarrierId(), progress);
+        String confirmation = null;
+        StorefrontVatSummary vatSummary;
+        if (pricingConfirmation.available()) {
+            allocateVoucher(order, voucher);
+            var tax = orderTaxEstimates.resolveCheckoutTax(order, Instant.now());
+            vatSummary = tax.summary();
+            confirmation = pricingConfirmation.issue(customer.getId(), request, order, progress, tax.financialTerms());
+        } else {
+            vatSummary = orderTaxEstimates.summarizeMerchandise(order.getItems().stream()
+                    .map(item -> item.getVariant().getProduct().getId()).toList());
+        }
+        return buildPreviewResponse(order, quote, progress, confirmation, vatSummary);
     }
 
     @Override
@@ -172,14 +192,41 @@ public class OrderServiceImpl implements OrderService {
         if (paymentMethod == PaymentMethod.EXCHANGE) {
             throw new AppException(ErrorCode.BAD_REQUEST, "Replacement orders are created from an approved exchange");
         }
-        Order order = buildDraftOrder(customer, draft.address(), draft.cartItems(), request, orderCode);
+        Order order = buildDraftOrder(customer, draft.address(), draft.cartItems(), request, orderCode, true);
+        boolean confirmed = pricingConfirmation.appliesTo(request);
+        pricingConfirmation.requireToken(request);
+        Instant pricingTime = Instant.now();
+        Progress progress = null;
+        String expected = null;
+        if (confirmed) {
+            CheckoutVoucher previewVoucher = applyVoucherForConfirmation(() ->
+                    applyVoucherPreview(order, customer, request.getVoucherCode()));
+            allocateVoucher(order, previewVoucher);
+            progress = evaluateFreeShipping(order);
+            applyShippingSelection(order, request.getCarrierId(), progress);
+            expected = confirmationFor(customer, request, order, progress, pricingTime);
+            pricingConfirmation.verify(request.getConfirmationToken(), expected);
+        }
+
         snapshotExchangePrices(order);
-        order = orderRepository.save(order);
-        applyVoucherDuringCheckout(order, customer, request.getVoucherCode());
-        applyShippingSelection(order, request.getCarrierId());
+        Order savedOrder = orderRepository.save(order);
+        if (confirmed) {
+            applyVoucherForConfirmation(() -> {
+                applyVoucherDuringCheckout(savedOrder, customer, request.getVoucherCode());
+                return null;
+            });
+            pricingConfirmation.verify(expected, confirmationFor(customer, request, savedOrder, progress, pricingTime));
+        } else {
+            applyVoucherDuringCheckout(savedOrder, customer, request.getVoucherCode());
+            applyShippingSelection(savedOrder, request.getCarrierId(), evaluateFreeShipping(savedOrder));
+        }
         if (orderTaxEstimates.enabled()) {
             orderRepository.flush();
-            orderTaxEstimates.capture(order);
+            if (confirmed) {
+                orderTaxEstimates.capture(savedOrder, pricingTime);
+            } else {
+                orderTaxEstimates.capture(savedOrder);
+            }
         }
 
         List<UUID> variantIds = draft.cartItems().stream()
@@ -218,17 +265,17 @@ public class OrderServiceImpl implements OrderService {
         cartRepository.save(draft.cart());
 
         if (paymentMethod == PaymentMethod.COD) {
-            paymentService.createCodPayment(order);
+            paymentService.createCodPayment(savedOrder);
         }
 
         log.info("Order created: code={} customerId={} items={} total={} payment={} by={}",
-                orderCode, customer.getId(), draft.cartItems().size(), order.getTotalAmount(),
+                orderCode, customer.getId(), draft.cartItems().size(), savedOrder.getTotalAmount(),
                 paymentMethod, SecurityUtils.getCurrentUsernameOrSystem());
         auditLogService.logInTransaction(AuditAction.ORDER_CREATED, "ORDER", orderCode,
-                "items=" + draft.cartItems().size() + " total=" + order.getTotalAmount());
+                "customerId=" + customer.getId() + " items=" + draft.cartItems().size() + " total=" + savedOrder.getTotalAmount());
 
-        idempotencyService.markComplete(idem.getId(), "ORDER", order.getId().toString(), 201);
-        return buildOrderResponse(order);
+        idempotencyService.markComplete(idem.getId(), "ORDER", savedOrder.getId().toString(), 201);
+        return buildOrderResponse(savedOrder);
     }
 
     @Override
@@ -649,7 +696,7 @@ public class OrderServiceImpl implements OrderService {
     }
 
     private Order buildDraftOrder(Customer customer, Address address, List<CartItem> cartItems,
-                                  CreateOrderRequest request, String orderCode) {
+                                  CreateOrderRequest request, String orderCode, boolean captureItemImages) {
         PaymentMethod paymentMethod = request.getPaymentMethod() != null
                 ? request.getPaymentMethod()
                 : PaymentMethod.COD;
@@ -688,7 +735,9 @@ public class OrderServiceImpl implements OrderService {
             item.setProductName(variant.getProduct().getName());
             item.setVariantName(variant.getVariantName());
             item.setSku(variant.getSku());
-            item.setProductImageUrl(resolveOrderItemImageUrl(variant));
+            if (captureItemImages) {
+                item.setProductImageUrl(resolveOrderItemImageUrl(variant));
+            }
             item.setUnitPrice(variant.getBasePrice());
             item.setSalePrice(variant.getSalePrice());
             item.setQuantity(ci.getQuantity());
@@ -736,7 +785,11 @@ public class OrderServiceImpl implements OrderService {
                         .orElse(null));
     }
 
-    private CheckoutCarrierQuoteResponse applyShippingSelection(Order order, UUID carrierId) {
+    private Progress evaluateFreeShipping(Order order) {
+        return freeShippingPolicy.evaluate(order.getSubTotal().subtract(order.getDiscountAmount()));
+    }
+
+    private CheckoutCarrierQuoteResponse applyShippingSelection(Order order, UUID carrierId, Progress progress) {
         if (carrierId == null) {
             order.setCarrierId(null);
             order.setCarrierCode(null);
@@ -756,7 +809,14 @@ public class OrderServiceImpl implements OrderService {
         var estimate = quote.getDeliveryEstimate();
         order.setDeliverySla(estimate == null ? null : new OrderDeliverySla(
                 estimate.serviceCode(), estimate.minBusinessDays(), estimate.maxBusinessDays()));
-        order.setShippingFee(quote.getShippingFee() != null ? quote.getShippingFee() : BigDecimal.ZERO);
+        BigDecimal quotedFee = quote.getShippingFee() != null ? quote.getShippingFee() : BigDecimal.ZERO;
+        if (progress != null && progress.qualified() && quotedFee.signum() > 0) {
+            order.setFreeShippingSnapshot(new OrderFreeShipping(progress.policyRevision(), progress.threshold(),
+                    progress.eligibleAmount(), quotedFee));
+            order.setShippingFee(BigDecimal.ZERO);
+        } else {
+            order.setShippingFee(quotedFee);
+        }
         order.setTotalAmount(order.getSubTotal()
                 .subtract(order.getDiscountAmount())
                 .add(order.getShippingFee()));
@@ -774,25 +834,49 @@ public class OrderServiceImpl implements OrderService {
         }
         List<VoucherLine> lines = items.stream().map(item -> voucherLine(item.getVariant(),
                 resolveEffectivePrice(item.getVariant()).multiply(BigDecimal.valueOf(item.getQuantity())))).toList();
-        return voucherService.quoteCheckoutVoucher(voucherCode, customer, lines).quote();
+        var response = voucherService.quoteCheckoutVoucher(voucherCode, customer, lines).quote();
+        return response.toBuilder().freeShipping(freeShippingPolicy.evaluate(response.getFinalAmount())).build();
     }
 
-    private void applyVoucherPreview(Order order, Customer customer, String voucherCode) {
-        if (voucherCode != null && !voucherCode.isBlank()) {
-            applyVoucherTotals(order, voucherService.quoteCheckoutVoucher(voucherCode, customer, voucherLines(order)));
+    private String confirmationFor(Customer customer, CreateOrderRequest request, Order order, Progress progress, Instant now) {
+        return pricingConfirmation.issue(customer.getId(), request, order, progress,
+                orderTaxEstimates.resolveCheckoutTax(order, now).financialTerms());
+    }
+
+    private <T> T applyVoucherForConfirmation(java.util.function.Supplier<T> action) {
+        try {
+            return action.get();
+        } catch (AppException ex) {
+            if (ex.getErrorCode().getCode().startsWith("VOUCHER_")) {
+                throw pricingConfirmation.changed();
+            }
+            throw ex;
         }
+    }
+
+    private CheckoutVoucher applyVoucherPreview(Order order, Customer customer, String voucherCode) {
+        if (voucherCode == null || voucherCode.isBlank()) {
+            return null;
+        }
+        CheckoutVoucher voucher = voucherService.quoteCheckoutVoucher(voucherCode, customer, voucherLines(order));
+        applyVoucherTotals(order, voucher);
+        return voucher;
     }
 
     private void applyVoucherDuringCheckout(Order order, Customer customer, String voucherCode) {
-        java.util.Set<OrderItem> eligible = java.util.Set.of();
+        CheckoutVoucher voucher = null;
         if (voucherCode != null && !voucherCode.isBlank()) {
-            CheckoutVoucher voucher = voucherService.redeemCheckoutVoucher(
-                    voucherCode, customer, order.getId(), voucherLines(order));
+            voucher = voucherService.redeemCheckoutVoucher(voucherCode, customer, order.getId(), voucherLines(order));
             applyVoucherTotals(order, voucher);
-            eligible = order.getItems().stream()
-                    .filter(item -> voucher.eligibleVariantIds().contains(item.getVariant().getId()))
-                    .collect(Collectors.toUnmodifiableSet());
         }
+        allocateVoucher(order, voucher);
+    }
+
+    private void allocateVoucher(Order order, CheckoutVoucher voucher) {
+        var eligible = voucher == null ? java.util.Set.<OrderItem>of() : order.getItems().stream()
+                .filter(item -> voucher.eligibleVariantIds().contains(item.getVariant().getId()))
+                .collect(Collectors.toUnmodifiableSet());
+        order.getItems().forEach(item -> item.setVoucherDiscountAmount(null));
         var allocations = OrderVoucherAllocation.resolve(order, eligible);
         for (OrderItem item : order.getItems()) {
             BigDecimal discount = allocations.get(item);
@@ -806,7 +890,7 @@ public class OrderServiceImpl implements OrderService {
     private void applyVoucherTotals(Order order, CheckoutVoucher voucher) {
         order.setVoucherCode(voucher.quote().getVoucherCode());
         order.setDiscountAmount(voucher.quote().getDiscountAmount());
-        order.setTotalAmount(order.getSubTotal().subtract(order.getDiscountAmount()));
+        order.setTotalAmount(order.getSubTotal().subtract(order.getDiscountAmount()).add(order.getShippingFee()));
     }
 
     private List<VoucherLine> voucherLines(Order order) {
@@ -833,8 +917,11 @@ public class OrderServiceImpl implements OrderService {
         }
     }
 
-    private OrderPreviewResponse buildPreviewResponse(Order order, CheckoutCarrierQuoteResponse quote) {
+    private OrderPreviewResponse buildPreviewResponse(Order order, CheckoutCarrierQuoteResponse quote, Progress progress, String confirmation, StorefrontVatSummary vatSummary) {
         return OrderPreviewResponse.builder()
+                .confirmationToken(confirmation)
+                .freeShipping(progress)
+                .vatSummary(vatSummary)
                 .returnPolicies(order.getItems().stream().map(item -> new OrderPreviewResponse.ReturnPolicyLine(
                         item.getVariant().getId(), item.getReturnPolicySnapshot())).toList())
                 .carrierId(order.getCarrierId())
@@ -855,7 +942,10 @@ public class OrderServiceImpl implements OrderService {
 
     private OrderResponse buildOrderResponse(Order order) {
         List<OrderItem> items = orderItemRepository.findByOrderIdOrderByCreatedAtAsc(order.getId());
+        var promotion = order.getFreeShippingSnapshot();
         return OrderResponse.builder()
+                .freeShippingSnapshot(promotion == null ? null : new OrderResponse.FreeShippingSnapshot(
+                        promotion.policyRevision(), promotion.threshold(), promotion.eligibleAmount(), promotion.quotedFee()))
                 .replacementForOrderId(order.getReplacementForOrderId())
                 .id(order.getId())
                 .orderCode(order.getOrderCode())

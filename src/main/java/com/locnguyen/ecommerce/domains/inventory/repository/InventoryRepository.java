@@ -68,6 +68,25 @@ public interface InventoryRepository extends
             """)
     int sumAvailableByVariantId(@Param("variantId") UUID variantId);
 
+    interface VariantAvailability {
+        UUID getVariantId();
+        long getAvailableStock();
+    }
+
+    @Query("""
+            SELECT v.id AS variantId, COALESCE(SUM(i.onHand - i.reserved), 0) AS availableStock
+            FROM Inventory i
+            JOIN i.warehouse w
+            JOIN i.variant v
+            JOIN v.product p
+            WHERE v.id IN :variantIds
+              AND v.deleted = false
+              AND p.deleted = false
+              AND w.deleted = false
+            GROUP BY v.id
+            """)
+    List<VariantAvailability> sumAvailableByVariantIds(@Param("variantIds") List<UUID> variantIds);
+
     /**
      * Atomically increase on_hand (for IMPORT and RETURN operations).
      *

@@ -55,6 +55,10 @@ public class OrderResponse {
     private final BigDecimal subTotal;
     private final BigDecimal discountAmount;
     private final BigDecimal shippingFee;
+    private final FreeShippingSnapshot freeShippingSnapshot;
+
+    public record FreeShippingSnapshot(int policyRevision, BigDecimal threshold, BigDecimal eligibleAmount,
+                                       BigDecimal quotedFee) {}
     private final BigDecimal totalAmount;
 
     // Voucher

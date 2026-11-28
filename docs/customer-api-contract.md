@@ -93,6 +93,7 @@ These non-admin paths exist in code but are admin/staff endpoints, not customer 
 - Description: create customer account and return auth payload
 - Request body:
   - `RegisterRequest`
+- `confirmationToken`: send the opaque token from the latest successful Preview for this cart and checkout selection. Create recalculates the financial terms before committing any order, payment, reservation, voucher usage or audit.
 - Current HTTP status:
   - `201 Created`
 - Response:
@@ -306,6 +307,7 @@ These non-admin paths exist in code but are admin/staff endpoints, not customer 
 - Description: create address
 - Request body:
   - `CreateAddressRequest`
+- `confirmationToken`: send the opaque token from the latest successful Preview for this cart and checkout selection. Create recalculates the financial terms before committing any order, payment, reservation, voucher usage or audit.
 - Current HTTP status:
   - `201 Created`
 - Response:
@@ -591,6 +593,7 @@ These non-admin paths exist in code but are admin/staff endpoints, not customer 
 - Required header: `Idempotency-Key: <unique-string>` (max 100 chars). Missing or blank key returns `400 IDEMPOTENCY_KEY_REQUIRED`. Same key + same payload returns the original order without re-executing checkout.
 - Request body:
   - `CreateOrderRequest`
+- `confirmationToken`: send the opaque token from the latest successful Preview for this cart and checkout selection. Create recalculates the financial terms before committing any order, payment, reservation, voucher usage or audit.
 - Current HTTP status:
   - `201 Created`
 - Response:
@@ -604,6 +607,10 @@ These non-admin paths exist in code but are admin/staff endpoints, not customer 
   - stock is reserved during order creation
   - when `voucherCode` is provided, the backend validates and atomically redeems it against the active cart; the order snapshots the validated code and discount
   - the persisted order snapshot includes `carrierId`, `carrierCode`, `carrierName`, and `carrierProviderType` when a carrier was selected
+
+A successful Preview can include `confirmationToken`. The token is signed, bound to the customer and checkout terms, and requires no Preview write. It does not reserve price, inventory, or voucher usage. With `app.checkout.confirmation-required=true`, Create returns `409 CHECKOUT_PRICE_CHANGED` when confirmation is missing or stale. Any supplied token is verified regardless of the rollout setting. Refresh Cart and Preview, display the current breakdown or voucher error, and ask the customer to confirm again with a new key. Internal configuration revisions alone do not require new confirmation.
+
+Create scopes `Idempotency-Key` to the authenticated customer and action. With the same request, including the same token, a completed retry returns the original order. A different request with the same key returns `409 IDEMPOTENCY_KEY_CONFLICT`. A concurrent in-progress request can return `409 IDEMPOTENCY_REQUEST_IN_PROGRESS`; retry the original request with the same key. Failed checkout transactions leave no order/payment/reservation/voucher usage and can be retried with the original payload. Resolve a successful checkout before initiating an external online payment using the payment endpoint's separate idempotency key.
 
 ### GET `/api/v1/orders`
 
@@ -687,6 +694,7 @@ These non-admin paths exist in code but are admin/staff endpoints, not customer 
 - Request body:
   - optional `InitPaymentRequest`
   - if the body is omitted, the controller creates an empty request object internally
+- `confirmationToken`: send the opaque token from the latest successful Preview for this cart and checkout selection. Create recalculates the financial terms before committing any order, payment, reservation, voucher usage or audit.
 - Current HTTP status:
   - `201 Created`
 - Response:
@@ -989,12 +997,16 @@ mark the order SHIPPED; pickup does. COD collection remains a separate action.
 - Each column uses `{ key, label, unit }` with unit `CM`, `IN` or `KG`. Each row uses `{ size, values }`, keyed by column key. A cell `{ min, max? }` is either a fixed value or an inclusive range. Absence of `sizeGuide` hides the action. This information is advisory. Cart and inventory continue using catalog variant IDs.
 - The server resolves active guides in order Product → Category + Brand → Brand → Category → Shop default. Within a category scope the lower configured assignment priority wins, followed by category sort order and slug.
 - Product detail may contain `badges` with up to two `{ code, label }` entries. Product list items may contain a single `badge` of the same shape. These are explicitly assigned and active. Price and inventory states come from their own contract. `featured` continues to control product discovery.
-- The product detail shipping note describes when the existing quote is calculated. The checkout quote exposes `shippingFee` and an optional approved `deliveryEstimate` sourced from an explicitly matched SLA. `estimatedDeliveryDate` belongs to shipment tracking. VAT applicability is not available in the catalog, order or invoice contract, so PDP omits an inclusive-VAT label.
+- The product detail shipping note describes when the existing quote is calculated. The checkout quote exposes `shippingFee` and an optional approved `deliveryEstimate` sourced from an explicitly matched SLA. `estimatedDeliveryDate` belongs to shipment tracking. PDP omits an inclusive-VAT label because the catalog does not provide VAT applicability. Cart and Order Preview use the separate optional metadata below.
 
 ### Checkout delivery estimates
 
 Checkout continues to return the selected service and Backend fee. New ETA values are omitted until an approved provider or administrative two-level destination route can be verified. Previously recorded estimate snapshots remain available on their orders. See [delivery estimate rollout](issue-88-delivery-estimates.md).
 
+
+## Cart free shipping and VAT (#34)
+
+See [Cart shipping and VAT presentation](cart-free-shipping-and-vat.md) for optional Cart, voucher validation and Order Preview fields and the applied shipping snapshot.
 
 ## Shipping policy (#88)
 

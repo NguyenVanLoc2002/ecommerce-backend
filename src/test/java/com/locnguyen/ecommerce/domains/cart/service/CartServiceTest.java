@@ -21,6 +21,8 @@ import com.locnguyen.ecommerce.domains.cart.service.impl.CartServiceImpl;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import com.locnguyen.ecommerce.domains.shippingpolicy.FreeShippingPolicyService;
+import com.locnguyen.ecommerce.domains.order.service.tax.OrderTaxEstimates;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -61,6 +63,8 @@ class CartServiceTest {
     @Mock InventoryRepository inventoryRepository;
     @Mock CartCreatorService cartCreatorService;
 
+    @Mock FreeShippingPolicyService freeShippingPolicy;
+    @Mock OrderTaxEstimates taxEstimates;
     @InjectMocks CartServiceImpl cartService;
 
     // ─── factories ───────────────────────────────────────────────────────────
@@ -590,7 +594,6 @@ class CartServiceTest {
             when(cartRepository.findByCustomerIdAndStatus(uuid(1), CartStatus.ACTIVE))
                     .thenReturn(Optional.of(c));
             when(cartItemRepository.findByCartIdOrderByCreatedAtAsc(uuid(5))).thenReturn(List.of(item));
-            when(inventoryRepository.sumAvailableByVariantId(uuid(1))).thenReturn(10);
 
             CartResponse resp = cartService.getMyCart(cust);
 
@@ -608,7 +611,6 @@ class CartServiceTest {
             when(cartRepository.findByCustomerIdAndStatus(uuid(1), CartStatus.ACTIVE))
                     .thenReturn(Optional.of(c));
             when(cartItemRepository.findByCartIdOrderByCreatedAtAsc(uuid(5))).thenReturn(List.of(item));
-            when(inventoryRepository.sumAvailableByVariantId(uuid(1))).thenReturn(10);
 
             CartResponse resp = cartService.getMyCart(cust);
 
@@ -628,7 +630,6 @@ class CartServiceTest {
                     .thenReturn(Optional.of(c));
             when(cartItemRepository.findByCartIdOrderByCreatedAtAsc(uuid(5)))
                     .thenReturn(List.of(item1, item2));
-            when(inventoryRepository.sumAvailableByVariantId(any(UUID.class))).thenReturn(10);
 
             CartResponse resp = cartService.getMyCart(cust);
 
