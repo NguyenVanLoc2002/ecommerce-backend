@@ -58,6 +58,7 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
+import com.locnguyen.ecommerce.domains.shippingpolicy.FreeShippingPolicyService;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -114,6 +115,8 @@ class OrderServiceTest {
     @Mock InvoiceService invoiceService;
 
     @Mock OrderTaxEstimates orderTaxEstimates;
+    @Mock FreeShippingPolicyService freeShippingPolicy;
+    @Mock CheckoutPricingConfirmation pricingConfirmation;
     @Mock CheckoutTransaction checkoutTransaction;
 
     @org.junit.jupiter.api.BeforeEach

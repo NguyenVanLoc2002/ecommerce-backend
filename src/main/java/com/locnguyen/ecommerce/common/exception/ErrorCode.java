@@ -242,6 +242,8 @@ public enum ErrorCode {
             "CSRF token is missing or invalid"),
 
     // ─── Idempotency ────────────────────────────────────────────────────────
+    CHECKOUT_PRICE_CHANGED(HttpStatus.CONFLICT, "CHECKOUT_PRICE_CHANGED",
+            "Checkout totals or discounts changed. Refresh the preview and confirm again."),
     IDEMPOTENCY_KEY_REQUIRED(HttpStatus.BAD_REQUEST, "IDEMPOTENCY_KEY_REQUIRED",
             "Idempotency-Key header is required for this operation"),
     IDEMPOTENCY_KEY_TOO_LONG(HttpStatus.BAD_REQUEST, "IDEMPOTENCY_KEY_TOO_LONG",

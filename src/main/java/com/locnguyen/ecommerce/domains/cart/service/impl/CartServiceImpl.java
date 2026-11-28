@@ -17,6 +17,8 @@ import com.locnguyen.ecommerce.domains.productvariant.enums.ProductVariantStatus
 import com.locnguyen.ecommerce.domains.productvariant.repository.ProductVariantRepository;
 import com.locnguyen.ecommerce.domains.product.entity.ProductMedia;
 import com.locnguyen.ecommerce.domains.product.enums.MediaType;
+import com.locnguyen.ecommerce.domains.order.service.tax.OrderTaxEstimates;
+import com.locnguyen.ecommerce.domains.shippingpolicy.FreeShippingPolicyService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -25,6 +27,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -38,6 +42,8 @@ public class CartServiceImpl implements CartService {
     private final ProductVariantRepository productVariantRepository;
     private final InventoryRepository inventoryRepository;
     private final CartCreatorService cartCreatorService;
+    private final FreeShippingPolicyService freeShippingPolicy;
+    private final OrderTaxEstimates taxEstimates;
 
     // ─── Cart retrieval ──────────────────────────────────────────────────────
 
@@ -225,8 +231,13 @@ public class CartServiceImpl implements CartService {
     private CartResponse buildCartResponse(Cart cart) {
         List<CartItem> items = cartItemRepository.findByCartIdOrderByCreatedAtAsc(cart.getId());
 
+        var variantIds = items.stream().map(item -> item.getVariant().getId()).distinct().toList();
+        Map<UUID, Integer> stockByVariant = variantIds.isEmpty() ? Map.of()
+                : inventoryRepository.sumAvailableByVariantIds(variantIds).stream().collect(Collectors.toMap(
+                        InventoryRepository.VariantAvailability::getVariantId,
+                        stock -> Math.toIntExact(stock.getAvailableStock())));
         List<CartItemResponse> itemResponses = items.stream()
-                .map(this::buildItemResponse)
+                .map(item -> buildItemResponse(item, stockByVariant.getOrDefault(item.getVariant().getId(), 0)))
                 .toList();
 
         int totalItems = itemResponses.stream()
@@ -242,17 +253,18 @@ public class CartServiceImpl implements CartService {
                 .items(itemResponses)
                 .totalItems(totalItems)
                 .subTotal(subTotal)
+                .freeShipping(items.isEmpty() ? null : freeShippingPolicy.evaluate(subTotal))
+                .vatSummary(taxEstimates.summarizeMerchandise(itemResponses.stream()
+                        .map(CartItemResponse::getProductId).distinct().toList()))
                 .updatedAt(cart.getUpdatedAt())
                 .build();
     }
 
-    private CartItemResponse buildItemResponse(CartItem item) {
+    private CartItemResponse buildItemResponse(CartItem item, int availableStock) {
         ProductVariant variant = item.getVariant();
         BigDecimal effectivePrice = variant.getSalePrice() != null
                 ? variant.getSalePrice()
                 : variant.getBasePrice();
-
-        int availableStock = inventoryRepository.sumAvailableByVariantId(variant.getId());
 
         return CartItemResponse.builder()
                 .id(item.getId())

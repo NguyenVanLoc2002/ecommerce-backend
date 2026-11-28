@@ -65,7 +65,7 @@ class VatConfigurationIntegrationTest {
     void capturesConfirmedTotalsAndKeepsSnapshotAfterNewRateRevision() {
         UUID adminId = UUID.randomUUID();
         UserRepository users = authenticate(adminId);
-        var settings = new TaxSettings(true, true, "STANDARD_REDUCIBLE", "SHIPPING_STANDARD", Set.of(adminId));
+        var settings = new TaxSettings(true, true, false, "STANDARD_REDUCIBLE", "SHIPPING_STANDARD", Set.of(adminId));
         var mapper = new ObjectMapper().findAndRegisterModules();
         var config = new TaxConfigurationService(JdbcClient.create(jdbc), settings, users, mapper);
         var snapshot = new OrderTaxEstimates(settings, JdbcClient.create(jdbc), mapper);

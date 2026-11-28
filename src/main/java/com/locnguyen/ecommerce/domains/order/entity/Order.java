@@ -104,6 +104,9 @@ public class Order extends BaseEntity {
     @Embedded
     private OrderDeliverySla deliverySla;
 
+    @Embedded
+    private OrderFreeShipping freeShippingSnapshot;
+
     // ─── Pricing ────────────────────────────────────────────────────────────
 
     @Column(name = "sub_total", precision = 18, scale = 2, nullable = false)
