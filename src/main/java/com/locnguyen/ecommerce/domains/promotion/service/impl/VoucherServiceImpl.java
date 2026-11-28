@@ -6,7 +6,7 @@ import com.locnguyen.ecommerce.common.response.PagedResponse;
 import com.locnguyen.ecommerce.common.utils.CodeGenerator;
 import com.locnguyen.ecommerce.common.utils.SecurityUtils;
 import com.locnguyen.ecommerce.domains.customer.entity.Customer;
-import com.locnguyen.ecommerce.domains.order.repository.OrderRepository;
+import com.locnguyen.ecommerce.domains.order.service.OrderPurchaseHistory;
 import com.locnguyen.ecommerce.domains.promotion.dto.*;
 import com.locnguyen.ecommerce.domains.promotion.entity.Promotion;
 import com.locnguyen.ecommerce.domains.promotion.entity.PromotionRule;
@@ -20,6 +20,15 @@ import com.locnguyen.ecommerce.domains.promotion.repository.VoucherUsageReposito
 import com.locnguyen.ecommerce.domains.promotion.service.PromotionService;
 import com.locnguyen.ecommerce.domains.promotion.service.VoucherService;
 import com.locnguyen.ecommerce.domains.promotion.specification.VoucherSpecification;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.LocalDateTime;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
@@ -27,16 +36,6 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.math.BigDecimal;
-import java.math.RoundingMode;
-import java.time.LocalDateTime;
-import java.util.Arrays;
-import java.util.Collections;
-import java.util.List;
-
-import java.util.Set;
-import java.util.UUID;
-import java.util.stream.Collectors;
 @Slf4j
 @Service
 @RequiredArgsConstructor
@@ -46,7 +45,7 @@ public class VoucherServiceImpl implements VoucherService {
     private final VoucherUsageRepository voucherUsageRepository;
     private final VoucherMapper voucherMapper;
     private final PromotionService promotionService;
-    private final OrderRepository orderRepository;
+    private final OrderPurchaseHistory purchaseHistory;
 
     // ─── Admin CRUD ──────────────────────────────────────────────────────────
 
@@ -455,7 +454,7 @@ public class VoucherServiceImpl implements VoucherService {
                 }
             }
             case FIRST_ORDER -> {
-                long completedOrders = orderRepository.countCompletedByCustomerId(customer.getId());
+                long completedOrders = purchaseHistory.countCompletedByCustomerId(customer.getId());
                 if (completedOrders > 0) {
                     throw new AppException(ErrorCode.VOUCHER_NOT_APPLICABLE,
                             "Voucher is only valid for first-time orders");

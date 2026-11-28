@@ -8,7 +8,7 @@ import lombok.Builder;
 import lombok.Getter;
 
 import com.locnguyen.ecommerce.domains.returns.enums.ReturnPolicy;
-import com.locnguyen.ecommerce.domains.shippingpolicy.FreeShippingPolicyService.Progress;
+import com.locnguyen.ecommerce.domains.shippingpolicy.model.FreeShippingModels.Progress;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.UUID;

@@ -3,14 +3,18 @@ package com.locnguyen.ecommerce.domains.payment.service.impl;
 import com.locnguyen.ecommerce.common.exception.AppException;
 import com.locnguyen.ecommerce.common.exception.ErrorCode;
 import com.locnguyen.ecommerce.common.utils.CodeGenerator;
-import com.locnguyen.ecommerce.domains.order.enums.PaymentStatus;
+import com.locnguyen.ecommerce.domains.invoice.service.InvoiceService;
 import com.locnguyen.ecommerce.domains.order.entity.Order;
+import com.locnguyen.ecommerce.domains.order.enums.PaymentMethod;
+import com.locnguyen.ecommerce.domains.order.enums.PaymentStatus;
 import com.locnguyen.ecommerce.domains.order.repository.OrderRepository;
 import com.locnguyen.ecommerce.domains.payment.dto.RefundRequest;
 import com.locnguyen.ecommerce.domains.payment.dto.RefundResponse;
+import com.locnguyen.ecommerce.domains.payment.dto.ReturnRefundAllocation;
 import com.locnguyen.ecommerce.domains.payment.entity.Payment;
 import com.locnguyen.ecommerce.domains.payment.entity.PaymentRefund;
 import com.locnguyen.ecommerce.domains.payment.entity.PaymentTransaction;
+import com.locnguyen.ecommerce.domains.payment.enums.PaymentProviderType;
 import com.locnguyen.ecommerce.domains.payment.enums.PaymentRecordStatus;
 import com.locnguyen.ecommerce.domains.payment.enums.RefundStatus;
 import com.locnguyen.ecommerce.domains.payment.enums.TransactionStatus;
@@ -19,25 +23,18 @@ import com.locnguyen.ecommerce.domains.payment.repository.PaymentRefundRepositor
 import com.locnguyen.ecommerce.domains.payment.repository.PaymentRepository;
 import com.locnguyen.ecommerce.domains.payment.repository.PaymentTransactionRepository;
 import com.locnguyen.ecommerce.domains.payment.service.PaymentRefundService;
-import com.locnguyen.ecommerce.domains.invoice.service.InvoiceService;
-import jakarta.persistence.EntityManager;
-import jakarta.persistence.LockModeType;
+import com.locnguyen.ecommerce.infrastructure.payment.paypal.PaypalClient;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-
-import java.math.BigDecimal;
-import java.math.RoundingMode;
-import com.locnguyen.ecommerce.domains.order.enums.PaymentMethod;
-import com.locnguyen.ecommerce.domains.payment.enums.PaymentProviderType;
-import com.locnguyen.ecommerce.infrastructure.payment.paypal.PaypalClient;
-import java.time.LocalDateTime;
-import com.locnguyen.ecommerce.domains.payment.dto.ReturnRefundAllocation;
-import java.util.Optional;
-import java.util.List;
-import java.util.UUID;
 
 @Slf4j
 @Service
@@ -50,7 +47,6 @@ public class PaymentRefundServiceImpl implements PaymentRefundService {
     private final PaymentTransactionRepository transactionRepository;
     private final OrderRepository orderRepository;
     private final PaymentRefundMapper refundMapper;
-    private final EntityManager entityManager;
     private final InvoiceService invoiceService;
     private final PaypalClient paypalClient;
 
@@ -240,7 +236,7 @@ public class PaymentRefundServiceImpl implements PaymentRefundService {
         var refund = refundRepository.findByReturnId(returnId)
                 .filter(row -> payment.getId().equals(row.getPayment().getId()))
                 .orElseThrow(() -> new AppException(ErrorCode.PAYMENT_REFUND_NOT_FOUND));
-        entityManager.refresh(refund, LockModeType.PESSIMISTIC_WRITE);
+        refundRepository.refreshForUpdate(refund);
         refund.setPayment(payment);
         payment.setOrder(order);
         return refund;
@@ -268,7 +264,7 @@ public class PaymentRefundServiceImpl implements PaymentRefundService {
         Payment payment = paymentRepository.findByIdWithLock(paymentId)
                 .orElseThrow(() -> new AppException(ErrorCode.PAYMENT_NOT_FOUND));
         payment.setOrder(lockedOrder);
-        entityManager.refresh(refund, LockModeType.PESSIMISTIC_WRITE);
+        refundRepository.refreshForUpdate(refund);
         refund = refundRepository.findByRefundCode(refundCode)
                 .orElseThrow(() -> new AppException(ErrorCode.PAYMENT_REFUND_NOT_FOUND));
 

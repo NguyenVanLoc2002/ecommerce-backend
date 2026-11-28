@@ -3,7 +3,7 @@ package com.locnguyen.ecommerce.domains.promotion.service;
 import com.locnguyen.ecommerce.common.exception.AppException;
 import com.locnguyen.ecommerce.common.exception.ErrorCode;
 import com.locnguyen.ecommerce.domains.customer.entity.Customer;
-import com.locnguyen.ecommerce.domains.order.repository.OrderRepository;
+import com.locnguyen.ecommerce.domains.order.service.OrderPurchaseHistory;
 import com.locnguyen.ecommerce.domains.promotion.dto.*;
 import com.locnguyen.ecommerce.domains.promotion.entity.Promotion;
 import com.locnguyen.ecommerce.domains.promotion.entity.PromotionRule;
@@ -15,27 +15,26 @@ import com.locnguyen.ecommerce.domains.promotion.mapper.VoucherMapper;
 import com.locnguyen.ecommerce.domains.promotion.repository.VoucherRepository;
 import com.locnguyen.ecommerce.domains.promotion.repository.VoucherUsageRepository;
 import com.locnguyen.ecommerce.domains.promotion.service.impl.VoucherServiceImpl;
-import org.junit.jupiter.api.Nested;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
-import org.mockito.Mock;
-import org.mockito.junit.jupiter.MockitoSettings;
-import org.mockito.junit.jupiter.MockitoExtension;
-import org.mockito.quality.Strictness;
-import org.springframework.test.util.ReflectionTestUtils;
-
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
+import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.mockito.junit.jupiter.MockitoSettings;
+import org.mockito.quality.Strictness;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
-import java.util.UUID;
 /**
  * Unit tests for {@link VoucherService}.
  *
@@ -109,7 +108,7 @@ class VoucherServiceTest {
     @Mock VoucherUsageRepository voucherUsageRepository;
     @Mock VoucherMapper voucherMapper;
     @Mock PromotionService promotionService;
-    @Mock OrderRepository orderRepository;
+    @Mock OrderPurchaseHistory purchaseHistory;
 
     @InjectMocks VoucherServiceImpl voucherService;
 
@@ -604,7 +603,7 @@ class VoucherServiceTest {
             Customer cust = customer(uuid(42));
             when(voucherRepository.findByCodeWithRules("TESTCODE")).thenReturn(Optional.of(v));
             when(voucherUsageRepository.countByVoucherIdAndCustomerId(uuid(10), uuid(42))).thenReturn(0L);
-            when(orderRepository.countCompletedByCustomerId(uuid(42))).thenReturn(0L);
+            when(purchaseHistory.countCompletedByCustomerId(uuid(42))).thenReturn(0L);
 
             assertThatCode(() ->
                     voucherService.validateVoucher("TESTCODE", cust, validateRequest("300000")))
@@ -618,7 +617,7 @@ class VoucherServiceTest {
             Voucher v = voucher(promo);
             Customer cust = customer(uuid(42));
             when(voucherRepository.findByCodeWithRules("TESTCODE")).thenReturn(Optional.of(v));
-            when(orderRepository.countCompletedByCustomerId(uuid(42))).thenReturn(1L);
+            when(purchaseHistory.countCompletedByCustomerId(uuid(42))).thenReturn(1L);
 
             assertThatThrownBy(() ->
                     voucherService.validateVoucher("TESTCODE", cust, validateRequest("300000")))

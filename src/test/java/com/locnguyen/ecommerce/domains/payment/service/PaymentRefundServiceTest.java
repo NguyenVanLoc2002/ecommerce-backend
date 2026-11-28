@@ -15,7 +15,6 @@ import com.locnguyen.ecommerce.domains.payment.mapper.PaymentRefundMapper;
 import com.locnguyen.ecommerce.domains.payment.repository.PaymentRefundRepository;
 import com.locnguyen.ecommerce.domains.payment.repository.PaymentRepository;
 import com.locnguyen.ecommerce.domains.payment.repository.PaymentTransactionRepository;
-import jakarta.persistence.EntityManager;
 import com.locnguyen.ecommerce.domains.order.repository.OrderRepository;
 import com.locnguyen.ecommerce.domains.payment.service.impl.PaymentRefundServiceImpl;
 import com.locnguyen.ecommerce.domains.invoice.service.InvoiceService;
@@ -53,7 +52,6 @@ class PaymentRefundServiceTest {
     @Mock PaymentTransactionRepository transactionRepository;
     @Mock OrderRepository orderRepository;
     @Mock PaymentRefundMapper refundMapper;
-    @Mock EntityManager entityManager;
     @Mock InvoiceService invoiceService;
 
     @Mock com.locnguyen.ecommerce.infrastructure.payment.paypal.PaypalClient paypalClient;

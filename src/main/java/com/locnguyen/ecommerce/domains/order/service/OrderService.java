@@ -1,7 +1,7 @@
 package com.locnguyen.ecommerce.domains.order.service;
 
 import com.locnguyen.ecommerce.common.response.PagedResponse;
-import com.locnguyen.ecommerce.domains.admin.dto.AdminOrderListItemResponse;
+import com.locnguyen.ecommerce.domains.order.dto.AdminOrderListItemResponse;
 import com.locnguyen.ecommerce.domains.customer.entity.Customer;
 import com.locnguyen.ecommerce.domains.order.dto.CreateOrderRequest;
 import com.locnguyen.ecommerce.domains.order.dto.CancellationOrderContext;

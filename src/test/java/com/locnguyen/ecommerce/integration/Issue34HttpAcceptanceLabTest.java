@@ -1,8 +1,10 @@
 package com.locnguyen.ecommerce.integration;
 
+import com.locnguyen.ecommerce.domains.shippingpolicy.model.FreeShippingModels;
+
 import com.locnguyen.ecommerce.domains.inventory.repository.InventoryRepository;
 import com.locnguyen.ecommerce.domains.productvariant.repository.ProductVariantRepository;
-import com.locnguyen.ecommerce.domains.shippingpolicy.FreeShippingPolicyService;
+import com.locnguyen.ecommerce.domains.shippingpolicy.service.FreeShippingPolicyService;
 import com.locnguyen.ecommerce.domains.user.entity.User;
 import com.locnguyen.ecommerce.domains.user.enums.RoleName;
 import com.locnguyen.ecommerce.domains.user.repository.RoleRepository;
@@ -78,7 +80,7 @@ class Issue34HttpAcceptanceLabTest extends MockPaymentCommerceLifecycleIntegrati
         provision(admin, RoleName.ADMIN, java.util.Objects.requireNonNull(System.getenv("ISSUE34_LAB_ADMIN_PASSWORD")));
         configureStorefrontVat();
         var config = shipping.get();
-        shipping.update(new FreeShippingPolicyService.Change(true, new BigDecimal("150000"), config.revision()));
+        shipping.update(new FreeShippingModels.Change(true, new BigDecimal("150000"), config.revision()));
 
         Path ready = Path.of("target", "issue34-http-ready");
         Path done = Path.of("target", "issue34-http-done");

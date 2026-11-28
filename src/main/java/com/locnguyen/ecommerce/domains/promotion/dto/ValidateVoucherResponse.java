@@ -5,7 +5,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Builder;
 import lombok.Getter;
 
-import com.locnguyen.ecommerce.domains.shippingpolicy.FreeShippingPolicyService.Progress;
+import com.locnguyen.ecommerce.domains.shippingpolicy.model.FreeShippingModels.Progress;
 import java.math.BigDecimal;
 
 @Getter
