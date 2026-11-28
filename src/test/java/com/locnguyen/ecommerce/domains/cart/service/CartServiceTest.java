@@ -250,7 +250,7 @@ class CartServiceTest {
         @Test
         void returns_empty_response_when_no_active_cart() {
             Customer cust = customer(uuid(1));
-            when(cartRepository.findByCustomerIdAndStatus(uuid(1), CartStatus.ACTIVE))
+            when(cartRepository.findForSummaryByCustomerIdAndStatus(uuid(1), CartStatus.ACTIVE))
                     .thenReturn(Optional.empty());
 
             CartResponse resp = cartService.getMyCart(cust);
@@ -591,9 +591,9 @@ class CartServiceTest {
             ProductVariant v = activeVariant(uuid(1), new BigDecimal("200000"), new BigDecimal("150000"));
             CartItem item = cartItem(uuid(100), c, v, 2);
 
-            when(cartRepository.findByCustomerIdAndStatus(uuid(1), CartStatus.ACTIVE))
+            when(cartRepository.findForSummaryByCustomerIdAndStatus(uuid(1), CartStatus.ACTIVE))
                     .thenReturn(Optional.of(c));
-            when(cartItemRepository.findByCartIdOrderByCreatedAtAsc(uuid(5))).thenReturn(List.of(item));
+            c.getItems().add(item);
 
             CartResponse resp = cartService.getMyCart(cust);
 
@@ -608,9 +608,9 @@ class CartServiceTest {
             ProductVariant v = activeVariant(uuid(1), new BigDecimal("100000"), null);
             CartItem item = cartItem(uuid(100), c, v, 3);
 
-            when(cartRepository.findByCustomerIdAndStatus(uuid(1), CartStatus.ACTIVE))
+            when(cartRepository.findForSummaryByCustomerIdAndStatus(uuid(1), CartStatus.ACTIVE))
                     .thenReturn(Optional.of(c));
-            when(cartItemRepository.findByCartIdOrderByCreatedAtAsc(uuid(5))).thenReturn(List.of(item));
+            c.getItems().add(item);
 
             CartResponse resp = cartService.getMyCart(cust);
 
@@ -626,14 +626,16 @@ class CartServiceTest {
             CartItem item1 = cartItem(uuid(100), c, v1, 3);
             CartItem item2 = cartItem(uuid(101), c, v2, 2);
 
-            when(cartRepository.findByCustomerIdAndStatus(uuid(1), CartStatus.ACTIVE))
+            when(cartRepository.findForSummaryByCustomerIdAndStatus(uuid(1), CartStatus.ACTIVE))
                     .thenReturn(Optional.of(c));
-            when(cartItemRepository.findByCartIdOrderByCreatedAtAsc(uuid(5)))
-                    .thenReturn(List.of(item1, item2));
+            c.getItems().addAll(List.of(item2, item1, item1));
+            org.springframework.test.util.ReflectionTestUtils.setField(item1, "createdAt", java.time.LocalDateTime.of(2026, 1, 1, 0, 0));
+            org.springframework.test.util.ReflectionTestUtils.setField(item2, "createdAt", java.time.LocalDateTime.of(2026, 1, 2, 0, 0));
 
             CartResponse resp = cartService.getMyCart(cust);
 
-            assertThat(resp.getTotalItems()).isEqualTo(5); // 3 + 2
+            assertThat(resp.getTotalItems()).isEqualTo(5);
+            assertThat(resp.getItems()).extracting(item -> item.getId()).containsExactly(uuid(100), uuid(101));
         }
     }
 }

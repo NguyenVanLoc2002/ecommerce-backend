@@ -3,6 +3,7 @@ package com.locnguyen.ecommerce.domains.cart.repository;
 import com.locnguyen.ecommerce.domains.cart.entity.Cart;
 import com.locnguyen.ecommerce.domains.cart.enums.CartStatus;
 import jakarta.persistence.LockModeType;
+import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
@@ -14,6 +15,9 @@ import java.util.UUID;
 public interface CartRepository extends JpaRepository<Cart, UUID> {
 
     Optional<Cart> findByCustomerIdAndStatus(UUID customerId, CartStatus status);
+
+    @EntityGraph(attributePaths = {"items.variant.product.brand", "items.variant.product.media"})
+    Optional<Cart> findForSummaryByCustomerIdAndStatus(UUID customerId, CartStatus status);
 
     Optional<Cart> findByCustomerId(UUID customerId);
 

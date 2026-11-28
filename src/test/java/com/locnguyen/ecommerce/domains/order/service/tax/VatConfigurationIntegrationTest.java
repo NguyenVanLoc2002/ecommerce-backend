@@ -62,6 +62,61 @@ class VatConfigurationIntegrationTest {
     }
 
     @Test
+    void checkoutReadUsesCurrentProductOverridesAndShippingRate() {
+        UUID adminId = UUID.randomUUID();
+        UserRepository users = authenticate(adminId);
+        var settings = new TaxSettings(true, false, true, "CART_DEFAULT", "CART_SHIPPING", Set.of(adminId));
+        var mapper = new ObjectMapper().findAndRegisterModules();
+        var config = new TaxConfigurationService(JdbcClient.create(jdbc), settings, users, mapper);
+        var estimates = new OrderTaxEstimates(settings, JdbcClient.create(jdbc), mapper);
+        LocalDate today = LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh"));
+        var taxable = InclusiveVatCalculator.Treatment.TAXABLE;
+        tx.executeWithoutResult(status -> {
+            config.create(new CategoryInput("CART_DEFAULT", "Default", taxable));
+            config.create(new CategoryInput("CART_ZERO", "Zero", taxable));
+            config.create(new CategoryInput("CART_MISSING", "Unavailable", taxable));
+            config.create(new CategoryInput("CART_SHIPPING", "Shipping", taxable));
+            config.configure("CART_DEFAULT", new ScheduleUpdate(0,
+                    List.of(new RateInput(new BigDecimal("0.08"), today.minusDays(1), null, true))));
+            config.configure("CART_ZERO", new ScheduleUpdate(0,
+                    List.of(new RateInput(BigDecimal.ZERO, today.minusDays(1), null, true))));
+            config.configure("CART_SHIPPING", new ScheduleUpdate(0,
+                    List.of(new RateInput(new BigDecimal("0.10"), today.minusDays(1), null, true))));
+        });
+        Product defaultProduct = product();
+        Product zeroProduct = product();
+        Product anotherZeroProduct = product();
+        Product unconfiguredProduct = product();
+        tx.executeWithoutResult(status -> {
+            config.assign(zeroProduct.getId(), new Assignment("CART_ZERO"));
+            config.assign(anotherZeroProduct.getId(), new Assignment("CART_ZERO"));
+            config.assign(unconfiguredProduct.getId(), new Assignment("CART_MISSING"));
+        });
+
+        assertThat(estimates.summarizeMerchandise(List.of(defaultProduct.getId())).rateFraction())
+                .isEqualByComparingTo("0.08");
+        assertThat(estimates.summarizeMerchandise(List.of(zeroProduct.getId(), anotherZeroProduct.getId())).rateFraction())
+                .isEqualByComparingTo("0");
+        assertThat(estimates.summarizeMerchandise(List.of(defaultProduct.getId(), zeroProduct.getId())).kind())
+                .isEqualTo(com.locnguyen.ecommerce.domains.order.dto.StorefrontVatSummary.Kind.INCLUDED_MULTIPLE_RATES);
+        assertThat(estimates.summarizeMerchandise(List.of(unconfiguredProduct.getId()))).isNull();
+
+        var draft = new Order();
+        draft.getItems().add(item(zeroProduct, 100_000, 0));
+        draft.setShippingFee(BigDecimal.valueOf(12_000));
+        Instant now = today.atStartOfDay(ZoneId.of("Asia/Ho_Chi_Minh")).toInstant();
+        var checkout = estimates.resolveCheckoutTax(draft, now);
+        assertThat(checkout.summary().rateFraction()).isEqualByComparingTo("0");
+        assertThat(checkout.financialTerms())
+                .containsExactly(zeroProduct.getId() + ":TAXABLE:0", "shipping:TAXABLE:0.1");
+
+        tx.executeWithoutResult(status -> config.configure("CART_ZERO", new ScheduleUpdate(1,
+                List.of(new RateInput(new BigDecimal("0.05"), today, null, true)))));
+        assertThat(estimates.summarizeMerchandise(List.of(zeroProduct.getId())).rateFraction())
+                .isEqualByComparingTo("0.05");
+    }
+
+    @Test
     void capturesConfirmedTotalsAndKeepsSnapshotAfterNewRateRevision() {
         UUID adminId = UUID.randomUUID();
         UserRepository users = authenticate(adminId);

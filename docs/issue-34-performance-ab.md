@@ -26,3 +26,48 @@ Cả hai bản có 0/100 lỗi HTTP cho mỗi kịch bản và 0 external API ca
 - GET Cart chỉ đọc tiến độ, VAT và tồn kho theo lô. Preview chỉ tính và cấp token, không ghi snapshot hay dùng lượt voucher. Create Order giữ kiểm tra tồn kho, redeem voucher và lưu snapshot trong transaction. Payment, Order, refund và invoice tiếp tục dùng dữ liệu đơn đã ghi. Kết quả benchmark chưa đại diện cho sandbox carrier hoặc provider thanh toán.
 
 Log đầy đủ tại `target/issue34-ab2-baseline.log` và `target/issue34-ab2-candidate.log`. Harness dùng `MockPaymentCommerceLifecycleIntegrationTest#benchmarkSharedDataset` với system property `issue34.sharedBenchmark=true`.
+
+## Lượt sau khi đồng bộ dev
+
+Ba phiên chạy theo thứ tự ứng viên tối ưu VAT và Preview, dev đã merge `90b8e3a`, baseline trước #34 `086a687`. Cả ba dùng một MariaDB 11.3 và cùng dataset, carrier mock, voucher và thuế đã seed. Concurrency 1, 24 lượt warm-up và 100 request đo cho mỗi ô. Không có lỗi HTTP hay lượt gọi API bên ngoài.
+
+| Dòng | API | Trước #34 P50/P95/P99 (ms) | Dev P50/P95/P99 (ms) | Tối ưu VAT và Preview P50/P95/P99 (ms) | SELECT trước / dev / tối ưu | Payload bytes trước / dev / tối ưu |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | Cart | 36.751 / 46.813 / 49.723 | 43.818 / 55.645 / 62.661 | 35.840 / 55.328 / 72.870 | 7 / 10 / 9 | 748 / 971 / 974 |
+| 1 | Preview | 46.544 / 57.350 / 59.524 | 51.543 / 73.180 / 92.950 | 42.670 / 58.184 / 62.954 | 14 / 15 / 13 | 579 / 892 / 892 |
+| 5 | Cart | 37.103 / 44.613 / 46.880 | 32.487 / 38.409 / 42.309 | 29.108 / 40.288 / 47.431 | 11 / 10 / 9 | 2684 / 2910 / 2910 |
+| 5 | Preview | 67.211 / 81.190 / 86.020 | 44.752 / 52.499 / 54.471 | 39.147 / 46.244 / 50.627 | 22 / 15 / 13 | 899 / 1212 / 1212 |
+| 10 | Cart | 48.054 / 66.975 / 82.492 | 33.599 / 39.244 / 44.768 | 32.043 / 37.966 / 51.066 | 16 / 10 / 9 | 5104 / 5322 / 5322 |
+| 10 | Preview | 76.193 / 98.418 / 111.390 | 39.506 / 46.902 / 48.896 | 39.345 / 46.643 / 50.137 | 32 / 15 / 13 | 1301 / 1602 / 1602 |
+| 20 | Cart | 54.911 / 71.414 / 76.673 | 31.221 / 36.853 / 44.355 | 28.283 / 32.791 / 35.523 | 26 / 10 / 9 | 9955 / 10173 / 10173 |
+| 20 | Preview | 98.177 / 120.069 / 134.009 | 37.626 / 51.451 / 53.490 | 33.368 / 39.795 / 41.175 | 52 / 15 / 13 | 2101 / 2399 / 2399 |
+| 50 | Cart | 107.955 / 150.231 / 170.614 | 36.218 / 45.063 / 49.837 | 37.989 / 49.313 / 53.687 | 56 / 10 / 9 | 24497 / 24715 / 24715 |
+| 50 | Preview | 207.888 / 253.040 / 256.849 | 42.688 / 53.281 / 54.139 | 39.721 / 48.244 / 49.897 | 112 / 15 / 13 | 4501 / 4802 / 4802 |
+
+Truy vấn VAT của Cart và Preview đọc mapping, thuế suất và nhóm mặc định trong cùng một statement. EXPLAIN trên MariaDB lab cho thấy join nhóm thuế dùng PRIMARY và tra lịch dùng PRIMARY theo nhóm và revision. Snapshot VAT tiếp tục dùng luồng hiện hành. Preview và báo giá Voucher dùng fetch graph theo mục đích định giá, tải danh mục cùng dòng hàng và bỏ join media. GET Cart dùng 9 SELECT và Preview dùng 13 SELECT qua các kích thước trong lượt này. So với baseline đo cùng lượt, Preview một dòng tăng 1,5% P95. Cart một dòng tăng 18,2%, nên tiếp tục thử gộp lượt đọc đầu Cart và item ở đường GET. Đường ghi và khóa Checkout giữ nguyên.
+
+## Lượt cuối với truy vấn Cart đã gộp
+
+Bản cuối tải Cart và dòng hàng cùng đồ thị dữ liệu Catalog ở đường GET. Hibernate có thể lặp một dòng khi join nhiều bản ghi media, nên các dòng trùng được loại trước khi tính số lượng và tổng tiền. Hồi quy kiểm tra mỗi dòng chỉ tính một lần, giữ sắp xếp theo thời điểm tạo. Đường ghi Cart và khóa tạo đơn vẫn sử dụng cách truy vấn cũ.
+
+Ứng viên chạy trước baseline `086a687`. Cả hai dùng chung một MariaDB 11.3, dataset được seed một lần, cùng carrier mock, voucher, cấu hình thuế, 24 lượt warm-up và 100 request đo cho từng kịch bản. Concurrency 1. Bảng so sánh trong cùng lượt; latency tuyệt đối thay đổi giữa các lượt.
+
+| Dòng | API | Baseline P50/P95/P99 (ms) | Bản cuối P50/P95/P99 (ms) | Δ P95 | SQL SELECT/request | Payload bytes |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | Cart | 40.973 / 57.403 / 74.355 | 33.513 / 40.331 / 43.337 | -29.7% | 7 → 9 | 748 → 974 |
+| 1 | Preview | 43.241 / 55.142 / 60.011 | 41.540 / 58.605 / 61.747 | 6.3% | 14 → 13 | 579 → 892 |
+| 5 | Cart | 35.030 / 43.186 / 46.320 | 32.154 / 46.228 / 51.589 | 7.0% | 11 → 9 | 2684 → 2910 |
+| 5 | Preview | 64.462 / 73.543 / 81.617 | 41.523 / 54.940 / 57.269 | -25.3% | 22 → 13 | 899 → 1212 |
+| 10 | Cart | 41.506 / 48.850 / 55.782 | 34.931 / 41.534 / 52.011 | -15.0% | 16 → 9 | 5105 → 5323 |
+| 10 | Preview | 79.529 / 109.539 / 117.416 | 37.709 / 45.766 / 49.140 | -58.2% | 32 → 13 | 1301 → 1602 |
+| 20 | Cart | 54.719 / 69.250 / 75.881 | 27.273 / 32.445 / 37.482 | -53.1% | 26 → 9 | 9954 → 10172 |
+| 20 | Preview | 98.862 / 123.440 / 125.380 | 38.741 / 47.591 / 49.480 | -61.4% | 52 → 13 | 2101 → 2402 |
+| 50 | Cart | 108.606 / 147.055 / 157.073 | 31.282 / 38.847 / 40.492 | -73.6% | 56 → 9 | 24496 → 24717 |
+| 50 | Preview | 196.034 / 262.157 / 324.819 | 41.311 / 54.056 / 55.858 | -79.4% | 112 → 13 | 4501 → 4802 |
+
+**PASS ngưỡng P95 +10% trong lab cho cả 10 kịch bản.** Mức tăng cao nhất là Cart 5 dòng (+7,0%), sau đó Preview 1 dòng (+6,3%). Cart 1 dòng giảm 29,7%. Tổng SELECT ở lượt cuối vẫn là 9 cho Cart và 13 cho Preview theo mọi kích thước. Cả hai bản trả 100/100 HTTP 200 và 0 external API call ở từng kịch bản. Carrier quote trong Preview dùng mock trong tiến trình. Công thức tiền, snapshot và API contract giữ nguyên.
+
+- Backend regression: 126 PASS, 2 bài benchmark opt-in được bỏ qua trong suite. Benchmark riêng chạy thành công. VAT integration kiểm tra fallback, nhiều sản phẩm cùng nhóm 0%, nhóm thiếu mức thuế, mức thuế giao hàng và đọc revision mới ngay sau commit.
+- Customer dev: typecheck, lint, build và 62 unit test PASS. Browser với API cục bộ xác minh JWT trên Cart Desktop/Mobile và Checkout voucher hết hạn → HTTP 409 → báo giá mới → khách xác nhận với key mới → HTTP 201.
+- Admin Auth: 9/9 HTTP PASS. Carrier/payment sandbox ngoài lab chưa chạy. Kết quả này chỉ phản ánh workload cục bộ nối tiếp, chưa đo dưới tải đồng thời.
+- Log: `target/issue34-ab4-original.log`, `target/issue34-ab4-candidate.log`, `target/issue34-post-merge-regression.log`, `target/issue34-post-merge-http.log` và `target/issue34-vat-explain.log`.

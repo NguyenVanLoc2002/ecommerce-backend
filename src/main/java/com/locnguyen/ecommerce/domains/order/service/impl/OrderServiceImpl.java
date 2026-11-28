@@ -681,7 +681,9 @@ public class OrderServiceImpl implements OrderService {
                 : cartRepository.findByCustomerIdAndStatus(customer.getId(), CartStatus.ACTIVE)
                     .orElseThrow(() -> new AppException(ErrorCode.CART_NOT_FOUND));
 
-        List<CartItem> cartItems = cartItemRepository.findByCartIdOrderByCreatedAtAsc(cart.getId());
+        List<CartItem> cartItems = lockCart
+                ? cartItemRepository.findByCartIdOrderByCreatedAtAsc(cart.getId())
+                : cartItemRepository.findForPricingByCartIdOrderByCreatedAtAsc(cart.getId());
         if (cartItems.isEmpty()) {
             throw new AppException(ErrorCode.ORDER_EMPTY);
         }
@@ -828,7 +830,7 @@ public class OrderServiceImpl implements OrderService {
     public ValidateVoucherResponse quoteCartVoucher(Customer customer, String voucherCode) {
         Cart cart = cartRepository.findByCustomerIdAndStatus(customer.getId(), CartStatus.ACTIVE)
                 .orElseThrow(() -> new AppException(ErrorCode.CART_NOT_FOUND));
-        List<CartItem> items = cartItemRepository.findByCartIdOrderByCreatedAtAsc(cart.getId());
+        List<CartItem> items = cartItemRepository.findForPricingByCartIdOrderByCreatedAtAsc(cart.getId());
         if (items.isEmpty()) {
             throw new AppException(ErrorCode.ORDER_EMPTY);
         }
