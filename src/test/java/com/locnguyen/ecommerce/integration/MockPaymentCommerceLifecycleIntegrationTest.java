@@ -29,6 +29,8 @@ import com.locnguyen.ecommerce.domains.inventory.repository.WarehouseRepository;
 import com.locnguyen.ecommerce.domains.carrier.dto.DeliveryEstimateResponse;
 import com.locnguyen.ecommerce.domains.order.dto.CreateOrderRequest;
 import com.locnguyen.ecommerce.domains.order.entity.OrderDeliverySla;
+import com.locnguyen.ecommerce.domains.review.dto.CreateReviewRequest;
+import com.locnguyen.ecommerce.domains.review.service.ReviewService;
 import com.locnguyen.ecommerce.domains.order.dto.OrderFilter;
 import com.locnguyen.ecommerce.domains.order.dto.OrderResponse;
 import com.locnguyen.ecommerce.domains.order.enums.OrderStatus;
@@ -93,6 +95,7 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
@@ -157,6 +160,7 @@ class MockPaymentCommerceLifecycleIntegrationTest {
     @Autowired private PaymentTransactionRepository paymentTransactionRepository;
     @Autowired private CartService cartService;
     @Autowired private OrderService orderService;
+    @Autowired private ReviewService reviewService;
     @Autowired private PaymentService paymentService;
     @Autowired private MockMvc mockMvc;
     @Autowired private EntityManager entityManager;
@@ -1031,6 +1035,92 @@ class MockPaymentCommerceLifecycleIntegrationTest {
                     assertThat(order.getStatus()).isEqualTo(OrderStatus.PROCESSING);
                     assertThat(order.getPaymentStatus()).isEqualTo(PaymentStatus.PAID);
                 });
+    }
+
+    @Test
+    void customerOrderHistory_filtersOwnedSnapshotsBeforePagination() throws Exception {
+        var owner = createFixture();
+        var other = createFixture();
+        addProductToCart(owner);
+        addProductToCart(other);
+        var ownedOrder = checkout(owner);
+        var unrelatedOrder = checkout(other);
+        var auth = "Bearer " + tokenProvider.generateAccessToken(owner.customer().getUser().getEmail(), List.of("CUSTOMER"));
+        var acceptedStatuses = "PENDING,AWAITING_PAYMENT";
+        var orderCode = ownedOrder.getOrderCode();
+        var nameSnapshot = ownedOrder.getItems().get(0).getProductName();
+
+        for (String keyword : List.of(orderCode.toLowerCase(java.util.Locale.ROOT), nameSnapshot)) {
+            mockMvc.perform(get("/api/v1/orders").header("Authorization", auth)
+                            .param("statuses", acceptedStatuses).param("keyword", keyword)
+                            .param("createdFrom", ownedOrder.getCreatedAt().toLocalDate().toString()).param("size", "1"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.totalItems").value(1))
+                    .andExpect(jsonPath("$.data.items[0].orderCode").value(orderCode))
+                    .andExpect(jsonPath("$.data.items[0].itemsPreview[0].productName").value(nameSnapshot));
+        }
+
+        for (String keyword : List.of(unrelatedOrder.getOrderCode(), "%", "_")) {
+            mockMvc.perform(get("/api/v1/orders").header("Authorization", auth).param("keyword", keyword))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.totalItems").value(0));
+        }
+        mockMvc.perform(get("/api/v1/orders").header("Authorization", auth).param("statuses", "COMPLETED"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.totalItems").value(0));
+        mockMvc.perform(get("/api/v1/orders").header("Authorization", auth)
+                        .param("createdFrom", LocalDate.now().plusDays(1).toString()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.totalItems").value(0));
+        mockMvc.perform(get("/api/v1/orders").header("Authorization", auth)
+                        .param("statuses", acceptedStatuses).param("page", "1").param("size", "1"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.items").isEmpty());
+        mockMvc.perform(get("/api/v1/orders").header("Authorization", auth).param("keyword", "x".repeat(101)))
+                .andExpect(status().isUnprocessableEntity());
+    }
+
+    @Test
+    void reviewedItemLookup_isOrderAndCustomerScopedAndKeepsTheDuplicateGuard() throws Exception {
+        var owner = createFixture();
+        var other = createFixture();
+        addProductToCart(owner);
+        var created = checkout(owner);
+        var completed = orderRepository.findById(created.getId()).orElseThrow();
+        completed.setStatus(OrderStatus.COMPLETED);
+        orderRepository.saveAndFlush(completed);
+
+        UUID itemId = created.getItems().get(0).getId();
+        var reviewRequest = new CreateReviewRequest();
+        reviewRequest.setOrderItemId(itemId);
+        reviewRequest.setRating(5);
+        var review = reviewService.createReview(owner.customer(), reviewRequest);
+        var ownerAuth = "Bearer " + tokenProvider.generateAccessToken(owner.customer().getUser().getEmail(), List.of("CUSTOMER"));
+        var otherAuth = "Bearer " + tokenProvider.generateAccessToken(other.customer().getUser().getEmail(), List.of("CUSTOMER"));
+        var path = "/api/v1/reviews/my/order-items";
+
+        mockMvc.perform(get(path).param("orderId", created.getId().toString()).header("Authorization", ownerAuth))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data[0]").value(itemId.toString()));
+        mockMvc.perform(get(path).param("orderId", created.getId().toString()).header("Authorization", otherAuth))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data").isEmpty());
+        mockMvc.perform(get(path).param("orderId", UUID.randomUUID().toString()).header("Authorization", ownerAuth))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data").isEmpty());
+
+        mockMvc.perform(get("/api/v1/reviews/my").param("rating", "5").header("Authorization", ownerAuth))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.totalItems").value(1));
+        mockMvc.perform(get("/api/v1/reviews/my").param("rating", "4").header("Authorization", ownerAuth))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.totalItems").value(0));
+        mockMvc.perform(get("/api/v1/reviews/my").param("rating", "6").header("Authorization", ownerAuth))
+                .andExpect(status().isUnprocessableEntity());
+        mockMvc.perform(get("/api/v1/reviews/my/rating-counts").header("Authorization", ownerAuth))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].rating").value(5)).andExpect(jsonPath("$.data[0].count").value(1));
+        mockMvc.perform(get("/api/v1/reviews/my/rating-counts").header("Authorization", otherAuth))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data").isEmpty());
+
+        reviewService.deleteReview(review.getId());
+        mockMvc.perform(get("/api/v1/reviews/my/rating-counts").header("Authorization", ownerAuth))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data").isEmpty());
+        mockMvc.perform(get(path).param("orderId", created.getId().toString()).header("Authorization", ownerAuth))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data[0]").value(itemId.toString()));
+        mockMvc.perform(get(path).param("orderId", created.getId().toString()))
+                .andExpect(status().isUnauthorized());
     }
 
     @Test
