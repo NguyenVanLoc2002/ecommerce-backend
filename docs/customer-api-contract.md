@@ -615,9 +615,12 @@ Create scopes `Idempotency-Key` to the authenticated customer and action. With t
 ### GET `/api/v1/orders`
 
 - Access: authenticated customer flow
-- Description: list my orders
-- Filters:
-  - `status`
+- Description: list orders owned by the current customer
+- Optional filters:
+  - `status`: legacy single status
+  - `statuses`: comma-separated set of order statuses (up to eight). If `status` is provided too, both filters apply.
+  - `createdFrom`: inclusive creation date in the stored order timestamp calendar, `YYYY-MM-DD`
+  - `keyword`: up to 100 characters. Matches part of an order code or a purchased product name snapshot, case-insensitively. Whitespace-only input is ignored and wildcard characters are treated as literals.
 - Pagination:
   - `page`, `size`, `sort`
   - controller default: `size=20`
@@ -916,12 +919,24 @@ An exchange replacement can appear in the order history with paymentMethod EXCHA
 
 - Access: `CUSTOMER` role
 - Description: list my reviews
+- Optional filter: `rating` (integer 1 through 5), applied before pagination.
 - Pagination:
   - `page`, `size`, `sort`
   - controller default: `size=20`
   - repository query orders by `createdAt DESC`
 - Response:
   - `ApiResponse<PagedResponse<ReviewResponse>>`
+
+### GET `/api/v1/reviews/my/rating-counts`
+
+- Access: `CUSTOMER` role
+- Returns `ApiResponse<List<RatingCount>>`. Each entry contains `rating` and `count` for the current customer's non-deleted reviews, including reviews awaiting moderation. Ratings with zero reviews are omitted.
+
+### GET `/api/v1/reviews/my/order-items?orderId={id}`
+
+- Access: `CUSTOMER` role
+- Response: `ApiResponse<List<UUID>>` containing IDs of the current customer's already reviewed items for the specified order. Soft-deleted reviews still occupy their order item's review slot.
+- Unknown and other customers' order IDs both return an empty list. This lookup does not replace the ownership, completion or duplicate checks on review creation.
 
 ### GET `/api/v1/reviews/product/{productId}`
 

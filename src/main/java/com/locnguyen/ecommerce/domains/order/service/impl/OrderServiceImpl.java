@@ -57,6 +57,7 @@ import com.locnguyen.ecommerce.domains.order.repository.OrderRepository;
 import com.locnguyen.ecommerce.domains.order.service.CheckoutTransaction;
 import com.locnguyen.ecommerce.domains.order.service.OrderHoldService;
 import com.locnguyen.ecommerce.domains.order.service.OrderService;
+import com.locnguyen.ecommerce.domains.order.specification.CustomerOrderHistorySpecification;
 import com.locnguyen.ecommerce.domains.order.service.OrderVoucherAllocation;
 import com.locnguyen.ecommerce.domains.order.tax.service.OrderTaxEstimates;
 import com.locnguyen.ecommerce.domains.payment.service.PaymentService;
@@ -278,7 +279,16 @@ public class OrderServiceImpl implements OrderService {
     @Override
     @Transactional(readOnly = true)
     public PagedResponse<OrderListItemResponse> getMyOrders(Customer customer, OrderFilter filter, Pageable pageable) {
-        Page<Order> page = orderRepository.filter(customer.getId(), filter.getStatus(), pageable);
+        boolean hasHistoryFilters = (filter.getStatuses() != null && !filter.getStatuses().isEmpty())
+                || filter.getCreatedFrom() != null
+                || (filter.getKeyword() != null && !filter.getKeyword().isBlank());
+        Page<Order> page = hasHistoryFilters
+                ? orderRepository.findAll(CustomerOrderHistorySpecification.ownedOrders(customer.getId(), filter),
+                        pageable.isPaged() && pageable.getSort().isUnsorted()
+                                ? PageRequest.of(pageable.getPageNumber(), pageable.getPageSize(),
+                                        Sort.by(Sort.Direction.DESC, "createdAt", "id"))
+                                : pageable)
+                : orderRepository.filter(customer.getId(), filter.getStatus(), pageable);
         if (page.isEmpty()) {
             return PagedResponse.of(List.of(), page);
         }

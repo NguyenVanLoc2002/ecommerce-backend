@@ -15,6 +15,7 @@ import com.locnguyen.ecommerce.domains.order.enums.OrderStatus;
 import com.locnguyen.ecommerce.domains.order.repository.OrderItemRepository;
 import com.locnguyen.ecommerce.domains.review.dto.CreateReviewRequest;
 import com.locnguyen.ecommerce.domains.review.dto.ModerateReviewRequest;
+import com.locnguyen.ecommerce.domains.review.dto.RatingCount;
 import com.locnguyen.ecommerce.domains.review.dto.ReviewFilter;
 import com.locnguyen.ecommerce.domains.review.dto.ReviewResponse;
 import com.locnguyen.ecommerce.domains.review.dto.UpdateReviewStatusRequest;
@@ -32,8 +33,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
-
+import java.util.List;
 import java.util.UUID;
+
 @Slf4j
 @Service
 @RequiredArgsConstructor
@@ -125,12 +127,25 @@ public class ReviewServiceImpl implements ReviewService {
         return PagedResponse.of(page.map(reviewMapper::toResponse));
     }
 
-    /** Returns all reviews submitted by the authenticated customer. */
+    @Override
     @Transactional(readOnly = true)
-    public PagedResponse<ReviewResponse> getMyReviews(Customer customer, Pageable pageable) {
-        Page<Review> page = reviewRepository
-                .findByCustomerIdAndDeletedFalseOrderByCreatedAtDesc(customer.getId(), pageable);
+    public List<UUID> getReviewedItemIds(Customer customer, UUID orderId) {
+        return reviewRepository.findReviewedItemIds(customer.getId(), orderId);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public PagedResponse<ReviewResponse> getMyReviews(Customer customer, Integer rating, Pageable pageable) {
+        Page<Review> page = rating == null
+                ? reviewRepository.findByCustomerIdAndDeletedFalseOrderByCreatedAtDesc(customer.getId(), pageable)
+                : reviewRepository.findByCustomerIdAndDeletedFalseAndRatingOrderByCreatedAtDesc(customer.getId(), rating, pageable);
         return PagedResponse.of(page.map(reviewMapper::toResponse));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<RatingCount> getMyRatingCounts(Customer customer) {
+        return reviewRepository.countRatings(customer.getId());
     }
 
     /** Returns reviews in the PENDING moderation queue — admin/staff only. Supports additional filtering. */
