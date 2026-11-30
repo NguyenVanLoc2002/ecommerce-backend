@@ -2,6 +2,7 @@ name: Backend architecture
 
 on:
   pull_request:
+    branches: [dev, main]
   push:
     branches: [dev, main]
 
@@ -9,15 +10,82 @@ permissions:
   contents: read
 
 jobs:
-  modular-boundaries:
+  backend-ci:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
       - uses: actions/setup-java@v4
+        id: java
         with:
           distribution: temurin
           java-version: '17'
           cache: maven
+          cache-dependency-path: |
+            pom.xml
+            .mvn/wrapper/maven-wrapper.properties
+
+      - name: Check Spotless
+        if: ${{ !cancelled() && steps.java.outcome == 'success' }}
+        env:
+          PREVIOUS_DEV: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' && github.event.before || '' }}
+        run: |
+          test "$(git rev-parse --is-shallow-repository)" = false
+          git rev-parse HEAD refs/remotes/origin/dev
+          # On a dev push, compare to the previous dev tip so the ratchet covers the push.
+          if [[ -n "$PREVIOUS_DEV" && ! "$PREVIOUS_DEV" =~ ^0+$ ]]; then
+            git cat-file -e "$PREVIOUS_DEV^{commit}"
+            git update-ref refs/remotes/origin/dev "$PREVIOUS_DEV"
+          fi
+          git merge-base HEAD refs/remotes/origin/dev
+          bash ./mvnw -B -ntp spotless:check
+
       - name: Verify modular architecture
-        run: bash ./mvnw --batch-mode --no-transfer-progress -Dtest=ModularArchitectureTest test
+        id: architecture
+        if: ${{ !cancelled() && steps.java.outcome == 'success' }}
+        run: bash ./mvnw -B -ntp -Dtest=ModularArchitectureTest test
+
+      - name: Record architecture JUnit
+        if: ${{ !cancelled() && steps.architecture.outcome != 'skipped' }}
+        run: python3 .github/scripts/backend-junit.py "$RUNNER_TEMP/backend-ci-junit" architecture
+
+      - name: Check Docker daemon
+        id: docker
+        if: ${{ !cancelled() }}
+        run: docker info --format '{{.ServerVersion}}'
+
+      - name: Verify unit and integration tests
+        id: verify
+        if: ${{ !cancelled() && steps.java.outcome == 'success' && steps.docker.outcome == 'success' }}
+        run: bash ./mvnw -B -ntp -Dapi.version=1.44 clean verify
+
+      - name: Record verify JUnit
+        if: ${{ !cancelled() && steps.verify.outcome != 'skipped' }}
+        run: python3 .github/scripts/backend-junit.py "$RUNNER_TEMP/backend-ci-junit" verify
+
+      - name: Migrate and validate an empty MariaDB 11.4 database
+        id: flyway
+        if: ${{ !cancelled() && steps.java.outcome == 'success' && steps.docker.outcome == 'success' }}
+        run: |
+          rm -rf target/surefire-reports target/failsafe-reports
+          bash ./mvnw -B -ntp -Dapi.version=1.44 -Dtest=FlywayMigrationCheck test
+
+      - name: Record Flyway JUnit
+        if: ${{ !cancelled() && steps.flyway.outcome != 'skipped' }}
+        run: python3 .github/scripts/backend-junit.py "$RUNNER_TEMP/backend-ci-junit" flyway
+
+      - name: Build and load backend image
+        if: ${{ !cancelled() && steps.docker.outcome == 'success' }}
+        run: docker build --load .
+
+      - name: Upload backend JUnit
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-ci-junit
+          path: ${{ runner.temp }}/backend-ci-junit/
+          if-no-files-found: error

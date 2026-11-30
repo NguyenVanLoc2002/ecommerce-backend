@@ -46,7 +46,7 @@ class CustomerAccountSecurityIntegrationTest {
     private static final String COOKIE_NAME = "account-integration-refresh";
 
     @Container
-    static final MariaDBContainer<?> MARIADB = new MariaDBContainer<>("mariadb:11.3")
+    static final MariaDBContainer<?> MARIADB = new MariaDBContainer<>("mariadb:11.4")
             .withDatabaseName("account_security_test").withUsername("test").withPassword("test");
 
     @Container
