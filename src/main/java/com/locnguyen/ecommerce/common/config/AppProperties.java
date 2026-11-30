@@ -16,6 +16,13 @@ public class AppProperties {
     private Otp otp = new Otp();
     private ResetToken resetToken = new ResetToken();
     private Idempotency idempotency = new Idempotency();
+    private Checkout checkout = new Checkout();
+
+    @Getter
+    @Setter
+    public static class Checkout {
+        private boolean confirmationRequired;
+    }
 
     @Getter
     @Setter

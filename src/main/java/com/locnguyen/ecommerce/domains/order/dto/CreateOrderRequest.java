@@ -27,4 +27,9 @@ public class CreateOrderRequest {
 
     @Schema(example = "SALE20", description = "Voucher code to apply (optional)")
     private String voucherCode;
+
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    @Size(max = 64)
+    @Schema(description = "Server-issued confirmation from the order preview")
+    private String confirmationToken;
 }

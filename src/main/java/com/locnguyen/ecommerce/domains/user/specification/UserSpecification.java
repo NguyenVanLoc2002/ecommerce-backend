@@ -1,7 +1,7 @@
 package com.locnguyen.ecommerce.domains.user.specification;
 
 import com.locnguyen.ecommerce.common.specification.SoftDeleteSpecificationHelper;
-import com.locnguyen.ecommerce.domains.admin.dto.AdminUserFilter;
+import com.locnguyen.ecommerce.domains.user.dto.AdminUserFilter;
 import com.locnguyen.ecommerce.domains.user.entity.Role;
 import com.locnguyen.ecommerce.domains.user.entity.User;
 import com.locnguyen.ecommerce.domains.user.enums.RoleName;

@@ -25,6 +25,7 @@ import com.locnguyen.ecommerce.domains.product.service.ProductSearchTextBuilder;
 import com.locnguyen.ecommerce.domains.product.service.ProductService;
 import com.locnguyen.ecommerce.domains.product.specification.ProductSpecification;
 import com.locnguyen.ecommerce.domains.productvariant.repository.ProductVariantRepository;
+import com.locnguyen.ecommerce.domains.returns.enums.ReturnPolicy;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.cache.annotation.CacheEvict;
@@ -95,7 +96,24 @@ public class ProductServiceImpl implements ProductService {
             throw new AppException(ErrorCode.PRODUCT_INACTIVE);
         }
 
-        return toDetailResponse(product);
+        return toDetailResponse(product, productMapper.resolveReturnPolicy(product));
+    }
+
+    /**
+     * Get a published product by its public storefront slug without requiring
+     * clients to page through the catalogue.
+     */
+    @Cacheable(value = AppConstants.CACHE_PRODUCT_DETAIL, key = "'slug:' + #slug")
+    @Transactional(readOnly = true)
+    public ProductDetailResponse getProductBySlug(String slug) {
+        Product product = productRepository.findDetailBySlug(slug)
+                .orElseThrow(() -> new AppException(ErrorCode.PRODUCT_NOT_FOUND));
+
+        if (product.getStatus() != ProductStatus.PUBLISHED) {
+            throw new AppException(ErrorCode.PRODUCT_INACTIVE);
+        }
+
+        return toDetailResponse(product, productMapper.resolveReturnPolicy(product));
     }
 
     // ─── Admin CRUD ────────────────────────────────────────────────────────────
@@ -134,6 +152,7 @@ public class ProductServiceImpl implements ProductService {
 
     @Caching(evict = {
             @CacheEvict(value = AppConstants.CACHE_PRODUCT_DETAIL, key = "#id"),
+            @CacheEvict(value = AppConstants.CACHE_PRODUCT_DETAIL, key = "'slug:' + #result.slug"),
             @CacheEvict(value = AppConstants.CACHE_PRODUCTS, allEntries = true)
     })
     @Transactional
@@ -141,6 +160,9 @@ public class ProductServiceImpl implements ProductService {
         Product product = findOrThrow(id);
         boolean searchableChanged = false;
 
+        if (request.getReturnPolicy() != null) {
+            product.setReturnPolicy(request.getReturnPolicy());
+        }
         if (request.getName() != null) {
             product.setName(request.getName().trim());
             searchableChanged = true;
@@ -275,18 +297,34 @@ public class ProductServiceImpl implements ProductService {
 
     private void applyProductFields(Product product, CreateProductRequest request) {
         product.setName(request.getName().trim());
+        product.setReturnPolicy(request.getReturnPolicy());
         product.setSlug(request.getSlug().trim());
         product.setShortDescription(request.getShortDescription());
         product.setDescription(request.getDescription());
     }
 
     private ProductDetailResponse toDetailResponse(Product product) {
+        return toDetailResponse(product, null);
+    }
+
+    private ProductDetailResponse toDetailResponse(Product product, ReturnPolicy returnPolicy) {
         return ProductDetailResponse.builder()
+                .returnPolicy(returnPolicy)
                 .id(product.getId())
                 .name(product.getName())
                 .slug(product.getSlug())
                 .shortDescription(product.getShortDescription())
                 .description(product.getDescription())
+                .minPrice(product.getVariants().stream()
+                        .filter(variant -> !variant.isDeleted())
+                        .map(variant -> variant.getSalePrice() != null ? variant.getSalePrice() : variant.getBasePrice())
+                        .min(java.math.BigDecimal::compareTo)
+                        .orElse(null))
+                .maxPrice(product.getVariants().stream()
+                        .filter(variant -> !variant.isDeleted())
+                        .map(variant -> variant.getSalePrice() != null ? variant.getSalePrice() : variant.getBasePrice())
+                        .max(java.math.BigDecimal::compareTo)
+                        .orElse(null))
                 .status(product.getStatus())
                 .featured(product.isFeatured())
                 .createdAt(product.getCreatedAt())

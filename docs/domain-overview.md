@@ -1,5 +1,7 @@
 # Domain Overview
 
+[Modular Architecture](modular-architecture.md) describes the current module boundaries and how Maven and CI enforce them.
+
 Tài liệu mô tả nghiệp vụ và domain chính của hệ thống backend bán quần áo.
 
 ---

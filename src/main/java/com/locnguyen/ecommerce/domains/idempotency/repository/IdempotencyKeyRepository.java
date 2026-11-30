@@ -4,6 +4,8 @@ import com.locnguyen.ecommerce.domains.idempotency.entity.IdempotencyKey;
 import com.locnguyen.ecommerce.domains.idempotency.enums.IdempotencyActionType;
 import com.locnguyen.ecommerce.domains.idempotency.enums.IdempotencyStatus;
 import org.springframework.data.jpa.repository.JpaRepository;
+import jakarta.persistence.LockModeType;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -14,8 +16,14 @@ import java.util.UUID;
 
 public interface IdempotencyKeyRepository extends JpaRepository<IdempotencyKey, Long> {
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
     Optional<IdempotencyKey> findByUserIdAndActionTypeAndIdempotencyKey(
             UUID userId, IdempotencyActionType actionType, String idempotencyKey);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT i FROM IdempotencyKey i WHERE i.id = :id AND i.actionType = :action AND i.status = :status")
+    Optional<IdempotencyKey> lockProcessingCheckout(@Param("id") Long id,
+            @Param("action") IdempotencyActionType action, @Param("status") IdempotencyStatus status);
 
     @Modifying
     @Query("UPDATE IdempotencyKey i SET i.status = :status, i.resourceType = :resourceType, " +
@@ -32,7 +40,7 @@ public interface IdempotencyKeyRepository extends JpaRepository<IdempotencyKey, 
 
     @Modifying
     @Query("UPDATE IdempotencyKey i SET i.status = :status, i.errorCode = :errorCode, " +
-           "i.updatedAt = :now WHERE i.id = :id")
+           "i.updatedAt = :now WHERE i.id = :id AND i.status = 'PROCESSING'")
     void markFailed(
             @Param("id") Long id,
             @Param("status") IdempotencyStatus status,

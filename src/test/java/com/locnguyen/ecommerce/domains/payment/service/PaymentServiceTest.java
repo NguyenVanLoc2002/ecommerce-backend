@@ -8,6 +8,8 @@ import com.locnguyen.ecommerce.domains.order.entity.Order;
 import com.locnguyen.ecommerce.domains.order.enums.PaymentMethod;
 import com.locnguyen.ecommerce.domains.order.enums.PaymentStatus;
 import com.locnguyen.ecommerce.domains.order.repository.OrderRepository;
+import com.locnguyen.ecommerce.domains.order.service.OrderHoldService;
+import com.locnguyen.ecommerce.domains.order.enums.OrderStatus;
 import com.locnguyen.ecommerce.domains.payment.dto.InitPaymentRequest;
 import com.locnguyen.ecommerce.domains.payment.dto.PaymentCallbackRequest;
 import com.locnguyen.ecommerce.domains.payment.dto.PaymentResponse;
@@ -22,6 +24,7 @@ import com.locnguyen.ecommerce.domains.payment.provider.PaymentProviderCreateRes
 import com.locnguyen.ecommerce.domains.payment.repository.PaymentRepository;
 import com.locnguyen.ecommerce.domains.payment.repository.PaymentTransactionRepository;
 import com.locnguyen.ecommerce.domains.payment.service.impl.PaymentServiceImpl;
+import com.locnguyen.ecommerce.domains.invoice.service.InvoiceService;
 import com.locnguyen.ecommerce.domains.idempotency.entity.IdempotencyKey;
 import com.locnguyen.ecommerce.domains.idempotency.enums.IdempotencyStatus;
 import com.locnguyen.ecommerce.domains.idempotency.service.IdempotencyService;
@@ -64,15 +67,27 @@ class PaymentServiceTest {
     @Mock PaymentRepository paymentRepository;
     @Mock PaymentTransactionRepository transactionRepository;
     @Mock OrderRepository orderRepository;
+    @Mock OrderHoldService orderHoldService;
     @Mock PaymentMapper paymentMapper;
     @Mock IdempotencyService idempotencyService;
     @Mock PaymentProviderRegistry providerRegistry;
     @Mock PaymentProperties paymentProperties;
+    @Mock InvoiceService invoiceService;
 
     @InjectMocks PaymentServiceImpl paymentService;
 
     @BeforeEach
     void stubIdempotency() {
+        lenient().when(orderHoldService.acceptOnlineSuccess(any(Order.class)))
+                .thenAnswer(invocation -> ((Order) invocation.getArgument(0)).getStatus() != OrderStatus.CANCELLED);
+        lenient().when(orderHoldService.getCheckoutExpiry(any(Order.class)))
+                .thenReturn(java.time.LocalDateTime.now().plusMinutes(30));
+        lenient().when(orderRepository.findByIdWithLock(any()))
+                .thenAnswer(invocation -> orderRepository.findById(invocation.getArgument(0)));
+        lenient().when(orderRepository.findByOrderCodeWithLock(anyString()))
+                .thenAnswer(invocation -> orderRepository.findByOrderCode(invocation.getArgument(0)));
+        lenient().when(paymentRepository.findByOrderIdWithLock(any()))
+                .thenAnswer(invocation -> paymentRepository.findByOrderId(invocation.getArgument(0)));
         // Default stub: return a PROCESSING record so all InitiateOnlinePayment tests
         // bypass the idempotency gate and reach the business logic.
         IdempotencyKey processingIdem = new IdempotencyKey();
@@ -96,6 +111,7 @@ class PaymentServiceTest {
         o.setCustomer(customer);
         o.setOrderCode("ORD202604060001");
         o.setPaymentMethod(method);
+        o.setStatus(method == PaymentMethod.ONLINE ? OrderStatus.AWAITING_PAYMENT : OrderStatus.PENDING);
         o.setPaymentStatus(PaymentStatus.PENDING);
         o.setTotalAmount(total);
         return o;
@@ -197,6 +213,7 @@ class PaymentServiceTest {
             Customer cust = customer(uuid(1));
             Order o = order(uuid(1), cust, PaymentMethod.COD, new BigDecimal("200000"));
             Payment p = payment(uuid(10), o, PaymentRecordStatus.PENDING);
+            when(orderRepository.findById(uuid(1))).thenReturn(Optional.of(o));
             when(paymentRepository.findByOrderId(uuid(1))).thenReturn(Optional.of(p));
             when(paymentRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
             when(orderRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
@@ -213,6 +230,7 @@ class PaymentServiceTest {
             // Order must also be updated
             verify(orderRepository).save(argThat(order ->
                     order.getPaymentStatus() == PaymentStatus.PAID));
+            verify(invoiceService).markPaidByOrderId(uuid(1));
         }
 
         @Test
@@ -220,6 +238,7 @@ class PaymentServiceTest {
             Customer cust = customer(uuid(1));
             Order o = order(uuid(1), cust, PaymentMethod.COD, new BigDecimal("200000"));
             Payment p = payment(uuid(10), o, PaymentRecordStatus.PAID);
+            when(orderRepository.findById(uuid(1))).thenReturn(Optional.of(o));
             when(paymentRepository.findByOrderId(uuid(1))).thenReturn(Optional.of(p));
             when(paymentMapper.toResponse(any())).thenReturn(mock(PaymentResponse.class));
 
@@ -235,6 +254,7 @@ class PaymentServiceTest {
             Customer cust = customer(uuid(1));
             Order o = order(uuid(1), cust, PaymentMethod.COD, new BigDecimal("200000"));
             Payment p = payment(uuid(10), o, PaymentRecordStatus.REFUNDED);
+            when(orderRepository.findById(uuid(1))).thenReturn(Optional.of(o));
             when(paymentRepository.findByOrderId(uuid(1))).thenReturn(Optional.of(p));
 
             assertThatThrownBy(() -> paymentService.completeCodPayment(uuid(1)))
@@ -245,6 +265,9 @@ class PaymentServiceTest {
 
         @Test
         void throws_PAYMENT_NOT_FOUND_when_no_payment_for_order() {
+            Customer cust = customer(uuid(1));
+            Order o = order(uuid(99), cust, PaymentMethod.COD, new BigDecimal("200000"));
+            when(orderRepository.findById(uuid(99))).thenReturn(Optional.of(o));
             when(paymentRepository.findByOrderId(uuid(99))).thenReturn(Optional.empty());
 
             assertThatThrownBy(() -> paymentService.completeCodPayment(uuid(99)))
@@ -258,6 +281,7 @@ class PaymentServiceTest {
             Customer cust = customer(uuid(1));
             Order o = order(uuid(1), cust, PaymentMethod.COD, new BigDecimal("200000"));
             Payment p = payment(uuid(10), o, PaymentRecordStatus.PENDING);
+            when(orderRepository.findById(uuid(1))).thenReturn(Optional.of(o));
             when(paymentRepository.findByOrderId(uuid(1))).thenReturn(Optional.of(p));
             when(paymentRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
             when(orderRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
@@ -267,7 +291,9 @@ class PaymentServiceTest {
             paymentService.completeCodPayment(uuid(1));
 
             verify(transactionRepository).save(argThat(
-                    t -> t.getStatus() == TransactionStatus.SUCCESS));
+                    t -> t.getStatus() == TransactionStatus.SUCCESS
+                            && "COD_COLLECTION".equals(t.getReferenceType())
+                            && "ORD202604060001".equals(t.getReferenceId())));
         }
     }
 
@@ -542,6 +568,7 @@ class PaymentServiceTest {
                              && saved.getPaidAt() != null));
             verify(orderRepository).save(argThat(
                     saved -> saved.getPaymentStatus() == PaymentStatus.PAID));
+            verify(invoiceService).markPaidByOrderId(uuid(1));
         }
 
         @Test
@@ -584,6 +611,31 @@ class PaymentServiceTest {
                     txn.getStatus() == TransactionStatus.SUCCESS
                     && "TXN001".equals(txn.getProviderTxnId())
                     && "CALLBACK".equals(txn.getReferenceType())));
+        }
+
+        @Test
+        void late_SUCCESS_after_cancellation_keeps_order_cancelled_and_marks_reconciliation() {
+            Customer cust = customer(uuid(1));
+            Order o = order(uuid(1), cust, PaymentMethod.ONLINE, new BigDecimal("200000"));
+            o.setStatus(com.locnguyen.ecommerce.domains.order.enums.OrderStatus.CANCELLED);
+            Payment p = payment(uuid(10), o, PaymentRecordStatus.INITIATED);
+            when(orderRepository.findByOrderCodeWithLock("ORD202604060001"))
+                    .thenReturn(Optional.of(o));
+            when(paymentRepository.findByOrderIdWithLock(uuid(1))).thenReturn(Optional.of(p));
+            when(transactionRepository.findByProviderTxnId("TXN-LATE")).thenReturn(Optional.empty());
+            when(paymentRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+            when(orderRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+            when(transactionRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+            when(paymentMapper.toResponse(any())).thenReturn(mock(PaymentResponse.class));
+
+            paymentService.processCallback(callback("ORD202604060001", "SUCCESS", "TXN-LATE"));
+
+            assertThat(o.getStatus())
+                    .isEqualTo(com.locnguyen.ecommerce.domains.order.enums.OrderStatus.CANCELLED);
+            assertThat(o.getPaymentStatus()).isEqualTo(PaymentStatus.PAID);
+            verify(transactionRepository).save(argThat(txn ->
+                    "LATE_SUCCESS_AFTER_CANCEL".equals(txn.getReferenceType())
+                            && txn.getNote().contains("reconciliation required")));
         }
 
         @Test

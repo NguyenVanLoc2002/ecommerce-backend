@@ -14,7 +14,9 @@ import com.locnguyen.ecommerce.domains.customer.entity.Customer;
 import com.locnguyen.ecommerce.domains.order.entity.Order;
 import com.locnguyen.ecommerce.domains.order.enums.PaymentMethod;
 import com.locnguyen.ecommerce.domains.order.enums.PaymentStatus;
+import com.locnguyen.ecommerce.domains.order.enums.OrderStatus;
 import com.locnguyen.ecommerce.domains.order.repository.OrderRepository;
+import com.locnguyen.ecommerce.domains.order.service.OrderHoldService;
 import com.locnguyen.ecommerce.domains.payment.dto.*;
 import com.locnguyen.ecommerce.domains.payment.entity.Payment;
 import com.locnguyen.ecommerce.domains.payment.entity.PaymentTransaction;
@@ -30,6 +32,7 @@ import com.locnguyen.ecommerce.domains.payment.repository.PaymentRepository;
 import com.locnguyen.ecommerce.domains.payment.repository.PaymentTransactionRepository;
 import com.locnguyen.ecommerce.domains.payment.service.PaymentService;
 import com.locnguyen.ecommerce.domains.payment.specification.PaymentSpecification;
+import com.locnguyen.ecommerce.domains.invoice.service.InvoiceService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
@@ -49,10 +52,12 @@ public class PaymentServiceImpl implements PaymentService {
     private final PaymentRepository paymentRepository;
     private final PaymentTransactionRepository transactionRepository;
     private final OrderRepository orderRepository;
+    private final OrderHoldService orderHoldService;
     private final PaymentMapper paymentMapper;
     private final IdempotencyService idempotencyService;
     private final PaymentProviderRegistry providerRegistry;
     private final PaymentProperties paymentProperties;
+    private final InvoiceService invoiceService;
 
     // ─── COD payment ────────────────────────────────────────────────────────
 
@@ -88,18 +93,30 @@ public class PaymentServiceImpl implements PaymentService {
     }
 
     /**
-     * Mark a COD payment as paid — admin calls this on delivery confirmation.
+     * Mark a COD payment as paid after explicit collection confirmation.
      *
      * <p>Idempotent: if the payment is already PAID, returns the existing record silently.
      * Throws {@code PAYMENT_ALREADY_PROCESSED} for non-PENDING statuses (e.g., REFUNDED).
      */
     @Transactional
     public PaymentResponse completeCodPayment(UUID orderId) {
-        Payment payment = findByOrderIdOrThrow(orderId);
+        Order order = orderRepository.findByIdWithLock(orderId)
+                .orElseThrow(() -> new AppException(ErrorCode.ORDER_NOT_FOUND));
+        Payment payment = paymentRepository.findByOrderIdWithLock(orderId)
+                .orElseThrow(() -> new AppException(ErrorCode.PAYMENT_NOT_FOUND));
+
+        if (payment.getMethod() != PaymentMethod.COD) {
+            throw new AppException(ErrorCode.BAD_REQUEST, "Only COD payments can be completed manually");
+        }
+        if (order.getStatus() == OrderStatus.CANCELLED || order.getStatus() == OrderStatus.REFUNDED) {
+            throw new AppException(ErrorCode.PAYMENT_ALREADY_PROCESSED, "Cannot collect COD for a cancelled order");
+        }
+        if (order.getStatus() == OrderStatus.PENDING) orderHoldService.requireFulfillmentHold(order);
 
         // Idempotent: already paid → return silently
         if (payment.getStatus() == PaymentRecordStatus.PAID) {
             log.warn("COD payment already marked as paid: code={}", payment.getPaymentCode());
+            invoiceService.markPaidByOrderId(orderId);
             return paymentMapper.toResponse(payment);
         }
 
@@ -113,14 +130,15 @@ public class PaymentServiceImpl implements PaymentService {
         payment = paymentRepository.save(payment);
 
         // Sync denormalized payment status on Order
-        Order order = payment.getOrder();
         order.setPaymentStatus(PaymentStatus.PAID);
         order.setPaidAt(LocalDateTime.now());
         orderRepository.save(order);
+        invoiceService.markPaidByOrderId(orderId);
 
         recordTransaction(payment, TransactionStatus.SUCCESS,
                 PaymentMethod.COD, null, null,
-                "COD payment collected for order " + order.getOrderCode());
+                "COD payment collected for order " + order.getOrderCode(),
+                "COD_COLLECTION", order.getOrderCode());
 
         log.info("COD payment completed: code={} orderCode={}",
                 payment.getPaymentCode(), order.getOrderCode());
@@ -193,7 +211,7 @@ public class PaymentServiceImpl implements PaymentService {
     @Transactional
     public PaymentResponse captureOnlinePayment(UUID orderId, Customer customer,
                                                 PaymentCaptureRequest request) {
-        Order order = orderRepository.findById(orderId)
+        Order order = orderRepository.findByIdWithLock(orderId)
                 .orElseThrow(() -> new AppException(ErrorCode.ORDER_NOT_FOUND));
 
         if (!order.getCustomer().getId().equals(customer.getId())) {
@@ -203,6 +221,11 @@ public class PaymentServiceImpl implements PaymentService {
         if (order.getPaymentMethod() != PaymentMethod.ONLINE) {
             throw new AppException(ErrorCode.BAD_REQUEST, "Order payment method is not ONLINE");
         }
+        if (order.getStatus() == OrderStatus.CANCELLED || order.getStatus() == OrderStatus.REFUNDED) {
+            throw new AppException(ErrorCode.PAYMENT_ALREADY_PROCESSED,
+                    "Cannot capture payment for a cancelled or refunded order");
+        }
+        orderHoldService.requireFulfillmentHold(order);
 
         // Acquire row-level lock to serialize concurrent capture attempts
         Payment payment = paymentRepository.findByOrderIdWithLock(order.getId())
@@ -211,6 +234,7 @@ public class PaymentServiceImpl implements PaymentService {
         // Idempotent: already PAID
         if (payment.getStatus() == PaymentRecordStatus.PAID) {
             log.info("Capture skipped — payment already PAID: code={}", payment.getPaymentCode());
+            invoiceService.markPaidByOrderId(orderId);
             return paymentMapper.toResponse(payment);
         }
 
@@ -241,6 +265,7 @@ public class PaymentServiceImpl implements PaymentService {
 
         boolean success = captureResult.isSuccess();
 
+        boolean lateSuccess = success && !orderHoldService.acceptOnlineSuccess(order);
         if (success) {
             payment.setStatus(PaymentRecordStatus.PAID);
             payment.setPaidAt(LocalDateTime.now());
@@ -253,6 +278,7 @@ public class PaymentServiceImpl implements PaymentService {
 
         payment = paymentRepository.save(payment);
         orderRepository.save(order);
+        if (success && !lateSuccess) invoiceService.markPaidByOrderId(orderId);
 
         PaymentTransaction txn = new PaymentTransaction();
         txn.setPayment(payment);
@@ -262,10 +288,11 @@ public class PaymentServiceImpl implements PaymentService {
         txn.setMethod(PaymentMethod.ONLINE);
         txn.setProvider(PaymentProviderType.fromValue(providerName));
         txn.setProviderTxnId(captureResult.getProviderTxnId());
-        txn.setReferenceType("CAPTURE");
+        txn.setReferenceType(lateSuccess ? "LATE_SUCCESS_AFTER_CANCEL" : "CAPTURE");
         txn.setReferenceId(order.getOrderCode());
-        txn.setNote(success
-                ? "Payment captured successfully"
+        txn.setNote(lateSuccess
+                ? "Payment captured after hold expiry; Admin refund required"
+                : success ? "Payment captured successfully"
                 : "Payment capture failed: " + captureResult.getStatus());
         transactionRepository.save(txn);
 
@@ -278,7 +305,7 @@ public class PaymentServiceImpl implements PaymentService {
     private PaymentResponse executeInitiateOnlinePayment(UUID orderId, Customer customer,
                                                          InitPaymentRequest request,
                                                          IdempotencyKey idem) {
-        Order order = orderRepository.findById(orderId)
+        Order order = orderRepository.findByIdWithLock(orderId)
                 .orElseThrow(() -> new AppException(ErrorCode.ORDER_NOT_FOUND));
 
         // Ownership check — don't reveal the order exists to other customers
@@ -290,6 +317,11 @@ public class PaymentServiceImpl implements PaymentService {
             throw new AppException(ErrorCode.BAD_REQUEST,
                     "Order payment method is not ONLINE");
         }
+        if (order.getStatus() != OrderStatus.AWAITING_PAYMENT) {
+            throw new AppException(ErrorCode.ORDER_STATUS_INVALID, "Order is no longer awaiting payment");
+        }
+        orderHoldService.requireFulfillmentHold(order);
+        LocalDateTime holdExpiry = orderHoldService.getCheckoutExpiry(order);
 
         Payment resultPayment;
 
@@ -310,7 +342,7 @@ public class PaymentServiceImpl implements PaymentService {
                 case FAILED -> {
                     // Allow retry — reset to INITIATED and append a new transaction
                     existing.setStatus(PaymentRecordStatus.INITIATED);
-                    existing.setExpiredAt(LocalDateTime.now().plusHours(24));
+                    existing.setExpiredAt(holdExpiry);
                     existing = paymentRepository.save(existing);
 
                     log.info("Online payment re-initiated after FAILED: code={}",
@@ -328,7 +360,7 @@ public class PaymentServiceImpl implements PaymentService {
             payment.setMethod(PaymentMethod.ONLINE);
             payment.setStatus(PaymentRecordStatus.INITIATED);
             payment.setAmount(order.getTotalAmount());
-            payment.setExpiredAt(LocalDateTime.now().plusHours(24));
+            payment.setExpiredAt(holdExpiry);
 
             payment = paymentRepository.save(payment);
 
@@ -421,7 +453,7 @@ public class PaymentServiceImpl implements PaymentService {
      */
     @Transactional
     public PaymentResponse processCallback(PaymentCallbackRequest request) {
-        Order order = orderRepository.findByOrderCode(request.getOrderCode())
+        Order order = orderRepository.findByOrderCodeWithLock(request.getOrderCode())
                 .orElseThrow(() -> new AppException(ErrorCode.PAYMENT_CALLBACK_INVALID,
                         "Order not found: " + request.getOrderCode()));
 
@@ -436,6 +468,7 @@ public class PaymentServiceImpl implements PaymentService {
         if (payment.getStatus() == PaymentRecordStatus.PAID) {
             log.warn("Gateway callback ignored — payment already PAID: code={}",
                     payment.getPaymentCode());
+            invoiceService.markPaidByOrderId(order.getId());
             return paymentMapper.toResponse(payment);
         }
 
@@ -455,6 +488,7 @@ public class PaymentServiceImpl implements PaymentService {
         }
 
         boolean success = "SUCCESS".equalsIgnoreCase(request.getStatus());
+        boolean lateSuccessAfterCancellation = success && !orderHoldService.acceptOnlineSuccess(order);
 
         if (success) {
             payment.setStatus(PaymentRecordStatus.PAID);
@@ -468,6 +502,7 @@ public class PaymentServiceImpl implements PaymentService {
 
         payment = paymentRepository.save(payment);
         orderRepository.save(order);
+        if (success && !lateSuccessAfterCancellation) invoiceService.markPaidByOrderId(order.getId());
 
         // Record the callback as a transaction entry (immutable audit)
         PaymentTransaction txn = new PaymentTransaction();
@@ -481,11 +516,19 @@ public class PaymentServiceImpl implements PaymentService {
         txn.setMethod(PaymentMethod.ONLINE);
         txn.setProvider(PaymentProviderType.fromValue(request.getProvider()));
         txn.setProviderTxnId(request.getProviderTxnId());
-        txn.setReferenceType("CALLBACK");
+        txn.setReferenceType(lateSuccessAfterCancellation
+                ? "LATE_SUCCESS_AFTER_CANCEL" : "CALLBACK");
         txn.setReferenceId(request.getOrderCode());
         txn.setPayload(request.getPayload());
-        txn.setNote(success ? "Payment confirmed by gateway" : "Payment rejected by gateway");
+        txn.setNote(lateSuccessAfterCancellation
+                ? "Payment received after cancellation or hold expiry; reconciliation required; Admin refund required"
+                : success ? "Payment confirmed by gateway" : "Payment rejected by gateway");
         transactionRepository.save(txn);
+
+        if (lateSuccessAfterCancellation) {
+            log.error("Late payment success requires reconciliation: orderCode={} paymentCode={}",
+                    order.getOrderCode(), payment.getPaymentCode());
+        }
 
         log.info("Gateway callback processed: code={} orderCode={} success={}",
                 payment.getPaymentCode(), order.getOrderCode(), success);
@@ -563,6 +606,13 @@ public class PaymentServiceImpl implements PaymentService {
     private PaymentTransaction recordTransaction(Payment payment, TransactionStatus status,
                                                  PaymentMethod method, String provider,
                                                  String providerTxnId, String note) {
+        return recordTransaction(payment, status, method, provider, providerTxnId, note, null, null);
+    }
+
+    private PaymentTransaction recordTransaction(Payment payment, TransactionStatus status,
+                                                 PaymentMethod method, String provider,
+                                                 String providerTxnId, String note,
+                                                 String referenceType, String referenceId) {
         PaymentTransaction txn = new PaymentTransaction();
         txn.setPayment(payment);
         txn.setTransactionCode(CodeGenerator.generatePaymentTransactionCode());
@@ -574,6 +624,8 @@ public class PaymentServiceImpl implements PaymentService {
         txn.setMethod(method);
         txn.setProvider(PaymentProviderType.fromValue(provider));
         txn.setProviderTxnId(providerTxnId);
+        txn.setReferenceType(referenceType);
+        txn.setReferenceId(referenceId);
         txn.setNote(note);
         return transactionRepository.save(txn);
     }

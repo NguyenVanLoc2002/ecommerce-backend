@@ -1,0 +1,108 @@
+package com.locnguyen.ecommerce.domains.shippingpolicy.service;
+
+import com.locnguyen.ecommerce.common.exception.AppException;
+import com.locnguyen.ecommerce.common.exception.ErrorCode;
+import com.locnguyen.ecommerce.domains.shippingpolicy.model.ShippingPolicyModels.*;
+import com.locnguyen.ecommerce.domains.shippingpolicy.repository.ShippingPolicyRepository;
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+@Service
+@RequiredArgsConstructor
+public class ShippingPolicyService {
+    private static final int PAGE_SIZE = 20;
+
+    private final ShippingPolicyRepository repository;
+    private final ShippingPolicyAccess access;
+
+    @Transactional(readOnly = true)
+    public PublicPolicy published() {
+        if (!access.publicationEnabled()) {
+            throw new AppException(ErrorCode.NOT_FOUND);
+        }
+        return repository.findPublished(Instant.now())
+                .orElseThrow(() -> new AppException(ErrorCode.NOT_FOUND));
+    }
+
+    @Transactional(readOnly = true)
+    public Capabilities capabilities() {
+        return access.capabilities();
+    }
+
+    @Transactional(readOnly = true)
+    public Page list(int page) {
+        access.requireRead();
+        var items = repository.findPage(PAGE_SIZE + 1, (long) page * PAGE_SIZE);
+        return new Page(firstPage(items), items.size() > PAGE_SIZE);
+    }
+
+    @Transactional(readOnly = true)
+    public Policy get(long version) {
+        access.requireRead();
+        return load(version);
+    }
+
+    @Transactional(readOnly = true)
+    public HistoryPage history(long version, int page) {
+        access.requireRead();
+        var items = repository.findHistory(version, PAGE_SIZE + 1, (long) page * PAGE_SIZE);
+        return new HistoryPage(firstPage(items), items.size() > PAGE_SIZE);
+    }
+
+    @Transactional
+    public Policy create(Draft input) {
+        UUID actor = access.requireEdit();
+        return recordChange(repository.insertDraft(input), actor, Instant.now());
+    }
+
+    @Transactional
+    public Policy edit(long version, Edit input) {
+        UUID actor = access.requireEdit();
+        Draft draft = input.draft();
+        requireUpdated(repository.updateDraft(version, input.revision(), draft));
+        return recordChange(version, actor, Instant.now());
+    }
+
+    @Transactional
+    public Policy publish(long version, int revision) {
+        UUID actor = access.requirePublish();
+        if (!access.publicationEnabled()) {
+            throw new AppException(ErrorCode.CONFLICT, "Shipping policy publication is disabled");
+        }
+        Instant now = Instant.now();
+        requireUpdated(repository.publish(version, revision, now, actor));
+        return recordChange(version, actor, now);
+    }
+
+    @Transactional
+    public Policy archive(long version, int revision) {
+        UUID actor = access.requirePublish();
+        Instant now = Instant.now();
+        requireUpdated(repository.archive(version, revision, now));
+        return recordChange(version, actor, now);
+    }
+
+    private Policy recordChange(long version, UUID actor, Instant now) {
+        repository.insertHistory(version, actor, now);
+        return load(version);
+    }
+
+    private Policy load(long version) {
+        return repository.find(version)
+                .orElseThrow(() -> new AppException(ErrorCode.NOT_FOUND));
+    }
+
+    private static void requireUpdated(int count) {
+        if (count != 1) {
+            throw new AppException(ErrorCode.CONFLICT, "The policy status or revision changed. Reload the policy.");
+        }
+    }
+
+    private static <T> List<T> firstPage(List<T> results) {
+        return List.copyOf(results.subList(0, Math.min(PAGE_SIZE, results.size())));
+    }
+}

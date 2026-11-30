@@ -55,8 +55,14 @@ public enum ErrorCode {
             "Slug is already in use"),
 
     // ─── Product ────────────────────────────────────────────────────────────
+    PRODUCT_BADGE_CODE_ALREADY_EXISTS(HttpStatus.CONFLICT, "PRODUCT_BADGE_CODE_ALREADY_EXISTS", "Product badge code already exists"),
     PRODUCT_NOT_FOUND(HttpStatus.NOT_FOUND, "PRODUCT_NOT_FOUND", "Product not found"),
     PRODUCT_MEDIA_NOT_FOUND(HttpStatus.NOT_FOUND, "PRODUCT_MEDIA_NOT_FOUND", "Product media not found"),
+    STORAGE_OBJECT_NOT_FOUND(HttpStatus.NOT_FOUND, "STORAGE_OBJECT_NOT_FOUND", "Uploaded object not found"),
+    STORAGE_ASSET_NOT_VERIFIED(HttpStatus.UNPROCESSABLE_ENTITY, "STORAGE_ASSET_NOT_VERIFIED", "Uploaded asset is not verified"),
+    STORAGE_METADATA_MISMATCH(HttpStatus.UNPROCESSABLE_ENTITY, "STORAGE_METADATA_MISMATCH", "Uploaded object metadata does not match the request"),
+    STORAGE_OPERATION_FAILED(HttpStatus.UNPROCESSABLE_ENTITY, "STORAGE_OPERATION_FAILED", "Storage operation failed"),
+    STORAGE_CONFIGURATION_INVALID(HttpStatus.SERVICE_UNAVAILABLE, "STORAGE_CONFIGURATION_INVALID", "Storage configuration is invalid"),
     PRODUCT_INACTIVE(HttpStatus.UNPROCESSABLE_ENTITY, "PRODUCT_INACTIVE",
             "Product is currently inactive"),
 
@@ -110,6 +116,12 @@ public enum ErrorCode {
             "Cart item quantity must be greater than 0"),
 
     // ─── Order ──────────────────────────────────────────────────────────────
+    RETURN_REFUND_REVIEW_REQUIRED(HttpStatus.CONFLICT, "RETURN_REFUND_REVIEW_REQUIRED", "Refund requires historical reconciliation"),
+    RETURN_NOT_FOUND(HttpStatus.NOT_FOUND, "RETURN_NOT_FOUND", "Return request not found"),
+    RETURN_DECISION_INVALID(HttpStatus.CONFLICT, "RETURN_DECISION_INVALID", "Invalid return decision"),
+    RETURN_NOT_ELIGIBLE(HttpStatus.UNPROCESSABLE_ENTITY, "RETURN_NOT_ELIGIBLE", "The order is not eligible for a return"),
+    RETURN_QUANTITY_UNAVAILABLE(HttpStatus.CONFLICT, "RETURN_QUANTITY_UNAVAILABLE", "The requested quantity is unavailable for return"),
+
     ORDER_NOT_FOUND(HttpStatus.NOT_FOUND, "ORDER_NOT_FOUND", "Order not found"),
     ORDER_STATUS_INVALID(HttpStatus.UNPROCESSABLE_ENTITY, "ORDER_STATUS_INVALID",
             "Invalid order status transition"),
@@ -230,6 +242,8 @@ public enum ErrorCode {
             "CSRF token is missing or invalid"),
 
     // ─── Idempotency ────────────────────────────────────────────────────────
+    CHECKOUT_PRICE_CHANGED(HttpStatus.CONFLICT, "CHECKOUT_PRICE_CHANGED",
+            "Checkout totals or discounts changed. Refresh the preview and confirm again."),
     IDEMPOTENCY_KEY_REQUIRED(HttpStatus.BAD_REQUEST, "IDEMPOTENCY_KEY_REQUIRED",
             "Idempotency-Key header is required for this operation"),
     IDEMPOTENCY_KEY_TOO_LONG(HttpStatus.BAD_REQUEST, "IDEMPOTENCY_KEY_TOO_LONG",

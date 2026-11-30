@@ -12,6 +12,8 @@ public interface AuditLogService {
 
     void log(AuditAction action, String entityType, String entityId, String details);
 
+    void logInTransaction(AuditAction action, String entityType, String entityId, String details);
+
     void log(AuditAction action, String entityType, String entityId);
 
     void logWithActor(AuditAction action, String entityType, String entityId,

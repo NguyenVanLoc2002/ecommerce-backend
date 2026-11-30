@@ -5,6 +5,7 @@ import com.locnguyen.ecommerce.common.exception.ErrorCode;
 import com.locnguyen.ecommerce.common.utils.CodeGenerator;
 import com.locnguyen.ecommerce.domains.order.enums.PaymentStatus;
 import com.locnguyen.ecommerce.domains.order.repository.OrderRepository;
+import com.locnguyen.ecommerce.domains.order.service.OrderHoldService;
 import com.locnguyen.ecommerce.domains.payment.dto.PaymentResponse;
 import com.locnguyen.ecommerce.domains.payment.dto.WebhookLogResponse;
 import com.locnguyen.ecommerce.domains.payment.entity.Payment;
@@ -22,6 +23,7 @@ import com.locnguyen.ecommerce.domains.payment.repository.PaymentRepository;
 import com.locnguyen.ecommerce.domains.payment.repository.PaymentTransactionRepository;
 import com.locnguyen.ecommerce.domains.payment.repository.PaymentWebhookLogRepository;
 import com.locnguyen.ecommerce.domains.payment.service.PaymentWebhookService;
+import com.locnguyen.ecommerce.domains.invoice.service.InvoiceService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -43,9 +45,11 @@ public class PaymentWebhookServiceImpl implements PaymentWebhookService {
     private final PaymentWebhookLogPersister webhookLogPersister;
     private final PaymentProviderRegistry providerRegistry;
     private final OrderRepository orderRepository;
+    private final OrderHoldService orderHoldService;
     private final PaymentRepository paymentRepository;
     private final PaymentTransactionRepository transactionRepository;
     private final PaymentMapper paymentMapper;
+    private final InvoiceService invoiceService;
 
     // ─── Public API ──────────────────────────────────────────────────────────
 
@@ -140,7 +144,7 @@ public class PaymentWebhookServiceImpl implements PaymentWebhookService {
         }
 
         // Find order and acquire a row-level lock on payment to prevent race conditions
-        var order = orderRepository.findByOrderCode(orderCode)
+        var order = orderRepository.findByOrderCodeWithLock(orderCode)
                 .orElseThrow(() -> new AppException(ErrorCode.PAYMENT_CALLBACK_INVALID,
                         "Order not found for orderCode: " + orderCode));
 
@@ -161,6 +165,7 @@ public class PaymentWebhookServiceImpl implements PaymentWebhookService {
         if (payment.getStatus() == PaymentRecordStatus.PAID) {
             log.warn("Webhook ignored — payment already PAID: code={}", payment.getPaymentCode());
             updateLog(webhookLog, WebhookLogStatus.IGNORED, "Payment already PAID");
+            invoiceService.markPaidByOrderId(order.getId());
             return paymentMapper.toResponse(payment);
         }
 
@@ -174,6 +179,8 @@ public class PaymentWebhookServiceImpl implements PaymentWebhookService {
 
         // Determine outcome and mutate payment + order status
         boolean success = paymentProvider.isSuccess(rawBody);
+        boolean lateSuccessAfterCancellation = success
+                && !orderHoldService.acceptOnlineSuccess(order);
 
         if (success) {
             payment.setStatus(PaymentRecordStatus.PAID);
@@ -186,6 +193,7 @@ public class PaymentWebhookServiceImpl implements PaymentWebhookService {
         }
         payment = paymentRepository.save(payment);
         orderRepository.save(order);
+        if (success && !lateSuccessAfterCancellation) invoiceService.markPaidByOrderId(order.getId());
 
         // Append immutable transaction record to the payment audit trail
         PaymentTransaction txn = new PaymentTransaction();
@@ -199,11 +207,19 @@ public class PaymentWebhookServiceImpl implements PaymentWebhookService {
         txn.setMethod(payment.getMethod());
         txn.setProvider(PaymentProviderType.fromValue(provider));
         txn.setProviderTxnId(providerTxnId);
-        txn.setReferenceType("WEBHOOK");
+        txn.setReferenceType(lateSuccessAfterCancellation
+                ? "LATE_SUCCESS_AFTER_CANCEL" : "WEBHOOK");
         txn.setReferenceId(orderCode);
         txn.setPayload(rawBody);
-        txn.setNote(success ? "Payment confirmed via webhook" : "Payment rejected via webhook");
+        txn.setNote(lateSuccessAfterCancellation
+                ? "Payment received after cancellation or hold expiry; reconciliation required; Admin refund required"
+                : success ? "Payment confirmed via webhook" : "Payment rejected via webhook");
         transactionRepository.save(txn);
+
+        if (lateSuccessAfterCancellation) {
+            log.error("Late payment success requires reconciliation: orderCode={} paymentCode={}",
+                    orderCode, payment.getPaymentCode());
+        }
 
         // Link the log to the payment and mark it PROCESSED
         webhookLog.setPayment(payment);

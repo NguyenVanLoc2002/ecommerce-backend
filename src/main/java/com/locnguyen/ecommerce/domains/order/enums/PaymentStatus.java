@@ -3,7 +3,9 @@ package com.locnguyen.ecommerce.domains.order.enums;
 public enum PaymentStatus {
     PENDING,
     PAID,
+    PARTIALLY_REFUNDED,
     FAILED,
     REFUNDED,
-    CANCELLED
+    CANCELLED,
+    NOT_REQUIRED
 }

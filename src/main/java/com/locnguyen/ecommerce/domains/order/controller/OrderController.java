@@ -56,10 +56,10 @@ public class OrderController {
         return ApiResponse.success(orderService.previewOrder(userService.getCurrentCustomer(), request));
     }
 
-    @Operation(summary = "List my orders (paginated, filterable by status)")
+    @Operation(summary = "List my orders (paginated with optional history filters)")
     @GetMapping
     public ApiResponse<PagedResponse<OrderListItemResponse>> getMyOrders(
-            OrderFilter filter,
+            @Valid OrderFilter filter,
             @PageableDefault(size = AppConstants.DEFAULT_PAGE_SIZE) Pageable pageable) {
         return ApiResponse.success(orderService.getMyOrders(userService.getCurrentCustomer(), filter, pageable));
     }

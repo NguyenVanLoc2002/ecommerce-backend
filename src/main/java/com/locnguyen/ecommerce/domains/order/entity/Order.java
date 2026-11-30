@@ -16,6 +16,8 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 import java.util.UUID;
 
 /**
@@ -40,8 +42,24 @@ public class Order extends BaseEntity {
     @ToString.Exclude
     private Customer customer;
 
+    @Column(name = "customer_id", insertable = false, updatable = false)
+    private UUID customerId;
+
+    @JdbcTypeCode(SqlTypes.CHAR)
+    @Column(name = "replacement_for_order_id", updatable = false, length = 36)
+    private UUID replacementForOrderId;
+
     @Column(name = "order_code", length = 50, nullable = false, unique = true)
     private String orderCode;
+
+    /** Customer identity captured at checkout; null for orders created before this snapshot existed. */
+    @Column(name = "customer_name_snapshot", length = 200)
+    @ToString.Exclude
+    private String customerNameSnapshot;
+
+    @Column(name = "customer_email_snapshot", length = 255)
+    @ToString.Exclude
+    private String customerEmailSnapshot;
 
     @Enumerated(EnumType.STRING)
     @Column(name = "status", length = 50, nullable = false)
@@ -82,6 +100,12 @@ public class Order extends BaseEntity {
     @Enumerated(EnumType.STRING)
     @Column(name = "carrier_provider_type", length = 100)
     private CarrierProviderType carrierProviderType;
+
+    @Embedded
+    private OrderDeliverySla deliverySla;
+
+    @Embedded
+    private OrderFreeShipping freeShippingSnapshot;
 
     // ─── Pricing ────────────────────────────────────────────────────────────
 

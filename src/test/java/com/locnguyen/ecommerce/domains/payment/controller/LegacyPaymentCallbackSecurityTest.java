@@ -1,5 +1,6 @@
 package com.locnguyen.ecommerce.domains.payment.controller;
 
+import com.locnguyen.ecommerce.support.MariaDbApplicationTestSupport;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -12,7 +13,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @SpringBootTest
 @AutoConfigureMockMvc
-class LegacyPaymentCallbackSecurityTest {
+class LegacyPaymentCallbackSecurityTest extends MariaDbApplicationTestSupport {
 
     @Autowired
     private MockMvc mockMvc;

@@ -110,7 +110,8 @@ Customer places COD order
          │
          ├─► Payment.status → PAID, paidAt = now
          ├─► Order.paymentStatus → PAID, paidAt = now
-         └─► PaymentTransaction{status=SUCCESS} appended
+         └─► PaymentTransaction{status=SUCCESS, referenceType=COD_COLLECTION,
+                                referenceId=orderCode, createdBy=admin actor} appended
 ```
 
 **Idempotency:** if payment already `PAID`, returns existing record silently.  
@@ -185,7 +186,7 @@ POST /api/v1/webhooks/payment/MOMO
          │
          ├─ Idempotency guard: providerTxnId already in payment_transactions → log IGNORED
          │
-         ├─ Load Order by orderCode → findByOrderIdWithLock (pessimistic write lock)
+         ├─ Lock Order by orderCode, then lock its Payment (pessimistic write locks)
          │
          ├─ Amount guard: IPN amount vs payment.amount (BigDecimal compare)
          │    → mismatch → log FAILED → throw PAYMENT_CALLBACK_INVALID
@@ -198,6 +199,8 @@ POST /api/v1/webhooks/payment/MOMO
          │    FAILED  → payment.status=FAILED, order.paymentStatus=FAILED
          │
          ├─ PaymentTransaction{status=SUCCESS/FAILED, referenceType=WEBHOOK} appended
+         │    Cancelled Order + late SUCCESS → keep Order CANCELLED and record
+         │    referenceType=LATE_SUCCESS_AFTER_CANCEL for financial reconciliation
          ├─ WebhookLog.status=PROCESSED, processedAt=now
          │
          └─► HTTP 204 No Content (MoMo IPN spec requires this)
@@ -357,6 +360,21 @@ POST /api/v1/webhooks/payment/PAYPAL
 | `POST` | `/api/v1/webhooks/payment/MOMO` | None (public) | MoMo IPN callback. Returns 204. |
 | `POST` | `/api/v1/webhooks/payment/PAYPAL` | None (public) | PayPal webhook. Returns 200. |
 | `POST` | `/api/v1/webhooks/payment/{provider}` | None (public) | Generic provider webhook (VNPay, ZaloPay, etc.). Returns 204. |
+
+### Refund settlement
+
+Return-linked refunds start with `POST /api/v1/admin/orders/{orderId}/returns/{returnId}/refund`.
+The following settlement routes share that prefix and require ADMIN or SUPER_ADMIN.
+
+- `POST /refund/paypal/verify` accepts `{ "reference": "<PayPal refund ID>" }`. It reads an already issued refund from PayPal and verifies refund ID, merchant invoice ID (the local refund code), original capture, currency and amount using the saved exchange rate. Only a matching COMPLETED result settles the local refund. The endpoint can be retried and does not initiate a transfer.
+- `POST /refund/cod/evidence` accepts `{ "reference": "<transfer reference>" }`. It records the operator and reserves the unique evidence reference, moving the refund to PROCESSING.
+- `POST /refund/cod/confirm` requires a different operator from the evidence submitter. It settles the recorded transfer and does not affect COD collection. The refund response exposes the evidence reference and submitter for independent review.
+- Missing historical PayPal capture/conversion data requires reconciliation. Return-linked refunds remain excluded from legacy manual completion.
+
+- Initiating a refund creates a `PENDING` refund and an `INITIATED` audit transaction. It reserves refundable balance but does not change Payment or Order payment status.
+- `PENDING` and `PROCESSING` refund amounts count against the remaining refundable balance. Refund requests serialize by Order and Payment, and read the current refund rows under a database lock.
+- Admin completion is allowed only after transfer confirmation. Completion records a `REFUNDED` transaction and derives Payment and Order payment status from confirmed refunds: `PAID`, `PARTIALLY_REFUNDED`, or `REFUNDED`.
+- Repeating completion for an already completed refund is idempotent. Failed or pending provider outcomes must remain uncompleted.
 
 ---
 

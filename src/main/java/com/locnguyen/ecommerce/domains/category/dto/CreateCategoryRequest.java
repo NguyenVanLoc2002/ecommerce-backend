@@ -1,5 +1,7 @@
 package com.locnguyen.ecommerce.domains.category.dto;
 
+import com.locnguyen.ecommerce.domains.returns.enums.ReturnPolicy;
+
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
@@ -17,6 +19,8 @@ public class CreateCategoryRequest {
     @Schema(example = "Áo nam", requiredMode = Schema.RequiredMode.REQUIRED)
     private String name;
 
+    private ReturnPolicy returnPolicy;
+
     @NotBlank(message = "Slug is required")
     @Size(max = 255)
     @Schema(example = "ao-nam", requiredMode = Schema.RequiredMode.REQUIRED)
@@ -27,6 +31,9 @@ public class CreateCategoryRequest {
 
     @Schema(example = "https://cdn.example.com/categories/ao-nam.jpg")
     private String imageUrl;
+
+    @Size(max = 500)
+    private String imageStorageKey;
 
     @Schema(example = "1")
     private Integer sortOrder;

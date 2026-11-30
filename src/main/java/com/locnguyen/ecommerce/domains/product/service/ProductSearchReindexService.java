@@ -2,12 +2,12 @@ package com.locnguyen.ecommerce.domains.product.service;
 
 import com.locnguyen.ecommerce.domains.product.entity.Product;
 import com.locnguyen.ecommerce.domains.product.repository.ProductRepository;
+import com.locnguyen.ecommerce.domains.product.specification.ProductSpecification;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
-import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -51,14 +51,12 @@ public class ProductSearchReindexService {
 
     /**
      * Reindex a single page in its own transaction. Public so the page-by-page
-     * progress can be monitored; the {@link Specification} matches both active
-     * and soft-deleted rows.
+     * progress can be monitored. Entity soft-delete restrictions still apply.
      */
     @Transactional
     public Page<Product> reindexPage(int page, int batchSize) {
-        Specification<Product> includeAll = (root, query, cb) -> cb.conjunction();
         Page<Product> slice = productRepository.findAll(
-                includeAll,
+                ProductSpecification.forSearchReindex(),
                 PageRequest.of(page, batchSize, Sort.by(Sort.Direction.ASC, "createdAt")));
 
         for (Product product : slice.getContent()) {

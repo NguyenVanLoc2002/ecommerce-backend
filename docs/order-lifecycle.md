@@ -1,5 +1,7 @@
 # Order Lifecycle
 
+Order/customer snapshot, carrier-cost and durable provider-attempt design is tracked separately in [Order Management Contract and Safe Migration Proposal](order-management-contracts-proposal.md). That proposal does not change the state machine or payment/shipping policies described here.
+
 Tài liệu mô tả vòng đời đơn hàng và rule chuyển trạng thái.
 
 ---
@@ -29,8 +31,8 @@ Dưới đây là bảng chuyển trạng thái hợp lệ:
 
 | Trạng thái hiện tại  | Trạng thái chuyển tiếp hợp lệ               | Ai thực hiện         |
 |----------------------|---------------------------------------------|----------------------|
-| **PENDING**          | AWAITING_PAYMENT, CANCELLED                 | System / Customer    |
-| **AWAITING_PAYMENT** | CONFIRMED, CANCELLED                        | System (webhook)     |
+| **PENDING**          | AWAITING_PAYMENT, CONFIRMED (COD), CANCELLED | System / Customer / Admin (COD confirmation only) |
+| **AWAITING_PAYMENT** | CONFIRMED, CANCELLED                        | Webhook / Admin (online payment paid) |
 | **CONFIRMED**        | PROCESSING, CANCELLED                       | Admin / Staff        |
 | **PROCESSING**       | SHIPPED                                     | Admin / Staff        |
 | **SHIPPED**          | DELIVERED                                   | Admin / Staff        |
@@ -63,6 +65,8 @@ Dưới đây là bảng chuyển trạng thái hợp lệ:
 | COD                | Luôn cho phép confirm              |
 | Online Payment     | payment_status = PAID              |
 
+Quy tắc này áp dụng cho mọi request backend có thể đưa đơn online vào khâu xử lý hoặc vận chuyển, gồm `processOrder`, tạo shipment và cập nhật shipment sang `IN_TRANSIT`, `OUT_FOR_DELIVERY` hoặc `DELIVERED`. COD vẫn được giao khi payment `PENDING`; trạng thái giao hàng không tự đánh dấu đã thu COD.
+
 ---
 
 ## 5. Inventory dependency
@@ -79,21 +83,23 @@ Dưới đây là bảng chuyển trạng thái hợp lệ:
 ## 6. COD Payment Flow
 
 1. Customer chọn COD → tạo order `PENDING`
-2. Hệ thống confirm ngay → `CONFIRMED`
+2. Admin/Staff xác nhận đơn → `CONFIRMED` (payment vẫn `PENDING`)
 3. Staff đóng hàng → `PROCESSING`
 4. Giao hàng → `SHIPPED`
 5. Giao thành công → `DELIVERED`
 6. Sau N ngày không khiếu nại → `COMPLETED`
-7. Thu tiền COD ghi nhận payment `PAID`
+7. Chỉ thao tác xác nhận thu tiền COD mới ghi nhận payment `PAID`; payment transaction lưu `referenceType=COD_COLLECTION` và actor audit.
 
 ---
 
 ## 7. Online Payment Flow
 
-1. Customer checkout → tạo order `PENDING` + tạo payment `INITIATED`
-2. Chuyển hướng payment gateway → order `AWAITING_PAYMENT`
+1. Customer checkout online → tạo order `AWAITING_PAYMENT` + tạo payment `INITIATED`
+2. Chuyển hướng payment gateway
 3. Gateway callback success → payment `PAID` → order `CONFIRMED`
 4. Gateway callback fail / timeout → payment `FAILED` → order `CANCELLED`, release stock
+
+Admin chỉ xác nhận trực tiếp đơn COD `PENDING`. Đơn online phải ở `AWAITING_PAYMENT` và có `paymentStatus=PAID` mới được xác nhận; online chưa thanh toán không thể confirm hoặc fulfillment. Xác nhận đơn COD không đánh dấu payment thành `PAID`; thu tiền vẫn là thao tác riêng.
 
 ---
 
@@ -102,9 +108,9 @@ Dưới đây là bảng chuyển trạng thái hợp lệ:
 1. Customer yêu cầu trả hàng → order `RETURN_REQUESTED`
 2. Admin duyệt → `RETURNING` (gửi hướng dẫn trả hàng cho customer)
 3. Nhận hàng trả về → `RETURNED`
-4. Xử lý hoàn tiền → `REFUNDED`, tạo `Refund` record
+4. Tạo yêu cầu hoàn tiền → refund `PENDING`; chỉ sau xác nhận chuyển tiền mới cập nhật payment summary.
 
-**Partial refund**: Có thể refund một phần nếu chỉ trả một số item. Lúc đó `Refund.refund_amount` < `Payment.paid_amount`.
+**Partial refund**: Khi đã xác nhận hoàn một phần, payment và order payment summary là `PARTIALLY_REFUNDED`; khi xác nhận hoàn đủ mới là `REFUNDED`. Refund đang chờ vẫn giữ chỗ số dư nhưng không được tính là tiền đã hoàn.
 
 ---
 
@@ -123,6 +129,12 @@ POST /api/v1/admin/orders/{id}/refund
 ```
 
 ---
+
+## Changes after checkout
+
+Recipient, shipping address, item quantities and charges are fixed at successful checkout. Customers and staff follow the existing cancellation and checkout flows for corrections. Customer self-cancellation uses `POST /api/v1/orders/my/{id}/cancel` and is subject to the ownership, status and payment guards. For staff, a carrier cancellation awaiting reconciliation must be resolved before presenting the order as cancelled. Refunds follow the existing payment workflow.
+
+After confirmed cancellation, a new checkout recalculates the applicable pricing, shipping fee and voucher and reserves stock for the new order. The original order retains its checkout snapshot and cancellation history.
 
 ## 10. Business validation
 
@@ -146,11 +158,25 @@ Service phải đảm bảo **3 thao tác** nằm trong cùng một transaction:
 
 ## 12. Order expiry / Auto-cancel
 
-Đơn hàng `AWAITING_PAYMENT` không thanh toán sau X phút (ví dụ: 30 phút) phải tự động:
-- chuyển về `CANCELLED`
-- release inventory reservation
+Đơn online `AWAITING_PAYMENT` giữ hàng tối đa **30 phút** kể từ khi checkout tạo reservation.
+Đơn COD `PENDING` có **24 giờ** để Admin xác nhận. Hết thời hạn chờ tương ứng,
+job hủy đơn chưa thanh toán/chưa xác nhận, chuyển payment chưa thu sang `CANCELLED`
+và release toàn bộ reservation trong
+cùng giao dịch theo từng Order. Callback, webhook và job cùng khóa Order trước
+khi đổi Payment hoặc reservation.
 
-Thực hiện qua Scheduled Job hoặc Redis TTL + event.
+Thanh toán online được xác nhận trước hạn giữ nguyên reservation cho fulfillment;
+thời hạn checkout không còn áp dụng sau đó. Đơn COD được xác nhận cũng giữ nguyên
+reservation, không tự nhả theo thời hạn chờ Admin. Mọi đường fulfillment phải
+kiểm tra đủ reservation trước khi tiến hành.
+
+Nếu tiền đến sau hạn hoặc sau khi đơn bị hủy, ghi Payment `PAID` cùng giao dịch
+`LATE_SUCCESS_AFTER_CANCEL`, giữ Order `CANCELLED` và báo Admin đối soát, hoàn tiền
+thủ công. Không tự mở lại đơn hoặc tự giữ hàng. Hoàn tiền tự động cần một quy trình
+riêng sau khi cổng thanh toán và nghiệp vụ đối soát hỗ trợ.
+
+Scheduled job quét định kỳ; tại biên 30 phút, callback kiểm tra trực tiếp
+reservation để không phụ thuộc độ trễ của job.
 
 ---
 
@@ -183,6 +209,9 @@ These actions are idempotent via the **state machine** — sending the same stat
 - Protected via `providerTxnId` uniqueness (DB constraint + application check), not `Idempotency-Key`.
 - Duplicate SUCCESS callback: no-op, returns existing PAID payment.
 - Stale FAILED callback after payment is PAID: rejected.
+- Payment callback and order/shipment state changes serialize on the Order row, then the Payment row where both are needed.
+- A successful callback after cancellation records the received funds as PAID but leaves the Order CANCELLED. Its transaction is marked `LATE_SUCCESS_AFTER_CANCEL` for reconciliation; it never reopens fulfillment.
+- Cancelling an already-paid online order is rejected unless a separate refund flow is performed.
 
 ---
 
@@ -202,3 +231,11 @@ These actions are idempotent via the **state machine** — sending the same stat
 - Sử dụng Event-driven architecture (Kafka)
 - Áp dụng Saga pattern cho payment + inventory
 - Tự động gửi thông báo theo từng bước chuyển trạng thái
+
+
+### Shipment milestone reconciliation (Issue #67)
+
+See [carrier lifecycle and exception contract](carrier-integration-flow.md#shipment-milestone-reconciliation-issue-67).
+Shipment responses add nullable `attention` (DELIVERY_FAILED, CARRIER_CANCELLED,
+RETURNED_HANDLING), available to Admin and the owning Customer. Booking does not
+mark the order SHIPPED; pickup does. COD collection remains a separate action.

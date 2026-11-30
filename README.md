@@ -60,6 +60,8 @@ Project được xây dựng theo hướng **Modular Monolith** với **Java Spr
 
 ## 3. Kiến trúc tổng thể
 
+See [Modular Architecture](docs/modular-architecture.md) for module boundaries and [architecture audit](docs/architecture-audit.md) for the reviewed dependency graph.
+
 Dự án áp dụng **Modular Monolith**.
 
 ### Nguyên tắc:
@@ -393,7 +395,7 @@ Sau khi backend chạy local:
 **Khuyến nghị thêm:**
 - `docs/security.md`
 - `docs/order-lifecycle.md`
-- `docs/inventory-lifecycle.md`
+- `docs/checkout-order-operations.md`
 - `docs/deployment.md`
 
 ---

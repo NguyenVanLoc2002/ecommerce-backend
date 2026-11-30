@@ -5,10 +5,11 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Builder;
 import lombok.Getter;
 
+import com.locnguyen.ecommerce.domains.shippingpolicy.model.FreeShippingModels.Progress;
 import java.math.BigDecimal;
 
 @Getter
-@Builder
+@Builder(toBuilder = true)
 @JsonInclude(JsonInclude.Include.NON_NULL)
 @Schema(description = "Result of voucher validation — includes the discount preview")
 public class ValidateVoucherResponse {
@@ -26,4 +27,6 @@ public class ValidateVoucherResponse {
 
     /** Final order amount after discount (orderAmount − discountAmount, minimum 0). */
     private final BigDecimal finalAmount;
+
+    private final Progress freeShipping;
 }

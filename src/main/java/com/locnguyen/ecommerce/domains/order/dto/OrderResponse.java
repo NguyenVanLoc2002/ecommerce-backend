@@ -1,6 +1,7 @@
 package com.locnguyen.ecommerce.domains.order.dto;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.locnguyen.ecommerce.domains.carrier.dto.DeliveryEstimateResponse;
 import com.locnguyen.ecommerce.domains.carrier.enums.CarrierProviderType;
 import com.locnguyen.ecommerce.domains.order.enums.OrderStatus;
 import com.locnguyen.ecommerce.domains.order.enums.PaymentMethod;
@@ -15,14 +16,21 @@ import java.util.List;
 
 import java.util.UUID;
 @Getter
-@Builder
+@Builder(toBuilder = true)
 @JsonInclude(JsonInclude.Include.NON_NULL)
 @Schema(description = "Order response — full order with items")
 public class OrderResponse {
 
     private final UUID id;
+    private final UUID replacementForOrderId;
     private final String orderCode;
     private final UUID customerId;
+    private final String customerNameSnapshot;
+    private final String customerEmailSnapshot;
+    private final boolean customerSnapshotAvailable;
+    private final String currentCustomerName;
+    private final String currentCustomerEmail;
+    private final Boolean currentCustomerProfileAvailable;
     private final OrderStatus status;
     private final PaymentMethod paymentMethod;
     private final PaymentStatus paymentStatus;
@@ -41,11 +49,16 @@ public class OrderResponse {
     private final String carrierCode;
     private final String carrierName;
     private final CarrierProviderType carrierProviderType;
+    private final DeliveryEstimateResponse deliveryEstimate;
 
     // Pricing
     private final BigDecimal subTotal;
     private final BigDecimal discountAmount;
     private final BigDecimal shippingFee;
+    private final FreeShippingSnapshot freeShippingSnapshot;
+
+    public record FreeShippingSnapshot(int policyRevision, BigDecimal threshold, BigDecimal eligibleAmount,
+                                       BigDecimal quotedFee) {}
     private final BigDecimal totalAmount;
 
     // Voucher

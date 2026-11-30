@@ -74,6 +74,7 @@ Role summary by module:
   - `createdAt`
 - `ProductDetailResponse`
   - `id`, `name`, `slug`, `shortDescription`, `description`
+  - `minPrice`, `maxPrice` (derived from each non-deleted variant's sale price when present, otherwise base price)
   - `status`, `featured`
   - `brand`, `categories`, `variants`, `media`
   - `createdAt`, `updatedAt`
@@ -100,7 +101,7 @@ Role summary by module:
   - `attributeId`, `attributeName`, `attributeCode`
   - `valueId`, `value`, `displayValue`
 - `MediaResponse`
-  - `id`, `mediaUrl`, `mediaType`, `sortOrder`, `primary`, `variantId`
+  - `id`, `mediaUrl`, `storageKey`, `contentType`, `sizeBytes`, `originalFilename`, `provider`, `mediaType`, `sortOrder`, `primary`, `variantId`
 - `CreateVariantRequest`
   - `sku`: optional, max 100. Server generates one when blank or `autoGenerateSku=true`.
   - `autoGenerateSku`: optional boolean
@@ -128,7 +129,7 @@ Role summary by module:
 
 ### GET `/api/v1/admin/products`
 
-- Access: `ADMIN`, `SUPER_ADMIN`
+- Access: `STAFF`, `ADMIN`, `SUPER_ADMIN`; `STAFF` is restricted to Category, Brand and Carrier image purposes. Product and Customer image purposes require `ADMIN` or `SUPER_ADMIN`.
 - Description: list all products, including non-public statuses
 - Soft-delete behavior:
   - soft-deleted products are excluded by default; `isDeleted=true` returns
@@ -194,12 +195,28 @@ Role summary by module:
 - Response:
   - `ApiResponse<Void>`
 
+### POST `/api/v1/admin/catalog-uploads`
+
+- Access: `ADMIN`, `SUPER_ADMIN`
+- Description: creates a short-lived presigned `PUT` URL. The server creates the object key; it never accepts a client-selected path or returns R2 credentials.
+- Request: `purpose` (`CATALOG_IMAGE`, `CATEGORY_IMAGE`, `BRAND_LOGO`, `CUSTOMER_AVATAR`, or `CARRIER_LOGO`), `originalFilename`, `contentType` (`image/jpeg`, `image/png`, or `image/webp`), and exact positive `sizeBytes` within the configured limit.
+- Response: `201 ApiResponse<PresignedCatalogUploadResponse>` with `assetId`, `storageKey`, `uploadUrl`, `expiresAt`, `requiredContentType`, `status=REQUESTED`, and `associationStatus=UNATTACHED`.
+
+### POST `/api/v1/admin/catalog-uploads/complete`
+
+- Access: same purpose-specific roles as upload intent; only the creating actor may complete the intent.
+- Description: verifies object existence, stored content type, exact size, and JPEG/PNG/WebP byte signature before its `storageKey` can be attached to an entity. Completion is idempotent for the same uploader.
+- Request: `storageKey`.
+- Response: `200 ApiResponse<CatalogAssetResponse>` with `assetId`, public custom-domain `mediaUrl`, `storageKey`, verified metadata, `status=VERIFIED` (or `ATTACHED` for an idempotent repeat), and `associationStatus` (`UNATTACHED` or `ATTACHED`).
+- Attach requests must use the purpose-specific key field. An asset can be associated with only one entity, and only after verification. Repeating complete/attach for the same actor and association is idempotent; attaching to another entity or a second managed image conflicts. Replacements update the entity and association in one transaction; detached objects enter retryable cleanup only after no association remains. Upload intents expire at their returned `expiresAt` (configured 1–900 second presign TTL); abandoned REQUESTED/VERIFIED uploads and unassociated ATTACHED assets are cleaned after the configured orphan-retention interval.
+- Configuration and R2 CORS/custom-domain setup: [r2-catalog-storage.md](r2-catalog-storage.md).
+
 ### POST `/api/v1/admin/products/{productId}/media`
 
 - Access: `ADMIN`, `SUPER_ADMIN`
-- Description: attach URL-based media to a product gallery or one of its active variants. This MVP stores an existing `http` or `https` URL; it does not upload, proxy, or delete remote assets.
+- Description: attach a verified R2 catalog image or a legacy external URL to a product gallery or one of its active variants.
 - Request:
-  - `mediaUrl`: required HTTP(S) URL, max 500 characters
+  - exactly one of `storageKey` (verified response from `/catalog-uploads/complete`) or legacy `mediaUrl` (HTTP(S), max 500 characters)
   - `mediaType`: optional `IMAGE` (default) or `VIDEO`
   - `sortOrder`: optional integer, minimum `0` (default `0`)
   - `primary`: optional boolean (default `false`); only `IMAGE` may be primary
@@ -210,14 +227,14 @@ Role summary by module:
 ### PATCH `/api/v1/admin/products/{productId}/media/{mediaId}`
 
 - Access: `ADMIN`, `SUPER_ADMIN`
-- Description: partially update URL, type, sort order, primary flag, or variant assignment. Send `variantId: null` to move media back to the product gallery.
+- Description: partially update an asset, type, sort order, primary flag, or variant assignment. Send `variantId: null` to move media back to the product gallery. Asset associations are updated transactionally; object cleanup checks that no association remains.
 - Validation and primary rules match the create endpoint. `mediaId` must belong to `{productId}`.
 - Response: `200 ApiResponse<MediaResponse>`
 
 ### DELETE `/api/v1/admin/products/{productId}/media/{mediaId}`
 
 - Access: `ADMIN`, `SUPER_ADMIN`
-- Description: permanently removes the `product_media` metadata row only. The backend does not own or delete the remote URL's asset.
+- Description: permanently removes the `product_media` metadata row. A managed R2 object is put into retryable deletion after the transaction; a legacy URL is never deleted remotely.
 - Response: `204 ApiResponse<Void>`
 
 ### GET `/api/v1/admin/products/{productId}/variants`
@@ -410,7 +427,7 @@ Reusable attribute definitions used to build variant pickers and tag descriptive
   - `status`
   - `isDeleted`, `includeDeleted`
 - `CategoryResponse`
-  - `id`, `parentId`, `name`, `slug`, `description`, `imageUrl`
+  - `id`, `parentId`, `name`, `slug`, `description`, `imageUrl`, `imageStorageKey`
   - `status`, `sortOrder`, `createdAt`
 - `CreateCategoryRequest`
   - `parentId`: optional
@@ -418,10 +435,11 @@ Reusable attribute definitions used to build variant pickers and tag descriptive
   - `slug`: required, max 255
   - `description`: optional
   - `imageUrl`: optional
+  - `imageStorageKey`: optional verified `CATEGORY_IMAGE` asset; mutually exclusive with `imageUrl`
   - `sortOrder`: optional
 - `UpdateCategoryRequest`
   - partial update version of:
-  - `parentId`, `name`, `slug`, `description`, `imageUrl`, `status`, `sortOrder`
+  - `parentId`, `name`, `slug`, `description`, `imageUrl`, `imageStorageKey`, `status`, `sortOrder`
 
 ### GET `/api/v1/admin/categories`
 
@@ -481,16 +499,17 @@ Reusable attribute definitions used to build variant pickers and tag descriptive
   - `status`
   - `isDeleted`, `includeDeleted`
 - `BrandResponse`
-  - `id`, `name`, `slug`, `logoUrl`, `description`
+  - `id`, `name`, `slug`, `logoUrl`, `logoStorageKey`, `description`
   - `sortOrder`, `status`, `createdAt`
 - `CreateBrandRequest`
   - `name`: required, max 100
   - `slug`: required, max 255
   - `logoUrl`: optional
+  - `logoStorageKey`: optional verified `BRAND_LOGO` asset; mutually exclusive with `logoUrl`
   - `description`: optional
 - `UpdateBrandRequest`
   - partial update version of:
-  - `name`, `slug`, `logoUrl`, `description`, `status`
+  - `name`, `slug`, `logoUrl`, `logoStorageKey`, `description`, `status`
 
 ### GET `/api/v1/admin/brands`
 
@@ -550,10 +569,9 @@ Carrier catalog and per-store carrier configuration used by shipment creation.
   - `enabled`
 - `CarrierResponse`
   - `id`, `code`, `name`, `providerType`, `status`
-  - `logoUrl`, `description`
+  - `logoUrl`, `logoStorageKey`, `description`
   - `configEnabled`, `baseUrl`
   - `hasApiKey`, `hasSecretKey`, `hasWebhookSecret`
-  - `configJson`: legacy compatibility field; admin UI should treat this as read-only debug data for provider-specific config that has not been migrated yet
   - `connectionStatus`, `lastHealthCheckAt`, `lastHealthCheckError`
   - `createdAt`, `updatedAt`
 - `CreateCarrierRequest`
@@ -562,22 +580,23 @@ Carrier catalog and per-store carrier configuration used by shipment creation.
   - `providerType`: required enum, currently supports `MANUAL`, `MOCK`, `AHAMOVE`, `GHN`, `GHTK`
   - `status`: optional, defaults to `ACTIVE`
   - `logoUrl`, `description`: optional, max 500
+  - `logoStorageKey`: optional verified `CARRIER_LOGO` asset; mutually exclusive with `logoUrl`
 - `UpdateCarrierRequest`
   - partial update version of:
-  - `code`, `name`, `providerType`, `status`, `logoUrl`, `description`
+  - `code`, `name`, `providerType`, `status`, `logoUrl`, `logoStorageKey`, `description`
 - `UpdateCarrierConfigRequest`
   - `apiKey`, `secretKey`, `webhookSecret`: optional plain-text inputs; server encrypts before persistence
   - `baseUrl`: optional, max 500
   - `enabled`: optional boolean
-  - `configJson`: optional JSON string, must be valid JSON when provided
-  - legacy compatibility only for `AHAMOVE`
-  - the backend now mirrors typed AhaMove fields into this JSON for backward compatibility with existing provider code
+  - raw `configJson` is not accepted or returned by normal admin operations
+  - legacy AhaMove data remains server-side only during the compatibility window documented in `docs/carrier-config-legacy-retirement.md`
 - `UpdateAhamoveIntegrationRequest`
   - `apiKey`, `secretKey`, `webhookSecret`: optional plain-text secret inputs; encrypted before persistence
   - `baseUrl`: optional, max 500
   - `enabled`: optional boolean
   - `phone`: optional, max 50, provider account phone used to mint AhaMove bearer tokens
   - `brandName`: optional, max 200
+  - `pickupWarehouseId`: optional UUID of the active warehouse that owns pickup details; new integrations should use this field
   - `pickupAddress`: optional, max 500
   - `pickupShortAddress`: optional, max 255
   - `pickupName`: optional, max 200
@@ -591,6 +610,7 @@ Carrier catalog and per-store carrier configuration used by shipment creation.
   - `enabled`, `baseUrl`
   - `hasApiKey`, `hasSecretKey`, `hasWebhookSecret`
   - `phone`, `brandName`
+  - `pickupWarehouseId`
   - `pickupAddress`, `pickupShortAddress`, `pickupName`, `pickupPhone`
   - `pickupLat`, `pickupLng`
   - `defaultServiceCode`, `defaultPaymentMethod`
@@ -669,8 +689,6 @@ Carrier catalog and per-store carrier configuration used by shipment creation.
   - secrets are encrypted before persistence
   - responses never return raw `apiKey`, `secretKey`, or `webhookSecret`
   - responses expose only boolean flags: `hasApiKey`, `hasSecretKey`, `hasWebhookSecret`
-- Validation:
-  - `configJson` must be valid JSON when present
 - Response:
   - `ApiResponse<CarrierResponse>`
 
@@ -688,7 +706,9 @@ Carrier catalog and per-store carrier configuration used by shipment creation.
 - Behavior:
   - secrets are encrypted before persistence
   - typed pickup/service/account fields are persisted in dedicated columns
-  - the backend also mirrors typed AhaMove values into legacy `configJson` for provider backward compatibility
+  - when `pickupWarehouseId` is supplied, shipment requests resolve pickup details from that active warehouse; it must contain address, contact name, contact phone, latitude, and longitude
+  - without `pickupWarehouseId`, existing typed pickup fields and server-side legacy data remain supported during the compatibility window
+  - normal admin responses never expose raw legacy configuration data
   - when `enabled=true`, the backend validates that the effective config is complete enough for runtime use
 - AhaMove staging notes:
   - base URL default: `https://partner-apistg.ahamove.com`
@@ -751,6 +771,18 @@ Carrier catalog and per-store carrier configuration used by shipment creation.
 
 ---
 
+### Shipping policy (#88)
+
+See [Shipping policy API](shipping-policy.md#api) for versioned publication, live visibility and permissions.
+
+See also [Vietnam province/ward lookup](address-catalog.md) for the independent reference-data APIs.
+
+See [shipping operating calendars](shipping-calendar.md) for calendar, audit and preview API contracts.
+
+See [delivery estimate rules](delivery-estimate-rules.md) for the two-level destination, priority and preview contract.
+
+Order detail may include the optional checkout delivery estimate captured at order creation. [Field semantics and Operations configuration](checkout-order-operations.md#delivery-estimates)
+
 ## 5. Inventory
 
 ### DTOs
@@ -760,12 +792,18 @@ Carrier catalog and per-store carrier configuration used by shipment creation.
   - `warehouseId`
   - `productId`
   - `sku`
-  - `keyword`
+  - `keyword` (product name, variant name, SKU, or warehouse name)
   - `variantStatus`
   - `outOfStock`
   - `lowStock`
   - `lowStockThreshold`
-- `InventoryResponse`
+- `InventoryListItemResponse` (used by the paginated inventory list)
+  - `id`, `productId`, `productName`
+  - `variantId`, `variantName`, `sku`
+  - `warehouseId`, `warehouseName`
+  - `onHand`, `reserved`, `available`
+  - `updatedAt`
+- `InventoryResponse` (used by variant, warehouse and detail endpoints)
   - `id`, `variantId`, `variantName`, `sku`
   - `warehouseId`, `warehouseName`
   - `onHand`, `reserved`, `available`
@@ -806,7 +844,7 @@ Carrier catalog and per-store carrier configuration used by shipment creation.
   - `page`, `size`, `sort`
   - default: `size=20`, `sort=updatedAt,desc`
 - Response:
-  - `ApiResponse<PagedResponse<InventoryResponse>>`
+  - `ApiResponse<PagedResponse<InventoryListItemResponse>>`
 
 ### GET `/api/v1/admin/inventories/variant/{variantId}`
 
@@ -892,13 +930,15 @@ Carrier catalog and per-store carrier configuration used by shipment creation.
 
 - `WarehouseResponse`
   - `id`, `name`, `code`, `location`, `status`, `createdAt`
+  - pickup profile: `pickupAddress`, `pickupShortAddress`, `pickupContactName`, `pickupContactPhone`, `pickupLat`, `pickupLng`
 - `CreateWarehouseRequest`
   - `name`: required, max 100
   - `code`: required, max 50, pattern `^[A-Za-z0-9_-]+$`
   - `location`: optional, max 255
+  - pickup profile fields are optional unless the warehouse is selected for a carrier integration
 - `UpdateWarehouseRequest`
   - partial update version of:
-  - `name`, `location`, `status`
+  - `name`, `location`, `status`, and pickup profile fields
 
 ### GET `/api/v1/admin/warehouses`
 
@@ -951,21 +991,28 @@ Carrier catalog and per-store carrier configuration used by shipment creation.
 
 ## 7. Order
 
+> **Issue #53 design review:** The order/customer snapshot distinction, legacy-order fallback, PII access rules, and shipment-cost semantics are documented in [Order Management Contract and Safe Migration Proposal](order-management-contracts-proposal.md). Issue #54 adds the order-time identity snapshot while preserving the current profile summary as separate fields.
+
 ### DTOs
 
 - `OrderAdminFilter`
-  - `customerId`
-  - `status`
-  - `paymentStatus`
+  - `keyword` (order code, order-time customer name/email, current active customer name/email)
+  - `customerId`, `status`, `paymentStatus`, `paymentMethod`, `shipmentStatus`
+  - `createdFrom`, `createdTo` (inclusive ISO date-time bounds; Admin Web converts the browser-local picker value to UTC before sending)
 - `AdminOrderListItemResponse`
   - `id`, `orderCode`
-  - `customerId`, `customerName`, `customerEmail`
+  - `customerId`, `customerNameSnapshot`, `customerEmailSnapshot`, `customerSnapshotAvailable`
+  - `customerName`, `customerEmail`, `currentCustomerProfileAvailable` (active profile summary only)
   - `status`, `paymentMethod`, `paymentStatus`
+  - `paymentStatus` may be `PARTIALLY_REFUNDED` after a confirmed partial refund
+  - `shipmentStatus`, `carrier`, `trackingNumber`, `attention`, `attentionReason`
   - `totalItems`, `totalAmount`
   - `createdAt`
 - `OrderResponse`
-  - `id`, `orderCode`, `customerId`
+  - `id`, `orderCode`, `customerId`, `customerNameSnapshot`, `customerEmailSnapshot`, `customerSnapshotAvailable`
+  - `currentCustomerName`, `currentCustomerEmail`, `currentCustomerProfileAvailable` (Admin detail; profile values are null and availability false when profile is unavailable)
   - `status`, `paymentMethod`, `paymentStatus`
+  - `paymentStatus` may be `PARTIALLY_REFUNDED` after a confirmed partial refund
   - `receiverName`, `receiverPhone`
   - `shippingStreet`, `shippingWard`, `shippingDistrict`, `shippingCity`, `shippingPostalCode`
   - `carrierId`, `carrierCode`, `carrierName`, `carrierProviderType`
@@ -982,13 +1029,21 @@ Carrier catalog and per-store carrier configuration used by shipment creation.
 - Access: `STAFF`, `ADMIN`, `SUPER_ADMIN`
 - Description: list orders
 - Filters:
-  - `customerId`, `status`, `paymentStatus`
+  - `keyword`, `customerId`, `status`, `paymentStatus`, `paymentMethod`, `shipmentStatus`, `createdFrom`, `createdTo`
+  - Keyword search covers order code and approved order-time/current customer name and email fields. Phone numbers are not searched.
+  - `createdFrom` and `createdTo` are inclusive. If both are supplied, `createdFrom` must not be later than `createdTo`.
+  - Shipment status is matched against the order's shipment using an existence predicate.
 - Pagination:
   - `page`, `size`, `sort`
   - controller default: `size=20`
-  - repository query orders by `createdAt DESC`
+  - allowed sort fields: `orderCode`, `status`, `createdAt`, `totalAmount`; default `createdAt DESC`
+  - unsupported sort fields return a validation error
 - Response:
   - `ApiResponse<PagedResponse<AdminOrderListItemResponse>>`
+  - Snapshot fields describe checkout time. `customerName` and `customerEmail` describe the current active profile only; they are null when it is soft-deleted. Legacy orders return `customerSnapshotAvailable: false` and null snapshot values. The list keeps deleted customers' order history visible and does not call the Customer API per row.
+  - Shipment summaries and item totals are loaded in page-sized batch queries; no per-order endpoint calls are required.
+  - `attention` is derived from existing payment/order/shipment state and may be `REFUND_REQUIRED`, `PAYMENT_FAILED`, `READY_TO_SHIP`, `DELIVERY_FAILED`, `RETURNED_HANDLING`, or `DELIVERED_AWAITING_COMPLETION`. `REFUND_REQUIRED` means a cancelled order has received payment and Admin must reconcile and refund it manually. `attentionReason` is a display explanation. These fields do not persist or mutate order state.
+  - `trackingNumber` and carrier details are available to STAFF, ADMIN, and SUPER_ADMIN through this existing admin-only endpoint; no additional customer PII is included.
 
 ### GET `/api/v1/admin/orders/{id}`
 
@@ -1012,9 +1067,9 @@ Carrier catalog and per-store carrier configuration used by shipment creation.
 - Access: `STAFF`, `ADMIN`, `SUPER_ADMIN`
 - Description: confirm order
 - Status transition note:
-  - `PENDING -> CONFIRMED`
-  - `AWAITING_PAYMENT -> CONFIRMED`
-  - online orders must already be paid
+  - COD: `PENDING -> CONFIRMED`; payment remains `PENDING` until explicit collection
+  - Online: `AWAITING_PAYMENT -> CONFIRMED` only when `paymentStatus=PAID`
+  - Online unpaid orders cannot be confirmed or fulfilled
 - Response:
   - `ApiResponse<OrderResponse>`
 
@@ -1048,11 +1103,60 @@ Carrier catalog and per-store carrier configuration used by shipment creation.
 ### POST `/api/v1/admin/orders/{id}/cancel`
 
 - Access: `ADMIN`, `SUPER_ADMIN`
-- Description: cancel order and release reservations
+- Description: create or return the durable order/shipment cancellation operation. The operation is idempotent per order and a repeated request never calls the provider again.
+- Request body:
+  - `CancelOrderRequest`: `reason` required, max 500
+- Provider outcomes:
+  - `CONFIRMED`: order becomes `CANCELLED`, shipment records the cancellation event, and reservations are released once
+  - `UNKNOWN` or `PENDING`: order remains active until an admin reconciles the provider outcome
+  - `REJECTED`: order remains active
+- A paid order is not automatically refunded. Delivered orders require a return/refund workflow. In-transit cancellation requires explicit carrier interception capability.
 - Response:
-  - `ApiResponse<OrderResponse>`
+  - `ApiResponse<CancellationOperationResponse>`
+
+### GET `/api/v1/admin/orders/{id}/cancellation`
+
+- Access: `STAFF`, `ADMIN`, `SUPER_ADMIN`
+- Description: return the persisted cancellation operation or `null` if none exists
+- Response:
+  - `ApiResponse<CancellationOperationResponse>`
+
+### POST `/api/v1/admin/orders/{id}/cancellation/reconcile`
+
+- Access: `ADMIN`, `SUPER_ADMIN`
+- Description: manually resolve a pending or unknown provider cancellation after verifying the carrier state
+- Request body:
+  - `ReconcileCancellationRequest`: `confirmed` and required `note` (max 500)
+- Response:
+  - `ApiResponse<CancellationOperationResponse>`
 
 ---
+
+### Return policy configuration
+
+Product and category create/update accept optional returnPolicy values STANDARD, SEALED_ONLY, REVIEW_REQUIRED, and CUSTOMIZED_FINAL_SALE. Checkout snapshots the strictest configured policy across the product and its active catalog categories. If no policy is configured, discretionary returns require review. Product faults, missing items, and fulfilment errors may still be submitted.
+
+### Reserve an exchange variant
+
+- POST /api/v1/admin/orders/{orderId}/returns/{returnId}/exchanges accepts orderItemId, variantId, warehouseId, quantity, and optional historicalPriceEvidence. Supply an Idempotency-Key header.
+- The replacement must be another variant of the same product. Checkout snapshots establish historical base-price equality. If the snapshot cannot establish the price, an administrator must supply historical evidence. A known price mismatch returns DIFFERENT_PRICE.
+- A successful inventory hold expires after 48 hours. Insufficient stock returns WAITING_CUSTOMER_CHOICE. Expiration releases inventory without cancelling the return.
+- POST /api/v1/admin/orders/{orderId}/returns/{returnId}/exchanges/{exchangeId}/cancel releases the hold. POST /api/v1/admin/orders/{orderId}/returns/{returnId}/exchanges/{exchangeId}/replacement creates a linked CONFIRMED replacement order after a passing inspection using the locked, unexpired reservation. A retry returns the same replacement. The order has paymentMethod EXCHANGE, paymentStatus NOT_REQUIRED, and a zero sales total.
+
+### Prepare a return refund
+
+POST /api/v1/admin/orders/{orderId}/returns/{returnId}/refund prepares a PENDING refund for an inspected return. It computes the amount from persisted checkout net line amounts and inspected quantities, reserves the amount against the original payment, and returns the same refund on replay. Original shipping is included for a single full-order shop-fault return. Partial returns retain the original shipping fee. A missing checkout snapshot or an unallocated historical refund returns RETURN_REFUND_REVIEW_REQUIRED. Settlement of these linked refunds requires verified confirmation and cannot use the legacy mark-complete endpoint.
+
+### Return decisions
+
+- Requires ADMIN or SUPER_ADMIN and an Idempotency-Key header per action.
+- POST /api/v1/admin/orders/{orderId}/returns/{returnId}/verify-delivery accepts reason and deliveredAt in UTC. It checks the 14-day window against the original request time.
+- POST /api/v1/admin/orders/{orderId}/returns/{returnId}/approve and /reject accept a reason. Approval requires a requested return. Rejection is allowed before approval.
+- A successful decision records the authenticated actor, reason, time, previous status, and resulting status. A retry with the same key and details does not append a second decision.
+- These decisions update only the return record. The forward shipment and original payment remain intact.
+- POST /api/v1/admin/orders/{orderId}/returns/{returnId}/receive records the final receipt quantities for an approved return, a note, and optional carrier, trackingNumber, trackingAt and evidenceReference. Non-received quantities become claimable again.
+- POST /api/v1/admin/orders/{orderId}/returns/{returnId}/inspect records restock and damaged quantities for every received line. Supply warehouseId only when restocking. The inventory changes and inspection record commit together, and a matching retry does not increase stock again.
+
 
 ## 8. Payment
 
@@ -1072,7 +1176,7 @@ Carrier catalog and per-store carrier configuration used by shipment creation.
   - `id`, `transactionCode`, `status`, `amount`
   - `method`, `provider`, `providerTxnId`
   - `referenceType`, `referenceId`, `note`
-  - `createdAt`
+  - `createdBy`, `createdAt`
 - `MomoPaymentConfigRequest`
   - partial update request for MoMo integration settings
   - `enabled`: optional boolean
@@ -1154,7 +1258,7 @@ Carrier catalog and per-store carrier configuration used by shipment creation.
 ### POST `/api/v1/admin/payments/order/{orderId}/complete`
 
 - Access: `STAFF`, `ADMIN`, `SUPER_ADMIN`
-- Description: mark COD payment as received
+- Description: explicitly confirm COD collection; records `referenceType=COD_COLLECTION` and the authenticated actor in `createdBy`
 - Response:
   - `ApiResponse<PaymentResponse>`
 
@@ -1244,12 +1348,19 @@ Carrier catalog and per-store carrier configuration used by shipment creation.
   - `providerStatus`, `providerTrackingUrl`, `status`
   - `estimatedDeliveryDate`, `deliveredAt`
   - `shippingFee`, `note`
+  - `bookingStatus`, `bookingAttemptKey`
+  - `estimatedCarrierCost`, `carrierCost`
+  - `overrideReasonCode`, `overrideNote`
+  - `overrideFromCarrierId`, `overrideToCarrierId`
+  - `overrideActor`, `overrideAt`
   - `events`
   - `createdAt`, `updatedAt`
+  - `shippingFee` is the current legacy shipment field; its historical/business meaning is not established as carrier cost. See the Issue #53 proposal before using it as such.
 - `ShipmentEventResponse`
   - `id`, `status`, `location`, `description`, `eventTime`
 - `CreateShipmentRequest`
   - `orderId`: required
+  - `useManualCarrier`: optional, selects internal-only manual fulfillment instead of reusing the checkout carrier
   - `carrierId`: optional
   - `carrier`: optional, max 100
   - resolution order:
@@ -1263,10 +1374,14 @@ Carrier catalog and per-store carrier configuration used by shipment creation.
   - `trackingNumber`: optional, max 200
   - `estimatedDeliveryDate`: optional
   - `shippingFee`: optional, decimal >= 0
+  - `estimatedCarrierCost`: optional estimate, decimal >= 0; null means not recorded
+  - `overrideReasonCode`: required when changing a saved checkout carrier; ADMIN/SUPER_ADMIN only
+  - `overrideNote`: optional max 500; required when reason is `OTHER`
   - `note`: optional, max 500
 - `UpdateShipmentRequest`
   - partial update version of:
   - `carrierId`, `carrier`, `trackingNumber`, `estimatedDeliveryDate`, `shippingFee`, `note`
+  - `estimatedCarrierCost`, `carrierCost`: optional, decimal >= 0; actual cost is recorded only after confirmation
 - `UpdateShipmentStatusRequest`
   - `status`: required
   - `location`: optional, max 255
@@ -1279,6 +1394,8 @@ Carrier catalog and per-store carrier configuration used by shipment creation.
 
 - Access: `STAFF`, `ADMIN`, `SUPER_ADMIN`
 - Description: create shipment for an order
+- A provider-backed shipment and its `PENDING` booking attempt are committed before the provider call. Unconfirmed provider outcomes are returned with `bookingStatus=UNKNOWN`; do not submit another shipment for that order.
+- Carrier overrides require an active carrier and a controlled reason; the actor and old/new carrier IDs are audited. STAFF may use the checkout snapshot but cannot override it.
 - Backward compatibility:
   - legacy manual flow using free-text `carrier` remains supported
   - provider-backed flow is enabled by passing `carrierId`
@@ -1345,12 +1462,19 @@ Carrier catalog and per-store carrier configuration used by shipment creation.
 
 ### POST `/api/v1/admin/shipments/{id}/provider/cancel`
 
-- Access: `STAFF`, `ADMIN`, `SUPER_ADMIN`
-- Description: cancel the provider shipment/order when the carrier still allows cancellation; records a shipment event and stores the provider status returned by the carrier flow
+- Access: `ADMIN`, `SUPER_ADMIN`
+- Description: requests cancellation of the order and shipment through the durable cancellation workflow; it does not retry an existing pending or unknown operation
 - Request body:
   - `CancelProviderShipmentRequest`
 - Response:
-  - `ApiResponse<ShipmentResponse>`
+  - `ApiResponse<CancellationOperationResponse>`
+
+### POST `/api/v1/admin/shipments/{id}/booking/reconcile`
+
+- Access: `ADMIN`, `SUPER_ADMIN`
+- Description: look up an uncertain booking when the provider adapter supports lookup; retry only after confirmed absence and provider idempotency support. Otherwise retain `UNKNOWN` for manual recovery.
+- Response: `ApiResponse<ShipmentResponse>`
+- No current provider adapter declares lookup or idempotency support, so current AhaMove and Mock unknown outcomes require manual reconciliation.
 
 ### AhaMove shipment integration notes
 
@@ -1378,8 +1502,9 @@ Carrier catalog and per-store carrier configuration used by shipment creation.
   - `COMPLETED` -> `DELIVERED`
   - `CANCELLED`, path failure -> `FAILED`
   - `IN_RETURN`, `RETURNED` -> `RETURNED`
-- Known integration limitation:
-  - the current order domain does not persist a dedicated pickup/store address, so AhaMove pickup data must be provided in carrier `configJson`
+- Pickup location behavior:
+  - AhaMove may resolve pickup data from the managed warehouse selected by `pickupWarehouseId` on the carrier integration.
+  - Existing typed carrier pickup fields remain the normal fallback while legacy data is migrated server-side.
 
 ---
 
@@ -1401,18 +1526,19 @@ Carrier catalog and per-store carrier configuration used by shipment creation.
   - `items`
   - `subTotal`, `discountAmount`, `shippingFee`, `totalAmount`, `voucherCode`
   - `createdAt`
+  - `status`: `ISSUED`, `PAID`, `PARTIALLY_REFUNDED`, `REFUNDED`, `VOIDED`
 - `InvoiceItemResponse`
   - `variantId`, `productName`, `variantName`, `sku`
   - `unitPrice`, `salePrice`, `effectivePrice`
   - `quantity`, `lineTotal`
 - `UpdateInvoiceStatusRequest`
-  - `status`: required
-  - `notes`: optional, max 1000
+  - `status`: `VOIDED` only; payment/refund statuses are set by confirmed settlement events
+  - `notes`: required void reason, max 1000
 
 ### POST `/api/v1/admin/invoices/order/{orderId}/generate`
 
 - Access: `STAFF`, `ADMIN`, `SUPER_ADMIN`
-- Description: generate invoice for an order
+- Description: generate an invoice for an order. The initial status reflects the current confirmed payment state.
 - Current HTTP status:
   - `201 Created`
 - Response:
@@ -1456,7 +1582,7 @@ Carrier catalog and per-store carrier configuration used by shipment creation.
 ### PATCH `/api/v1/admin/invoices/{id}/status`
 
 - Access: `STAFF`, `ADMIN`, `SUPER_ADMIN`
-- Description: update invoice status
+- Description: void an `ISSUED` invoice with a reason. `PAID`, refund, and `VOIDED` states are not manually writable.
 - Request body:
   - `UpdateInvoiceStatusRequest`
 - Response:
@@ -1975,7 +2101,7 @@ is intentionally outside the surface of this module.
 - `AdminCustomerResponse`
   - `id` (customerId), `userId`, `email`
   - `firstName`, `lastName`, `phoneNumber`
-  - `status` (from linked user), `gender`, `birthDate`, `avatarUrl`, `loyaltyPoints`
+  - `status` (from linked user), `gender`, `birthDate`, `avatarUrl`, `avatarStorageKey`, `loyaltyPoints`
   - `createdAt`, `updatedAt` (from `Customer`)
   - never exposes the user's `passwordHash`
 - `UpdateCustomerRequest` — all fields optional, partial update
@@ -1983,6 +2109,7 @@ is intentionally outside the surface of this module.
   - `phoneNumber`: `@PhoneNumber`; applied to `User`; uniqueness enforced
   - `gender`, `birthDate`: applied to `Customer`
   - `avatarUrl`: max 500; applied to `Customer`; blank string clears the avatar
+  - `avatarStorageKey`: optional verified `CUSTOMER_AVATAR` asset; mutually exclusive with a non-blank `avatarUrl`
   - **Not updatable** here: `email`, `password`, `status`, `roles`. Use `/status` for status, `admin/users` for system roles.
 - `UpdateCustomerStatusRequest`
   - `status`: required `UserStatus` — propagated to the linked `User.status`
@@ -2072,3 +2199,40 @@ is intentionally outside the surface of this module.
 - Response:
   - `ApiResponse<Void>` with `data = null`
 
+
+
+### Shipment milestone reconciliation (Issue #67)
+
+See [carrier lifecycle and exception contract](carrier-integration-flow.md#shipment-milestone-reconciliation-issue-67).
+Shipment responses add nullable `attention` (DELIVERY_FAILED, CARRIER_CANCELLED,
+RETURNED_HANDLING), available to Admin and the owning Customer. Booking does not
+mark the order SHIPPED; pickup does. COD collection remains a separate action.
+
+## Catalog size guides and product badges
+
+Requires `ADMIN` or `SUPER_ADMIN`. Requests and responses use the existing API envelope. List endpoints use `page` and `size`.
+
+| Method and route under `/api/v1/admin` | Behavior |
+| --- | --- |
+| `GET /size-guides` | Paged summaries with optional `search` by name |
+| `GET /size-guides/{id}` | Guide name, state, version and full content |
+| `POST /size-guides`, `PUT /size-guides/{id}` | Create or update a guide. PUT requires current `version` |
+| `POST /size-guides/{id}/copy` | Copy content as an inactive guide without assignments |
+| `GET /size-guides/{id}/assignments` | Assigned scopes for this guide with IDs and available target names |
+| `PUT /size-guides/{id}/assignments` | Assign an active guide or atomically replace the guide in an existing scope |
+| `DELETE /size-guides/{id}/assignments/{key}` | Remove the assignment if it still belongs to this guide |
+| `GET /product-badges`, `GET /product-badges/{id}` | Paged list or single definition |
+| `POST /product-badges`, `PUT /product-badges/{id}` | Save code, label, active state and priority. PUT requires current `version` |
+| `GET /product-badges/{id}/products` | Paged assigned products |
+| `PUT /product-badges/{id}/products/{productId}`, `DELETE /product-badges/{id}/products/{productId}` | Idempotent assignment and removal |
+
+Size guide payload is `{ name, active, version?, content }`. Content has ordered `columns` and `rows`, `measurement: BODY | GARMENT`, optional `measurementImageUrl` (public HTTPS), and optional `notes`. Column shape is `{ key, label, unit }` with `CM | IN | KG`. Row shape is `{ size, values: { [columnKey]: { min, max? } } }`. Each size has one value per column. Limits are 12 columns and 40 rows. Reversed ranges, duplicate column keys and duplicate size labels fail validation.
+
+Assignment payload is `{ scope, productId?, categoryId?, brandId?, priority }` with `PRODUCT`, `CATEGORY_BRAND`, `BRAND`, `CATEGORY` and `SHOP`. Supply the target IDs for the selected scope. A lower priority wins within a scope when a product has more than one matching category. Reassigning a scope replaces its previous guide. Disabling a guide retains assignments for reactivation and the storefront falls back to the next eligible scope.
+
+A badge uses `{ code, label, active, priority, version? }`. Codes must be unique and use uppercase letters, numbers or underscores. Existing commerce-state codes are reserved. The storefront excludes inactive badges and sorts by priority ascending, then code. Creation and assignment are manual. No default badge is automatically linked to a product.
+
+
+## VAT configuration and order tax estimates (#87)
+
+See [VAT configuration and snapshot contract](checkout-order-operations.md#vat-configuration-and-snapshots) for tax category, revision, assignment, permissions and order estimate routes.

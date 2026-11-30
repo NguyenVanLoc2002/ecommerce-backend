@@ -56,6 +56,8 @@ public enum AuditAction {
     ORDER_SHIPPED,
     ORDER_DELIVERED,
     ORDER_CANCELLED,
+    ORDER_CANCELLATION_REQUESTED,
+    ORDER_CANCELLATION_RECONCILED,
     ORDER_COMPLETED,
 
     // ─── Payment ─────────────────────────────────────────────────────────────
@@ -78,6 +80,8 @@ public enum AuditAction {
 
     // ─── Shipment / Invoice ──────────────────────────────────────────────────
     SHIPMENT_CREATED,
+    SHIPMENT_CARRIER_OVERRIDDEN,
+    SHIPMENT_BOOKING_RECONCILED,
     SHIPMENT_STATUS_UPDATED,
     INVOICE_GENERATED,
     INVOICE_STATUS_UPDATED,

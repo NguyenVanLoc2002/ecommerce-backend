@@ -15,6 +15,10 @@ import com.locnguyen.ecommerce.domains.inventory.repository.InventoryRepository;
 import com.locnguyen.ecommerce.domains.productvariant.entity.ProductVariant;
 import com.locnguyen.ecommerce.domains.productvariant.enums.ProductVariantStatus;
 import com.locnguyen.ecommerce.domains.productvariant.repository.ProductVariantRepository;
+import com.locnguyen.ecommerce.domains.product.entity.ProductMedia;
+import com.locnguyen.ecommerce.domains.product.enums.MediaType;
+import com.locnguyen.ecommerce.domains.order.tax.service.OrderTaxEstimates;
+import com.locnguyen.ecommerce.domains.shippingpolicy.service.FreeShippingPolicyService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -23,6 +27,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -36,6 +42,8 @@ public class CartServiceImpl implements CartService {
     private final ProductVariantRepository productVariantRepository;
     private final InventoryRepository inventoryRepository;
     private final CartCreatorService cartCreatorService;
+    private final FreeShippingPolicyService freeShippingPolicy;
+    private final OrderTaxEstimates taxEstimates;
 
     // ─── Cart retrieval ──────────────────────────────────────────────────────
 
@@ -45,8 +53,11 @@ public class CartServiceImpl implements CartService {
      */
     @Transactional(readOnly = true)
     public CartResponse getMyCart(Customer customer) {
-        return cartRepository.findByCustomerIdAndStatus(customer.getId(), CartStatus.ACTIVE)
-                .map(this::buildCartResponse)
+        return cartRepository.findForSummaryByCustomerIdAndStatus(customer.getId(), CartStatus.ACTIVE)
+                .map(cart -> buildCartResponse(cart, cart.getItems().stream()
+                        .distinct()
+                        .sorted(java.util.Comparator.comparing(CartItem::getCreatedAt).thenComparing(CartItem::getId))
+                        .toList()))
                 .orElseGet(() -> CartResponse.builder()
                         .items(List.of())
                         .totalItems(0)
@@ -221,10 +232,17 @@ public class CartServiceImpl implements CartService {
     }
 
     private CartResponse buildCartResponse(Cart cart) {
-        List<CartItem> items = cartItemRepository.findByCartIdOrderByCreatedAtAsc(cart.getId());
+        return buildCartResponse(cart, cartItemRepository.findByCartIdOrderByCreatedAtAsc(cart.getId()));
+    }
 
+    private CartResponse buildCartResponse(Cart cart, List<CartItem> items) {
+        var variantIds = items.stream().map(item -> item.getVariant().getId()).distinct().toList();
+        Map<UUID, Integer> stockByVariant = variantIds.isEmpty() ? Map.of()
+                : inventoryRepository.sumAvailableByVariantIds(variantIds).stream().collect(Collectors.toMap(
+                        InventoryRepository.VariantAvailability::getVariantId,
+                        stock -> Math.toIntExact(stock.getAvailableStock())));
         List<CartItemResponse> itemResponses = items.stream()
-                .map(this::buildItemResponse)
+                .map(item -> buildItemResponse(item, stockByVariant.getOrDefault(item.getVariant().getId(), 0)))
                 .toList();
 
         int totalItems = itemResponses.stream()
@@ -240,25 +258,29 @@ public class CartServiceImpl implements CartService {
                 .items(itemResponses)
                 .totalItems(totalItems)
                 .subTotal(subTotal)
+                .freeShipping(items.isEmpty() ? null : freeShippingPolicy.evaluate(subTotal))
+                .vatSummary(taxEstimates.summarizeMerchandise(itemResponses.stream()
+                        .map(CartItemResponse::getProductId).distinct().toList()))
                 .updatedAt(cart.getUpdatedAt())
                 .build();
     }
 
-    private CartItemResponse buildItemResponse(CartItem item) {
+    private CartItemResponse buildItemResponse(CartItem item, int availableStock) {
         ProductVariant variant = item.getVariant();
         BigDecimal effectivePrice = variant.getSalePrice() != null
                 ? variant.getSalePrice()
                 : variant.getBasePrice();
-
-        int availableStock = inventoryRepository.sumAvailableByVariantId(variant.getId());
 
         return CartItemResponse.builder()
                 .id(item.getId())
                 .variantId(variant.getId())
                 .variantName(variant.getVariantName())
                 .sku(variant.getSku())
+                .productId(variant.getProduct().getId())
                 .productName(variant.getProduct().getName())
                 .productSlug(variant.getProduct().getSlug())
+                .brandName(variant.getProduct().getBrand() != null ? variant.getProduct().getBrand().getName() : null)
+                .productImageUrl(resolveProductImageUrl(variant))
                 .unitPrice(variant.getBasePrice())
                 .salePrice(variant.getSalePrice())
                 .quantity(item.getQuantity())
@@ -266,5 +288,21 @@ public class CartServiceImpl implements CartService {
                 .lineTotal(effectivePrice.multiply(BigDecimal.valueOf(item.getQuantity())))
                 .createdAt(item.getCreatedAt())
                 .build();
+    }
+
+    private String resolveProductImageUrl(ProductVariant variant) {
+        return variant.getProduct().getMedia().stream()
+                .filter(media -> media.getMediaType() == MediaType.IMAGE)
+                .sorted(java.util.Comparator
+                        .comparing(ProductMedia::isPrimary).reversed()
+                        .thenComparing(media -> media.getVariant() == null ? 0 : 1)
+                        .thenComparing(ProductMedia::getSortOrder)
+                        .thenComparing(ProductMedia::getId))
+                .filter(media -> media.isPrimary()
+                        || media.getVariant() == null
+                        || media.getVariant().getId().equals(variant.getId()))
+                .map(ProductMedia::getMediaUrl)
+                .findFirst()
+                .orElse(null);
     }
 }

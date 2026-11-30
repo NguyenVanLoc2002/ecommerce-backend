@@ -19,6 +19,9 @@ public interface PaymentRepository extends JpaRepository<Payment, UUID>,
 
     Optional<Payment> findByOrderId(UUID orderId);
 
+    @Query("SELECT p.order.id FROM Payment p WHERE p.id = :paymentId")
+    Optional<UUID> findOrderIdByPaymentId(@Param("paymentId") UUID paymentId);
+
     Optional<Payment> findByPaymentCode(String paymentCode);
 
     Optional<Payment> findByProviderOrderId(String providerOrderId);
@@ -28,15 +31,22 @@ public interface PaymentRepository extends JpaRepository<Payment, UUID>,
     /**
      * Load payment by order with a PESSIMISTIC_WRITE (SELECT ... FOR UPDATE) lock.
      *
-     * <p>Used exclusively by {@code processCallback} to serialize concurrent gateway
-     * callbacks. Without this lock, two simultaneous SUCCESS callbacks for the same
-     * payment could both pass the "not PAID" and "no duplicate providerTxnId" checks
-     * and both update the payment to PAID. The lock ensures only one callback thread
-     * processes at a time; the second sees the payment already PAID and returns safely.
+     * <p>Used by callback, capture, and COD collection flows after acquiring the
+     * corresponding Order lock. Keeping the lock order as Order then Payment
+     * serializes payment mutations with fulfillment and cancellation transitions.
      */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT p FROM Payment p WHERE p.order.id = :orderId")
     Optional<Payment> findByOrderIdWithLock(@Param("orderId") UUID orderId);
+
+    /**
+     * Load a payment with a PESSIMISTIC_WRITE lock. Refund flows acquire the
+     * owning Order lock first, then this Payment lock, matching other payment
+     * mutations.
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT p FROM Payment p WHERE p.id = :paymentId")
+    Optional<Payment> findByIdWithLock(@Param("paymentId") UUID paymentId);
 
     /**
      * Find online payments that have passed their expiry deadline and are still

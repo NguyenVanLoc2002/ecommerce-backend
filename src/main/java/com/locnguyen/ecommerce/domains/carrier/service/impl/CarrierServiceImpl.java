@@ -21,6 +21,8 @@ import com.locnguyen.ecommerce.domains.carrier.repository.CarrierConfigRepositor
 import com.locnguyen.ecommerce.domains.carrier.repository.CarrierRepository;
 import com.locnguyen.ecommerce.domains.carrier.service.CarrierService;
 import com.locnguyen.ecommerce.domains.carrier.specification.CarrierSpecification;
+import com.locnguyen.ecommerce.domains.catalogasset.enums.CatalogUploadPurpose;
+import com.locnguyen.ecommerce.domains.catalogasset.service.CatalogAssetService;
 import com.locnguyen.ecommerce.infrastructure.external.ahamove.AhamoveClient;
 import com.locnguyen.ecommerce.infrastructure.external.ahamove.AhamoveConfigData;
 import com.locnguyen.ecommerce.infrastructure.external.ahamove.AhamoveConfigResolver;
@@ -29,6 +31,7 @@ import com.locnguyen.ecommerce.infrastructure.external.ahamove.AhamoveResolvedCo
 import com.locnguyen.ecommerce.infrastructure.external.ahamove.dto.AhamoveEstimateOptionResponse;
 import com.locnguyen.ecommerce.domains.order.entity.Order;
 import com.locnguyen.ecommerce.domains.order.enums.PaymentMethod;
+import com.locnguyen.ecommerce.domains.inventory.service.WarehouseService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
@@ -61,6 +64,8 @@ public class CarrierServiceImpl implements CarrierService {
     private final AhamoveClient ahamoveClient;
     private final AhamoveConfigResolver ahamoveConfigResolver;
     private final AhamoveMapper ahamoveMapper;
+    private final WarehouseService warehouseService;
+    private final CatalogAssetService catalogAssetService;
 
     @Override
     @Transactional(readOnly = true)
@@ -88,9 +93,15 @@ public class CarrierServiceImpl implements CarrierService {
         carrier.setName(normalizeRequired(request.getName()));
         carrier.setProviderType(request.getProviderType());
         carrier.setStatus(request.getStatus() != null ? request.getStatus() : CarrierStatus.ACTIVE);
-        carrier.setLogoUrl(normalizeOptional(request.getLogoUrl()));
+        if (hasValue(request.getLogoStorageKey()) && hasValue(request.getLogoUrl())) throw new AppException(ErrorCode.VALIDATION_ERROR, "Provide either logoUrl or logoStorageKey");
+        if (hasValue(request.getLogoStorageKey())) {
+            var asset = catalogAssetService.claimVerifiedAsset(request.getLogoStorageKey().trim(), CatalogUploadPurpose.CARRIER_LOGO);
+            carrier.setLogoUrl(asset.mediaUrl());
+            carrier.setAssetStorageKey(asset.storageKey());
+        } else carrier.setLogoUrl(normalizeOptional(request.getLogoUrl()));
         carrier.setDescription(normalizeOptional(request.getDescription()));
         carrier = carrierRepository.save(carrier);
+        if (carrier.getAssetStorageKey() != null) catalogAssetService.associateAsset(carrier.getAssetStorageKey(), CatalogUploadPurpose.CARRIER_LOGO, "CARRIER", carrier.getId());
 
         log.info("Carrier created: id={} code={} provider={}",
                 carrier.getId(), carrier.getCode(), carrier.getProviderType());
@@ -120,14 +131,24 @@ public class CarrierServiceImpl implements CarrierService {
         if (request.getStatus() != null) {
             carrier.setStatus(request.getStatus());
         }
-        if (request.getLogoUrl() != null) {
+        String previousAsset = carrier.getAssetStorageKey();
+        boolean sameAsset = hasValue(request.getLogoStorageKey()) && request.getLogoStorageKey().trim().equals(previousAsset);
+        if (hasValue(request.getLogoStorageKey()) && !sameAsset) {
+            if (hasValue(request.getLogoUrl())) throw new AppException(ErrorCode.VALIDATION_ERROR, "Provide either logoUrl or logoStorageKey");
+            var asset = catalogAssetService.claimVerifiedAsset(request.getLogoStorageKey().trim(), CatalogUploadPurpose.CARRIER_LOGO);
+            carrier.setLogoUrl(asset.mediaUrl());
+            carrier.setAssetStorageKey(asset.storageKey());
+        } else if (!hasValue(request.getLogoStorageKey()) && request.getLogoUrl() != null) {
             carrier.setLogoUrl(normalizeOptional(request.getLogoUrl()));
+            carrier.setAssetStorageKey(null);
         }
         if (request.getDescription() != null) {
             carrier.setDescription(normalizeOptional(request.getDescription()));
         }
 
         carrier = carrierRepository.save(carrier);
+        if (previousAsset != null && !previousAsset.equals(carrier.getAssetStorageKey())) catalogAssetService.detachAsset(previousAsset, "CARRIER", carrier.getId());
+        if (carrier.getAssetStorageKey() != null && !carrier.getAssetStorageKey().equals(previousAsset)) catalogAssetService.associateAsset(carrier.getAssetStorageKey(), CatalogUploadPurpose.CARRIER_LOGO, "CARRIER", carrier.getId());
         auditLogService.log(AuditAction.CARRIER_UPDATED, "CARRIER", carrier.getId().toString());
         return carrierMapper.toResponse(carrier);
     }
@@ -153,10 +174,6 @@ public class CarrierServiceImpl implements CarrierService {
         if (request.getEnabled() != null) {
             config.setEnabled(request.getEnabled());
         }
-        if (request.getConfigJson() != null) {
-            config.setConfigJson(normalizeJson(request.getConfigJson()));
-        }
-
         if (carrier.getProviderType() == CarrierProviderType.AHAMOVE) {
             syncAhamoveTypedFieldsFromLegacyJson(config);
             ensureConnectionStatusDefault(config);
@@ -415,6 +432,7 @@ public class CarrierServiceImpl implements CarrierService {
         copy.setPickupLng(source.getPickupLng());
         copy.setDefaultServiceCode(source.getDefaultServiceCode());
         copy.setDefaultPaymentMethod(source.getDefaultPaymentMethod());
+        copy.setDefaultPickupWarehouseId(source.getDefaultPickupWarehouseId());
         copy.setConnectionStatus(source.getConnectionStatus());
         copy.setConfigJson(source.getConfigJson());
         return copy;
@@ -423,6 +441,7 @@ public class CarrierServiceImpl implements CarrierService {
     private void applyTypedAhamoveSettings(CarrierConfig config, UpdateAhamoveIntegrationRequest request) {
         config.setProviderAccountPhone(normalizeOptional(request.getPhone()));
         config.setProviderBrandName(normalizeOptional(request.getBrandName()));
+        config.setDefaultPickupWarehouseId(request.getPickupWarehouseId());
         config.setPickupAddress(normalizeOptional(request.getPickupAddress()));
         config.setPickupShortAddress(normalizeOptional(request.getPickupShortAddress()));
         config.setPickupName(normalizeOptional(request.getPickupName()));
@@ -511,6 +530,7 @@ public class CarrierServiceImpl implements CarrierService {
                 .hasWebhookSecret(hasEncryptedValue(config.getWebhookSecretEnc()))
                 .phone(firstNonBlank(config.getProviderAccountPhone()))
                 .brandName(firstNonBlank(config.getProviderBrandName()))
+                .pickupWarehouseId(config.getDefaultPickupWarehouseId())
                 .pickupAddress(firstNonBlank(config.getPickupAddress()))
                 .pickupShortAddress(firstNonBlank(config.getPickupShortAddress()))
                 .pickupName(firstNonBlank(config.getPickupName()))
@@ -639,21 +659,11 @@ public class CarrierServiceImpl implements CarrierService {
         return trimmed.isEmpty() ? null : trimmed;
     }
 
+    private boolean hasValue(String value) { return value != null && !value.isBlank(); }
+
     private String encryptOrClear(String rawValue) {
         String normalized = normalizeOptional(rawValue);
         return normalized == null ? null : textCipher.encrypt(normalized);
-    }
-
-    private String normalizeJson(String value) {
-        String normalized = normalizeOptional(value);
-        if (normalized == null) {
-            return null;
-        }
-        try {
-            return objectMapper.writeValueAsString(objectMapper.readTree(normalized));
-        } catch (Exception ex) {
-            throw new AppException(ErrorCode.VALIDATION_ERROR, "configJson must be valid JSON");
-        }
     }
 
     private boolean hasEncryptedValue(String encryptedValue) {
@@ -720,17 +730,25 @@ public class CarrierServiceImpl implements CarrierService {
         if (normalizeOptional(config.getProviderAccountPhone()) == null) {
             missingFields.add("phone");
         }
-        if (normalizeOptional(config.getPickupAddress()) == null) {
-            missingFields.add("pickupAddress");
-        }
-        if (normalizeOptional(config.getPickupPhone()) == null) {
-            missingFields.add("pickupPhone");
-        }
-        if (config.getPickupLat() == null) {
-            missingFields.add("pickupLat");
-        }
-        if (config.getPickupLng() == null) {
-            missingFields.add("pickupLng");
+        if (config.getDefaultPickupWarehouseId() != null) {
+            try {
+                warehouseService.getPickupLocation(config.getDefaultPickupWarehouseId());
+            } catch (AppException ex) {
+                missingFields.add("pickupWarehouse");
+            }
+        } else {
+            if (normalizeOptional(config.getPickupAddress()) == null) {
+                missingFields.add("pickupAddress");
+            }
+            if (normalizeOptional(config.getPickupPhone()) == null) {
+                missingFields.add("pickupPhone");
+            }
+            if (config.getPickupLat() == null) {
+                missingFields.add("pickupLat");
+            }
+            if (config.getPickupLng() == null) {
+                missingFields.add("pickupLng");
+            }
         }
         if (normalizeOptional(config.getDefaultServiceCode()) == null) {
             missingFields.add("defaultServiceCode");

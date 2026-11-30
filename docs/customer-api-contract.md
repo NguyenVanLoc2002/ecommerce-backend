@@ -93,6 +93,7 @@ These non-admin paths exist in code but are admin/staff endpoints, not customer 
 - Description: create customer account and return auth payload
 - Request body:
   - `RegisterRequest`
+- `confirmationToken`: send the opaque token from the latest successful Preview for this cart and checkout selection. Create recalculates the financial terms before committing any order, payment, reservation, voucher usage or audit.
 - Current HTTP status:
   - `201 Created`
 - Response:
@@ -153,6 +154,20 @@ These non-admin paths exist in code but are admin/staff endpoints, not customer 
 - Refresh tokens carry session identity (`jti`) plus principal and family claims for server-side validation and revocation.
 - `AuthService.revokeAllRefreshSessions(principalType, principalId)` is available for a future password-change integration.
 
+### GET `/api/v1/auth/sessions`
+
+- Access: CUSTOMER Bearer token. The optional HttpOnly refresh cookie identifies the current session. Browser clients use credentials to send this cookie.
+- Response: `ApiResponse<List<CustomerSessionResponse>>`. Each record has `id` (stable across rotation), `userAgent` (nullable display text), `lastRefreshedAt` (initial login or last refresh), `expiresAt` and `current`.
+- The response lists active refresh sessions for the authenticated customer. Without a matching active cookie, every entry has `current: false`. The current session sorts first, then the remaining sessions sort by most recent refresh.
+- The endpoint does not return IP addresses, geolocation, tokens or token hashes. Its response uses `Cache-Control: no-store`.
+
+### DELETE `/api/v1/auth/sessions/{sessionId}` and DELETE `/api/v1/auth/sessions`
+
+- Access: CUSTOMER Bearer token and a matching active HttpOnly refresh cookie. Send credentials. The single operation revokes the selected other session. The collection operation revokes all other sessions.
+- Response: `ApiResponse<Void>`. Missing, expired or mismatched current cookie or a request targeting the current session returns `400 BAD_REQUEST`. Use the existing logout endpoint for the current session. An unknown session ID is a no-op and does not disclose ownership.
+- After success, the targeted families' access and refresh tokens are rejected, including after concurrent refresh rotation. Requests that already passed authentication can finish.
+- During rollout, legacy access JWTs have no session identifier. The first device revocation blocks legacy access JWTs for that customer. The current and retained sessions can keep their refresh cookies and obtain new access JWTs by refreshing.
+
 ### POST `/api/v1/auth/password/forgot`
 
 - Access: public, no token required.
@@ -182,6 +197,19 @@ These non-admin paths exist in code but are admin/staff endpoints, not customer 
 - Response: `ApiResponse<Void>`.
 - Errors: `RESET_TOKEN_INVALID`, `RESET_TOKEN_EXPIRED`, `PASSWORD_MISMATCH`, `PASSWORD_POLICY_VIOLATED`, `PASSWORD_REUSED`, `USER_NOT_FOUND`, `ACCOUNT_DISABLED`.
 
+### POST `/api/v1/account/email-verification`
+
+- Access: CUSTOMER Bearer token.
+- Sends a six-digit code to the authenticated account's existing email using the dedicated email-verification purpose. No request body is required.
+- Response: `ApiResponse<Void>`. Already-verified accounts return success without sending another code. OTP send rate limits apply.
+
+### POST `/api/v1/account/email-verification/confirm`
+
+- Access: CUSTOMER Bearer token.
+- Request: `{ "otp": "123456" }`.
+- On success, consumes the code and records verification for the current email. Response is `ApiResponse<Void>`. Read `GET /api/v1/me` to refresh the badge.
+- Invalid, expired, exhausted or mismatched codes follow the existing OTP error contract. Password-reset codes do not verify email.
+
 ### POST `/api/v1/account/password/change`
 
 - Access: authenticated (Bearer JWT).
@@ -205,6 +233,7 @@ These non-admin paths exist in code but are admin/staff endpoints, not customer 
 - `UserProfileResponse`
   - `id`, `email`, `firstName`, `lastName`, `phoneNumber`
   - `status`, `roles`
+  - `emailVerified` (boolean, false until the dedicated OTP flow succeeds)
   - `customerId`, `gender`, `birthDate`, `avatarUrl`, `loyaltyPoints`
   - `createdAt`
 - `UpdateProfileRequest`
@@ -278,6 +307,7 @@ These non-admin paths exist in code but are admin/staff endpoints, not customer 
 - Description: create address
 - Request body:
   - `CreateAddressRequest`
+- `confirmationToken`: send the opaque token from the latest successful Preview for this cart and checkout selection. Create recalculates the financial terms before committing any order, payment, reservation, voucher usage or audit.
 - Current HTTP status:
   - `201 Created`
 - Response:
@@ -405,7 +435,19 @@ These non-admin paths exist in code but are admin/staff endpoints, not customer 
 - Access: public
 - Description: get published product detail
 - Response:
-  - `ApiResponse<ProductDetailResponse>`
+  - `ApiResponse<ProductDetailResponse>` with the same effective `returnPolicy` as the slug lookup.
+
+### GET `/api/v1/products/slug/{slug}`
+
+- Access: public
+- Description: resolve one published product by its canonical storefront slug.
+- Response:
+  - `ApiResponse<ProductDetailResponse>` includes `returnPolicy` for discretionary returns. It is the strictest configured policy across the product and its non-deleted categories. If no policy is configured, the value is `REVIEW_REQUIRED`.
+  - Values are `STANDARD`, `SEALED_ONLY`, `REVIEW_REQUIRED`, and `CUSTOMIZED_FINAL_SALE`. The checkout flow evaluates the current catalog policy and the order retains the snapshot captured at purchase. Product faults and fulfillment errors follow the order return flow.
+  - Clients can omit the policy preview when reading an older response without this field.
+- Errors:
+  - `PRODUCT_NOT_FOUND` when no active product has the slug
+  - `PRODUCT_INACTIVE` when the matching product is not published
 
 ---
 
@@ -422,7 +464,7 @@ These non-admin paths exist in code but are admin/staff endpoints, not customer 
   - `id`, `items`, `totalItems`, `subTotal`, `updatedAt`
 - `CartItemResponse`
   - `id`, `variantId`, `variantName`, `sku`
-  - `productSlug`, `productName`
+  - `productId`, `productSlug`, `productName`, `brandName`, `productImageUrl`
   - `unitPrice`, `salePrice`
   - `quantity`, `availableStock`, `lineTotal`
   - `createdAt`
@@ -470,6 +512,8 @@ These non-admin paths exist in code but are admin/staff endpoints, not customer 
 
 ## 7. Order flow
 
+> **Order/customer identity:** The order-time customer snapshot and legacy-order fallback are documented in [Order Management Contract and Safe Migration Proposal](order-management-contracts-proposal.md). `OrderResponse.shippingFee` remains the amount used in the customer order total; any future field for actual or estimated carrier cost is a separate concept and requires an approved compatible API change.
+
 ### Order DTOs
 
 - `CheckoutCarrierOptionResponse`
@@ -488,7 +532,9 @@ These non-admin paths exist in code but are admin/staff endpoints, not customer 
   - `totalItems`, `totalAmount`, `createdAt`
 - `OrderResponse`
   - `id`, `orderCode`, `customerId`
+  - `customerNameSnapshot`, `customerEmailSnapshot`, `customerSnapshotAvailable` (identity snapshot for the authenticated order owner; legacy orders may have null values)
   - `status`, `paymentMethod`, `paymentStatus`
+  - `paymentStatus` may be `PARTIALLY_REFUNDED` after a confirmed partial refund
   - `receiverName`, `receiverPhone`
   - `shippingStreet`, `shippingWard`, `shippingDistrict`, `shippingCity`, `shippingPostalCode`
   - `carrierId`, `carrierCode`, `carrierName`, `carrierProviderType`
@@ -499,11 +545,12 @@ These non-admin paths exist in code but are admin/staff endpoints, not customer 
 - `OrderPreviewResponse`
   - `carrierId`, `carrierCode`, `carrierName`, `carrierProviderType`
   - `shippingServiceName`
+  - optional `deliveryEstimate` (configured working-day range from carrier handover)
   - `paymentMethod`
   - `subTotal`, `discountAmount`, `shippingFee`, `totalAmount`
   - `voucherCode`, `customerNote`
 - `OrderItemResponse`
-  - `id`, `variantId`, `productName`, `variantName`, `sku`, `productImageUrl`
+  - `id`, `variantId`, `productId`, `productSlug`, `productName`, `brandName`, `variantName`, `sku`, `productImageUrl`
   - `unitPrice`, `salePrice`, `quantity`, `lineTotal`
 
 ### GET `/api/v1/carriers/checkout-options`
@@ -536,7 +583,7 @@ These non-admin paths exist in code but are admin/staff endpoints, not customer 
     - resolves the carrier through `CarrierCheckoutService`
     - calculates shipping fee server-side via the provider abstraction
     - applies the quote to `shippingFee` and `totalAmount`
-    - returns a carrier snapshot plus optional `shippingServiceName`
+    - returns a carrier snapshot plus optional `shippingServiceName` and `deliveryEstimate`
   - when `voucherCode` is provided, the backend validates it against the active cart and returns the calculated discount in `discountAmount`
 
 ### POST `/api/v1/orders`
@@ -546,6 +593,7 @@ These non-admin paths exist in code but are admin/staff endpoints, not customer 
 - Required header: `Idempotency-Key: <unique-string>` (max 100 chars). Missing or blank key returns `400 IDEMPOTENCY_KEY_REQUIRED`. Same key + same payload returns the original order without re-executing checkout.
 - Request body:
   - `CreateOrderRequest`
+- `confirmationToken`: send the opaque token from the latest successful Preview for this cart and checkout selection. Create recalculates the financial terms before committing any order, payment, reservation, voucher usage or audit.
 - Current HTTP status:
   - `201 Created`
 - Response:
@@ -560,18 +608,27 @@ These non-admin paths exist in code but are admin/staff endpoints, not customer 
   - when `voucherCode` is provided, the backend validates and atomically redeems it against the active cart; the order snapshots the validated code and discount
   - the persisted order snapshot includes `carrierId`, `carrierCode`, `carrierName`, and `carrierProviderType` when a carrier was selected
 
+A successful Preview can include `confirmationToken`. The token is signed, bound to the customer and checkout terms, and requires no Preview write. It does not reserve price, inventory, or voucher usage. With `app.checkout.confirmation-required=true`, Create returns `409 CHECKOUT_PRICE_CHANGED` when confirmation is missing or stale. Any supplied token is verified regardless of the rollout setting. Refresh Cart and Preview, display the current breakdown or voucher error, and ask the customer to confirm again with a new key. Internal configuration revisions alone do not require new confirmation.
+
+Create scopes `Idempotency-Key` to the authenticated customer and action. With the same request, including the same token, a completed retry returns the original order. A different request with the same key returns `409 IDEMPOTENCY_KEY_CONFLICT`. A concurrent in-progress request can return `409 IDEMPOTENCY_REQUEST_IN_PROGRESS`; retry the original request with the same key. Failed checkout transactions leave no order/payment/reservation/voucher usage and can be retried with the original payload. Resolve a successful checkout before initiating an external online payment using the payment endpoint's separate idempotency key.
+
 ### GET `/api/v1/orders`
 
 - Access: authenticated customer flow
-- Description: list my orders
-- Filters:
-  - `status`
+- Description: list orders owned by the current customer
+- Optional filters:
+  - `status`: legacy single status
+  - `statuses`: comma-separated set of order statuses (up to eight). If `status` is provided too, both filters apply.
+  - `createdFrom`: inclusive creation date in the stored order timestamp calendar, `YYYY-MM-DD`
+  - `keyword`: up to 100 characters. Matches part of an order code or a purchased product name snapshot, case-insensitively. Whitespace-only input is ignored and wildcard characters are treated as literals.
 - Pagination:
   - `page`, `size`, `sort`
   - controller default: `size=20`
   - repository query orders by `createdAt DESC`
 - Response:
   - `ApiResponse<PagedResponse<OrderListItemResponse>>`
+  - `itemsPreview` contains up to three order item representations in stable creation order.
+  - `remainingItemLines` counts product lines omitted from the preview. `totalItems` continues to count units across the entire order.
 
 ### GET `/api/v1/orders/{id}`
 
@@ -588,7 +645,11 @@ These non-admin paths exist in code but are admin/staff endpoints, not customer 
   - `ApiResponse<OrderResponse>`
 - Current service behavior:
   - customer cancellation is allowed only while the order can transition to `CANCELLED`
-  - service explicitly blocks `CONFIRMED`
+  - self-cancellation applies to `PENDING` or `AWAITING_PAYMENT`; the service blocks `CONFIRMED` and paid online orders
+  - derive customer action visibility from order and payment status and refresh order detail if the cancellation request fails
+  - checkout captures the shipping address, recipient, items and charges for the order. Editing a saved address does not change an existing order
+  - after the API confirms `CANCELLED`, customers can place a new order through checkout with current pricing, shipping, voucher eligibility and availability
+  - if self-cancellation is unavailable, direct the customer to support. A cancellation does not automatically refund a payment
 
 ---
 
@@ -636,6 +697,7 @@ These non-admin paths exist in code but are admin/staff endpoints, not customer 
 - Request body:
   - optional `InitPaymentRequest`
   - if the body is omitted, the controller creates an empty request object internally
+- `confirmationToken`: send the opaque token from the latest successful Preview for this cart and checkout selection. Create recalculates the financial terms before committing any order, payment, reservation, voucher usage or audit.
 - Current HTTP status:
   - `201 Created`
 - Response:
@@ -719,10 +781,33 @@ These non-admin paths exist in code but are admin/staff endpoints, not customer 
 - Response:
   - `ApiResponse<ValidateVoucherResponse>`
 - Note:
-  - this endpoint previews discount only
+  - the authenticated customer's active cart supplies quantities, prices, and product/category/brand context. Legacy request body amounts and IDs do not determine the quote.
+  - merchandise from eligible lines supplies the minimum spend and discount base. Shipping is excluded. The response order amount and final amount describe all cart merchandise before and after the voucher.
+  - order preview and order creation use the same voucher calculation. Checkout records the eligible lines, discount allocation, and net merchandise amounts for the order.
   - it does not record voucher usage
 
 ---
+
+An exchange replacement can appear in the order history with paymentMethod EXCHANGE, paymentStatus NOT_REQUIRED, and replacementForOrderId on order detail. It has no separate payment, voucher redemption, or sales invoice.
+
+### POST `/api/v1/orders/{orderId}/returns`
+
+- Authenticated customer submits a post-delivery complaint against an owned order.
+- Send an `Idempotency-Key` header and a body with `reason`, `note`, and `items` containing `orderItemId` and `quantity`.
+- Supported reasons are `DEFECTIVE`, `WRONG_ITEM`, `MISSING_ITEM`, `NOT_AS_DESCRIBED`, and `CHANGED_MIND`. A discretionary request includes `originalCondition` and, for sealed-only products, `unopened`. Eligibility uses the order-item policy snapshot.
+- Product detail exposes `returnPolicy`. Checkout preview exposes `returnPolicies[]` with `variantId` and `policy`, so clients can show restrictions before submission.
+- Orders with a delivery timestamp accept requests within 14 days of delivery. Delivered orders with a missing timestamp enter `PENDING_DELIVERY_VERIFICATION`.
+- The response contains the return record and submitted items. Submission reserves claimable quantity and leaves the original delivery history and payment intact.
+
+### GET `/api/v1/orders/{orderId}/returns`
+
+- Returns `eligibleItems[]` with `orderItemId`, `availableQuantity`, `allowedReasons[]` and `unopenedRequiredForChangedMind`, and `requests[]` with existing return summaries.
+- An empty eligibility list means no new request can be made at the time of the read. Existing requests remain visible. The submission endpoint revalidates the policy and quantity.
+
+### GET `/api/v1/orders/{orderId}/returns/{returnId}`
+
+- Returns `request`, `timeline[]` (persisted status and time), reverse `tracking` when recorded, `inspection[]`, linked `refund` and `exchanges[]` with any replacement order ID.
+- Both reads require order ownership. Refund status reflects the linked refund record independently of the return status. Internal tracking evidence, actors, and notes from Admin operations are omitted.
 
 ## 10. Shipment tracking
 
@@ -737,6 +822,8 @@ These non-admin paths exist in code but are admin/staff endpoints, not customer 
   - `shippingFee`, `note`
   - `events`
   - `createdAt`, `updatedAt`
+  - pickup location is provider-internal; it is not exposed to customer shipment responses
+  - internal booking attempt keys, carrier costs, and override audit details are omitted from the customer response
 - `ShipmentEventResponse`
   - `id`, `status`, `location`, `description`, `eventTime`
 
@@ -780,6 +867,9 @@ These non-admin paths exist in code but are admin/staff endpoints, not customer 
 
 - Access: authenticated customer flow
 - Description: get invoice for an owned order
+- Returns `INVOICE_NOT_FOUND` when the owned order has no issued invoice yet.
+- Invoice `status` values: `ISSUED`, `PAID`, `PARTIALLY_REFUNDED`, `REFUNDED`, `VOIDED`.
+- This endpoint returns invoice data for a browser print view; it does not generate a PDF download.
 - Response:
   - `ApiResponse<InvoiceResponse>`
 
@@ -802,9 +892,9 @@ These non-admin paths exist in code but are admin/staff endpoints, not customer 
 - `ReviewResponse`
   - `id`
   - `customerId`, `customerName`
-  - `productId`, `productName`
+  - `productId`, `productSlug`, `productName`, `brandName`, `productImageUrl`
   - `variantId`, `variantName`, `sku`
-  - `orderItemId`
+  - `orderItemId`, `orderId`
   - `rating`, `comment`
   - `status`, `adminNote`, `moderatedAt`, `moderatedBy`
   - `createdAt`, `updatedAt`
@@ -829,12 +919,24 @@ These non-admin paths exist in code but are admin/staff endpoints, not customer 
 
 - Access: `CUSTOMER` role
 - Description: list my reviews
+- Optional filter: `rating` (integer 1 through 5), applied before pagination.
 - Pagination:
   - `page`, `size`, `sort`
   - controller default: `size=20`
   - repository query orders by `createdAt DESC`
 - Response:
   - `ApiResponse<PagedResponse<ReviewResponse>>`
+
+### GET `/api/v1/reviews/my/rating-counts`
+
+- Access: `CUSTOMER` role
+- Returns `ApiResponse<List<RatingCount>>`. Each entry contains `rating` and `count` for the current customer's non-deleted reviews, including reviews awaiting moderation. Ratings with zero reviews are omitted.
+
+### GET `/api/v1/reviews/my/order-items?orderId={id}`
+
+- Access: `CUSTOMER` role
+- Response: `ApiResponse<List<UUID>>` containing IDs of the current customer's already reviewed items for the specified order. Soft-deleted reviews still occupy their order item's review slot.
+- Unknown and other customers' order IDs both return an empty list. This lookup does not replace the ownership, completion or duplicate checks on review creation.
 
 ### GET `/api/v1/reviews/product/{productId}`
 
@@ -895,3 +997,34 @@ These non-admin paths exist in code but are admin/staff endpoints, not customer 
 - Description: mark all notifications as read
 - Response:
   - `ApiResponse<Void>`
+
+
+### Shipment milestone reconciliation (Issue #67)
+
+See [carrier lifecycle and exception contract](carrier-integration-flow.md#shipment-milestone-reconciliation-issue-67).
+Shipment responses add nullable `attention` (DELIVERY_FAILED, CARRIER_CANCELLED,
+RETURNED_HANDLING), available to Admin and the owning Customer. Booking does not
+mark the order SHIPPED; pickup does. COD collection remains a separate action.
+
+### Size guide and assigned catalog badges
+
+- Both product-detail lookups may return `sizeGuide`. It contains `id`, `name` and `content` with `measurement` (`BODY` or `GARMENT`), ordered `columns`, ordered `rows`, and optional HTTPS `measurementImageUrl` and `notes`.
+- Each column uses `{ key, label, unit }` with unit `CM`, `IN` or `KG`. Each row uses `{ size, values }`, keyed by column key. A cell `{ min, max? }` is either a fixed value or an inclusive range. Absence of `sizeGuide` hides the action. This information is advisory. Cart and inventory continue using catalog variant IDs.
+- The server resolves active guides in order Product → Category + Brand → Brand → Category → Shop default. Within a category scope the lower configured assignment priority wins, followed by category sort order and slug.
+- Product detail may contain `badges` with up to two `{ code, label }` entries. Product list items may contain a single `badge` of the same shape. These are explicitly assigned and active. Price and inventory states come from their own contract. `featured` continues to control product discovery.
+- The product detail shipping note describes when the existing quote is calculated. The checkout quote exposes `shippingFee` and an optional approved `deliveryEstimate` sourced from an explicitly matched SLA. `estimatedDeliveryDate` belongs to shipment tracking. PDP omits an inclusive-VAT label because the catalog does not provide VAT applicability. Cart and Order Preview use the separate optional metadata below.
+
+### Checkout delivery estimates
+
+Checkout continues to return the selected service and Backend fee. New ETA values are omitted until an approved provider or administrative two-level destination route can be verified. Previously recorded estimate snapshots remain available on their orders. See [delivery estimate rollout](checkout-order-operations.md#delivery-estimates).
+
+
+## Cart free shipping and VAT (#34)
+
+See [Cart shipping and VAT presentation](cart-free-shipping-and-vat.md) for optional Cart, voucher validation and Order Preview fields and the applied shipping snapshot.
+
+## Shipping policy (#88)
+
+See [Shipping policy API](shipping-policy.md#api) for versioned publication, live visibility and permissions.
+
+See also [Vietnam province/ward lookup](address-catalog.md) for the independent reference-data APIs.

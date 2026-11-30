@@ -8,6 +8,11 @@ import lombok.NoArgsConstructor;
 import lombok.Setter;
 import lombok.ToString;
 
+import com.locnguyen.ecommerce.domains.payment.dto.ReturnRefundAllocation;
+import java.util.List;
+import java.util.UUID;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
@@ -42,6 +47,17 @@ public class PaymentRefund extends BaseEntity {
     @Column(name = "amount", precision = 18, scale = 2, nullable = false)
     private BigDecimal amount;
 
+    @JdbcTypeCode(SqlTypes.CHAR)
+    @Column(name = "return_id", updatable = false, length = 36)
+    private UUID returnId;
+
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "return_line_allocations", updatable = false)
+    private List<ReturnRefundAllocation> returnLineAllocations;
+
+    @Column(name = "return_shipping_amount", precision = 18, scale = 2, updatable = false)
+    private BigDecimal returnShippingAmount;
+
     @Column(name = "reason", length = 500)
     private String reason;
 
@@ -51,6 +67,12 @@ public class PaymentRefund extends BaseEntity {
 
     @Column(name = "provider_refund_id", length = 200)
     private String providerRefundId;
+
+    @Column(name = "settlement_reference", length = 200)
+    private String settlementReference;
+
+    @Column(name = "settlement_submitted_by", length = 255)
+    private String settlementSubmittedBy;
 
     @Column(name = "refunded_at")
     private LocalDateTime refundedAt;

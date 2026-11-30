@@ -20,13 +20,13 @@ public class CarrierResponse {
     private final CarrierProviderType providerType;
     private final CarrierStatus status;
     private final String logoUrl;
+    private final String logoStorageKey;
     private final String description;
     private final Boolean configEnabled;
     private final String baseUrl;
     private final Boolean hasApiKey;
     private final Boolean hasSecretKey;
     private final Boolean hasWebhookSecret;
-    private final String configJson;
     private final CarrierConnectionStatus connectionStatus;
     private final LocalDateTime lastHealthCheckAt;
     private final String lastHealthCheckError;
