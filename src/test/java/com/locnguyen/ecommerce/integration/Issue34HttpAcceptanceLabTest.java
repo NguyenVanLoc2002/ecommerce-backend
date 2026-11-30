@@ -20,25 +20,12 @@ import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.security.crypto.password.PasswordEncoder;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
-import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.junit.jupiter.Container;
 
 @EnabledIfSystemProperty(named = "issue34.httpLab", matches = "true")
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.DEFINED_PORT, properties = {
     "server.address=127.0.0.1", "server.port=8080", "app.cors.allowed-origins=http://localhost:4177",
     "app.checkout.confirmation-required=true"})
 class Issue34HttpAcceptanceLabTest extends MockPaymentCommerceLifecycleIntegrationTest {
-    @Container
-    static final GenericContainer<?> ISOLATED_REDIS = new GenericContainer<>("redis:7.2-alpine").withExposedPorts(6379);
-
-    @DynamicPropertySource
-    static void configureRedis(DynamicPropertyRegistry registry) {
-        registry.add("spring.data.redis.host", ISOLATED_REDIS::getHost);
-        registry.add("spring.data.redis.port", () -> ISOLATED_REDIS.getMappedPort(6379));
-    }
-
     @Autowired private UserRepository users;
     @Autowired private RoleRepository roles;
     @Autowired private PasswordEncoder passwordEncoder;

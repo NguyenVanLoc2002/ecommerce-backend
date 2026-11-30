@@ -46,7 +46,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class PaymentRefundConcurrencyIntegrationTest {
 
     @Container
-    static final MariaDBContainer<?> MARIADB = new MariaDBContainer<>("mariadb:11.3")
+    static final MariaDBContainer<?> MARIADB = new MariaDBContainer<>("mariadb:11.4")
             .withDatabaseName("ecommerce_refund_test")
             .withUsername("test")
             .withPassword("test");

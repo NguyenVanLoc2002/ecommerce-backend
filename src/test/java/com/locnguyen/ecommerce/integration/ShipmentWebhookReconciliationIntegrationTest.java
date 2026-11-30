@@ -61,7 +61,7 @@ import static org.mockito.Mockito.when;
 class ShipmentWebhookReconciliationIntegrationTest {
 
     @Container
-    static final MariaDBContainer<?> MARIADB = new MariaDBContainer<>("mariadb:11.3")
+    static final MariaDBContainer<?> MARIADB = new MariaDBContainer<>("mariadb:11.4")
             .withDatabaseName("ecommerce_shipment_reconciliation_test")
             .withUsername("test")
             .withPassword("test");

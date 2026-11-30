@@ -90,6 +90,7 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
+import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.MariaDBContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -120,10 +121,13 @@ class MockPaymentCommerceLifecycleIntegrationTest {
     private static final int INITIAL_ON_HAND = 10;
 
     @Container
-    static final MariaDBContainer<?> MARIADB = new MariaDBContainer<>("mariadb:11.3")
+    static final MariaDBContainer<?> MARIADB = new MariaDBContainer<>("mariadb:11.4")
             .withDatabaseName("ecommerce_test")
             .withUsername("test")
             .withPassword("test");
+
+    @Container
+    static final GenericContainer<?> REDIS = new GenericContainer<>("redis:7.2-alpine").withExposedPorts(6379);
 
     @DynamicPropertySource
     static void configureDataSource(DynamicPropertyRegistry registry) {
@@ -134,6 +138,8 @@ class MockPaymentCommerceLifecycleIntegrationTest {
         registry.add("spring.datasource.username", MARIADB::getUsername);
         registry.add("spring.datasource.password", MARIADB::getPassword);
         registry.add("spring.datasource.driver-class-name", MARIADB::getDriverClassName);
+        registry.add("spring.data.redis.host", REDIS::getHost);
+        registry.add("spring.data.redis.port", () -> REDIS.getMappedPort(6379));
         registry.add("app.carrier.mock.enabled", () -> true);
         registry.add("app.tax.storefront-vat-inclusive", () -> true);
         registry.add("app.jwt.secret", () -> TEST_JWT_SECRET);

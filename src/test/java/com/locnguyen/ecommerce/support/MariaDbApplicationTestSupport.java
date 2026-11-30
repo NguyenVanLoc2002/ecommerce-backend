@@ -1,9 +1,11 @@
 package com.locnguyen.ecommerce.support;
 
+import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.containers.MariaDBContainer;
 
+@ActiveProfiles("test")
 public abstract class MariaDbApplicationTestSupport {
     // These Spring contexts share a database URL and may stay cached through the suite.
     private static final MariaDBContainer<?> DATABASE = new MariaDBContainer<>("mariadb:11.4");
