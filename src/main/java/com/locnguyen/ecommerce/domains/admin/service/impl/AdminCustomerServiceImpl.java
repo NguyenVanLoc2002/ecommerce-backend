@@ -1,5 +1,6 @@
 package com.locnguyen.ecommerce.domains.admin.service.impl;
 
+import com.locnguyen.ecommerce.domains.customer.service.MembershipPolicy;
 import com.locnguyen.ecommerce.common.exception.AppException;
 import com.locnguyen.ecommerce.common.exception.ErrorCode;
 import com.locnguyen.ecommerce.common.response.PagedResponse;
@@ -33,6 +34,7 @@ import java.util.UUID;
 public class AdminCustomerServiceImpl implements AdminCustomerService {
 
     private final CustomerRepository customerRepository;
+    private final MembershipPolicy membershipPolicy;
     private final UserRepository userRepository;
     private final AuditLogService auditLogService;
     private final CatalogAssetService catalogAssetService;
@@ -175,6 +177,7 @@ public class AdminCustomerServiceImpl implements AdminCustomerService {
                 .avatarUrl(customer.getAvatarUrl())
                 .avatarStorageKey(customer.getAssetStorageKey())
                 .loyaltyPoints(customer.getLoyaltyPoints())
+                    .membership(membershipPolicy.progress(customer.getLoyaltyPoints(), customer.getQualifyingPoints()))
                 .createdAt(customer.getCreatedAt())
                 .updatedAt(customer.getUpdatedAt());
 

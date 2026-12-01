@@ -1,5 +1,6 @@
 package com.locnguyen.ecommerce.domains.user.service.impl;
 
+import com.locnguyen.ecommerce.domains.customer.service.MembershipPolicy;
 import com.locnguyen.ecommerce.common.exception.AppException;
 import com.locnguyen.ecommerce.common.exception.ErrorCode;
 import com.locnguyen.ecommerce.common.utils.SecurityUtils;
@@ -24,6 +25,7 @@ public class UserServiceImpl implements UserService {
 
     private final UserRepository userRepository;
     private final CustomerRepository customerRepository;
+    private final MembershipPolicy membershipPolicy;
 
     @Override
     @Transactional(readOnly = true)
@@ -107,7 +109,8 @@ public class UserServiceImpl implements UserService {
                     .gender(customer.getGender())
                     .birthDate(customer.getBirthDate())
                     .avatarUrl(customer.getAvatarUrl())
-                    .loyaltyPoints(customer.getLoyaltyPoints());
+                    .loyaltyPoints(customer.getLoyaltyPoints())
+                    .membership(membershipPolicy.progress(customer.getLoyaltyPoints(), customer.getQualifyingPoints()));
         }
 
         return builder.build();

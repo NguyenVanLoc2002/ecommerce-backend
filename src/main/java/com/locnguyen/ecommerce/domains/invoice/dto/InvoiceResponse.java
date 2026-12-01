@@ -40,6 +40,8 @@ public class InvoiceResponse {
     private final String billingStreet;
     private final String billingWard;
     private final String billingDistrict;
+    private final String billingProvinceCode;
+    private final String billingWardCode;
     private final String billingCity;
     private final String billingPostalCode;
 

@@ -43,6 +43,20 @@ class AhamoveMapperTest {
     }
 
     @Test
+    void mapsTheTwoLevelShippingSnapshotWithoutADistrict() {
+        Order order = buildOrder();
+        order.setShippingStreet("12 Hùng Vương");
+        order.setShippingWard("Phường Ba Đình");
+        order.setShippingDistrict(null);
+        order.setShippingCity("Thành phố Hà Nội");
+
+        var quote = mapper.toEstimateRequest(order, buildConfig());
+        var booking = mapper.toCreateOrderRequest(new Shipment(), order, buildConfig());
+        assertThat(quote.path().get(1).getAddress()).isEqualTo("12 Hùng Vương, Phường Ba Đình, Thành phố Hà Nội");
+        assertThat(booking.path().get(1).getAddress()).isEqualTo(quote.path().get(1).getAddress());
+    }
+
+    @Test
     void toEstimateRequest_omitsNullFieldsWhenSerialized() {
         AhamoveEstimateRequest request = mapper.toEstimateRequest(buildOrder(), buildConfig());
 

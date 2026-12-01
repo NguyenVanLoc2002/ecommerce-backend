@@ -5,6 +5,7 @@ import com.locnguyen.ecommerce.domains.address.enums.AddressType;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import lombok.Data;
 
@@ -27,20 +28,15 @@ public class CreateAddressRequest {
     @Schema(example = "123 Nguyen Hue, Ben Nghe", requiredMode = Schema.RequiredMode.REQUIRED)
     private String streetAddress;
 
-    @NotBlank(message = "Ward is required")
-    @Size(max = 100, message = "Ward must not exceed 100 characters")
-    @Schema(example = "Phuong Ben Nghe", requiredMode = Schema.RequiredMode.REQUIRED)
-    private String ward;
+    @NotBlank(message = "Province code is required")
+    @Pattern(regexp = "[0-9]{2}", message = "Province code must contain 2 digits")
+    @Schema(example = "01")
+    private String provinceCode;
 
-    @NotBlank(message = "District is required")
-    @Size(max = 100, message = "District must not exceed 100 characters")
-    @Schema(example = "Quan 1", requiredMode = Schema.RequiredMode.REQUIRED)
-    private String district;
-
-    @NotBlank(message = "City is required")
-    @Size(max = 100, message = "City must not exceed 100 characters")
-    @Schema(example = "TP. Ho Chi Minh", requiredMode = Schema.RequiredMode.REQUIRED)
-    private String city;
+    @NotBlank(message = "Ward code is required")
+    @Pattern(regexp = "[0-9]{5}", message = "Ward code must contain 5 digits")
+    @Schema(example = "00004")
+    private String wardCode;
 
     @Size(max = 20, message = "Postal code must not exceed 20 characters")
     @Schema(example = "700000")

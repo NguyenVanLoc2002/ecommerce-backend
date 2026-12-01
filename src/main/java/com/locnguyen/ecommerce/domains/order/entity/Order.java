@@ -1,5 +1,6 @@
 package com.locnguyen.ecommerce.domains.order.entity;
 
+import com.locnguyen.ecommerce.domains.order.model.OrderMembershipSnapshot;
 import com.locnguyen.ecommerce.common.auditing.BaseEntity;
 import com.locnguyen.ecommerce.domains.carrier.enums.CarrierProviderType;
 import com.locnguyen.ecommerce.domains.customer.entity.Customer;
@@ -79,8 +80,14 @@ public class Order extends BaseEntity {
     @Column(name = "shipping_ward", length = 100, nullable = false)
     private String shippingWard;
 
-    @Column(name = "shipping_district", length = 100, nullable = false)
+    @Column(name = "shipping_district", length = 100)
     private String shippingDistrict;
+
+    @Column(name = "shipping_province_code", length = 2)
+    private String shippingProvinceCode;
+
+    @Column(name = "shipping_ward_code", length = 5)
+    private String shippingWardCode;
 
     @Column(name = "shipping_city", length = 100, nullable = false)
     private String shippingCity;
@@ -106,6 +113,9 @@ public class Order extends BaseEntity {
 
     @Embedded
     private OrderFreeShipping freeShippingSnapshot;
+
+    @Embedded
+    private OrderMembershipSnapshot membershipSnapshot;
 
     // ─── Pricing ────────────────────────────────────────────────────────────
 

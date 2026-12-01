@@ -1,5 +1,6 @@
 package com.locnguyen.ecommerce.domains.payment.service.impl;
 
+import com.locnguyen.ecommerce.domains.order.service.OrderMembership;
 import com.locnguyen.ecommerce.common.exception.AppException;
 import com.locnguyen.ecommerce.common.exception.ErrorCode;
 import com.locnguyen.ecommerce.common.utils.CodeGenerator;
@@ -49,6 +50,7 @@ public class PaymentRefundServiceImpl implements PaymentRefundService {
     private final PaymentRefundMapper refundMapper;
     private final InvoiceService invoiceService;
     private final PaypalClient paypalClient;
+    private final OrderMembership membership;
 
     @Override
     @Transactional
@@ -313,6 +315,10 @@ public class PaymentRefundServiceImpl implements PaymentRefundService {
         orderRepository.save(lockedOrder);
         paymentRepository.save(payment);
         invoiceService.recordRefundByOrderId(orderId, completedAmount, payment.getAmount());
+        var lines = refund.getReturnLineAllocations();
+        BigDecimal merchandiseAmount = lines == null || lines.isEmpty() ? null
+                : lines.stream().map(ReturnRefundAllocation::amount).reduce(BigDecimal.ZERO, BigDecimal::add);
+        membership.onRefundSettled(lockedOrder, refundCode, merchandiseAmount, payment.getStatus() == PaymentRecordStatus.REFUNDED);
 
         PaymentTransaction txn = new PaymentTransaction();
         txn.setPayment(payment);

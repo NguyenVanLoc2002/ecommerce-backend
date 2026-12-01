@@ -1,5 +1,6 @@
 package com.locnguyen.ecommerce.domains.user.dto;
 
+import com.locnguyen.ecommerce.domains.customer.model.MembershipProgress;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.locnguyen.ecommerce.domains.customer.enums.Gender;
 import com.locnguyen.ecommerce.domains.user.enums.UserStatus;
@@ -59,7 +60,8 @@ public class UserProfileResponse {
     private final String avatarUrl;
 
     @Schema(description = "Loyalty points balance", example = "0")
-    private final Integer loyaltyPoints;
+    private final Long loyaltyPoints;
+    private final MembershipProgress membership;
 
     @Schema(description = "Account creation timestamp")
     private final LocalDateTime createdAt;

@@ -17,6 +17,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.stream.Stream;
 import java.util.Objects;
 
 @Component
@@ -262,9 +263,9 @@ public class AhamoveMapper {
     }
 
     private String buildShippingAddress(Order order) {
-        List<String> parts = List.of(order.getShippingStreet(), order.getShippingWard(),
+        var parts = Stream.of(order.getShippingStreet(), order.getShippingWard(),
                 order.getShippingDistrict(), order.getShippingCity());
-        String address = parts.stream()
+        String address = parts
                 .filter(part -> part != null && !part.isBlank())
                 .reduce((a, b) -> a + ", " + b)
                 .orElse(null);

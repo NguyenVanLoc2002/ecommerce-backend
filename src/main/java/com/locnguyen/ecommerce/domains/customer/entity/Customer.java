@@ -52,7 +52,13 @@ public class Customer extends SoftDeleteEntity {
     private Long version;
 
     @Column(name = "loyalty_points", nullable = false)
-    private Integer loyaltyPoints = 0;
+    private long loyaltyPoints;
+
+    @Column(name = "qualifying_points", nullable = false)
+    private long qualifyingPoints;
+
+    @Column(name = "membership_recovery_points", nullable = false)
+    private long membershipRecoveryPoints;
 
     @OneToMany(mappedBy = "customer", cascade = CascadeType.ALL, orphanRemoval = true)
     @ToString.Exclude

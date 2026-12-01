@@ -1,5 +1,6 @@
 package com.locnguyen.ecommerce.domains.order.service.impl;
 
+import com.locnguyen.ecommerce.domains.order.service.OrderMembership;
 import com.locnguyen.ecommerce.common.exception.AppException;
 import com.locnguyen.ecommerce.common.exception.ErrorCode;
 import com.locnguyen.ecommerce.common.response.PagedResponse;
@@ -119,6 +120,7 @@ public class OrderServiceImpl implements OrderService {
     private final CheckoutPricingConfirmation pricingConfirmation;
     private final CheckoutTransaction checkoutTransaction;
     private final FreeShippingPolicyService freeShippingPolicy;
+    private final OrderMembership membership;
 
     private static final int CUSTOMER_ORDER_ITEM_PREVIEW_LIMIT = 3;
     private static final Set<String> ADMIN_ORDER_SORT_FIELDS = Set.of("orderCode", "status", "createdAt", "totalAmount");
@@ -218,6 +220,7 @@ public class OrderServiceImpl implements OrderService {
             applyVoucherDuringCheckout(savedOrder, customer, request.getVoucherCode());
             applyShippingSelection(savedOrder, request.getCarrierId(), evaluateFreeShipping(savedOrder));
         }
+        membership.capture(savedOrder, pricingTime);
         if (orderTaxEstimates.enabled()) {
             orderRepository.flush();
             if (confirmed) {
@@ -339,6 +342,8 @@ public class OrderServiceImpl implements OrderService {
         replacement.setShippingStreet(original.getShippingStreet());
         replacement.setShippingWard(original.getShippingWard());
         replacement.setShippingDistrict(original.getShippingDistrict());
+        replacement.setShippingProvinceCode(original.getShippingProvinceCode());
+        replacement.setShippingWardCode(original.getShippingWardCode());
         replacement.setShippingCity(original.getShippingCity());
         replacement.setShippingPostalCode(original.getShippingPostalCode());
         replacement.setPaymentMethod(PaymentMethod.EXCHANGE);
@@ -607,6 +612,7 @@ public class OrderServiceImpl implements OrderService {
         order = orderRepository.save(order);
 
         inventoryService.completeOrder("ORDER", order.getOrderCode());
+        membership.awardIfEligible(order);
 
         log.info("Order completed: code={} by={}", order.getOrderCode(), actor);
         auditLogService.log(AuditAction.ORDER_COMPLETED, "ORDER", order.getOrderCode());
@@ -729,6 +735,8 @@ public class OrderServiceImpl implements OrderService {
         order.setShippingStreet(address.getStreetAddress());
         order.setShippingWard(address.getWard());
         order.setShippingDistrict(address.getDistrict());
+        order.setShippingProvinceCode(address.getProvinceCode());
+        order.setShippingWardCode(address.getWardCode());
         order.setShippingCity(address.getCity());
         order.setShippingPostalCode(address.getPostalCode());
 
@@ -943,6 +951,8 @@ public class OrderServiceImpl implements OrderService {
                 .shippingStreet(order.getShippingStreet())
                 .shippingWard(order.getShippingWard())
                 .shippingDistrict(order.getShippingDistrict())
+                .shippingProvinceCode(order.getShippingProvinceCode())
+                .shippingWardCode(order.getShippingWardCode())
                 .shippingCity(order.getShippingCity())
                 .shippingPostalCode(order.getShippingPostalCode())
                 .carrierId(order.getCarrierId())

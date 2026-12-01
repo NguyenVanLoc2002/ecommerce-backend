@@ -14,6 +14,7 @@ import org.mapstruct.ReportingPolicy;
 public interface AddressMapper {
 
     @Mapping(target = "fullAddress", source = ".", qualifiedByName = "buildFullAddress")
+    @Mapping(target = "isDefault", source = "defaultAddress")
     AddressResponse toResponse(Address address);
 
     /**
