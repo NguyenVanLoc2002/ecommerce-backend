@@ -97,16 +97,18 @@ class ShippingPolicyIntegrationTest {
 
     @Test
     void validatesProvinceWardMembershipAndRejectsInactiveCodes() {
-        jdbc.update("INSERT INTO address_provinces (code,name) VALUES ('01','First'),('79','Second')");
-        jdbc.update("INSERT INTO address_wards (code,province_code,name) VALUES ('00004','01','Ward 1'),('26734','79','Ward 2')");
         var catalog = new com.locnguyen.ecommerce.domains.addresscatalog.service.AddressCatalog(new AddressCatalogRepository(JdbcClient.create(jdbc)));
-        assertThat(catalog.provinces()).hasSize(2);
-        assertThat(catalog.wards("01")).containsExactly(
-                new com.locnguyen.ecommerce.domains.addresscatalog.model.AddressCatalogModels.Ward("00004", "Ward 1", "01"));
+        assertThat(catalog.provinces()).hasSize(34);
+        assertThat(catalog.wards("01")).contains(
+                new com.locnguyen.ecommerce.domains.addresscatalog.model.AddressCatalogModels.Ward("00004", "Phường Ba Đình", "01"));
         assertThat(catalog.resolve("01", "00004").countryCode()).isEqualTo("VN");
-        assertThatThrownBy(() -> catalog.resolve("01", "26734")).isInstanceOf(AppException.class);
+        assertThatThrownBy(() -> catalog.resolve("01", "26740")).isInstanceOf(AppException.class);
         jdbc.update("UPDATE address_wards SET active=FALSE WHERE code='00004'");
-        assertThat(catalog.wards("01")).isEmpty();
-        assertThatThrownBy(() -> catalog.resolve("01", "00004")).isInstanceOf(AppException.class);
+        try {
+            assertThat(catalog.wards("01")).noneMatch(ward -> "00004".equals(ward.code()));
+            assertThatThrownBy(() -> catalog.resolve("01", "00004")).isInstanceOf(AppException.class);
+        } finally {
+            jdbc.update("UPDATE address_wards SET active=TRUE WHERE code='00004'");
+        }
     }
 }

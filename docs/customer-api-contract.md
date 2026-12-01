@@ -270,20 +270,21 @@ These non-admin paths exist in code but are admin/staff endpoints, not customer 
   - `streetAddress`, `ward`, `district`, `city`, `postalCode`
   - `addressType`, `isDefault`, `label`, `fullAddress`
   - `createdAt`
+  - `isDefault` is the persisted default flag. The response also includes the legacy `default` key with the same value. Send `isDefault` in requests.
 - `CreateAddressRequest`
   - `receiverName`: required, max 100
   - `phoneNumber`: required, `@PhoneNumber`
   - `streetAddress`: required, max 255
-  - `ward`: required, max 100
-  - `district`: required, max 100
-  - `city`: required, max 100
+  - `provinceCode`: required, 2 digits as a string
+  - `wardCode`: required, 5 digits as a string, active within the province
   - `postalCode`: optional, max 20
   - `addressType`: required
   - `isDefault`: optional
   - `label`: optional, max 50
 - `UpdateAddressRequest`
   - partial update version of:
-  - `receiverName`, `phoneNumber`, `streetAddress`, `ward`, `district`, `city`, `postalCode`, `addressType`, `isDefault`, `label`
+  - `receiverName`, `phoneNumber`, `streetAddress`, `provinceCode`, `wardCode`, `postalCode`, `addressType`, `isDefault`, `label`
+  - To change location, send both codes. For other edits, omit both codes. Backend resolves the names.
 
 ### GET `/api/v1/addresses`
 

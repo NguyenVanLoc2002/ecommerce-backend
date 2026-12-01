@@ -1,5 +1,6 @@
 package com.locnguyen.ecommerce.domains.payment.service.impl;
 
+import com.locnguyen.ecommerce.domains.order.service.OrderMembership;
 import com.locnguyen.ecommerce.common.config.payment.PaymentProperties;
 import com.locnguyen.ecommerce.common.exception.AppException;
 import com.locnguyen.ecommerce.common.exception.ErrorCode;
@@ -52,6 +53,7 @@ public class PaymentServiceImpl implements PaymentService {
     private final PaymentRepository paymentRepository;
     private final PaymentTransactionRepository transactionRepository;
     private final OrderRepository orderRepository;
+    private final OrderMembership membership;
     private final OrderHoldService orderHoldService;
     private final PaymentMapper paymentMapper;
     private final IdempotencyService idempotencyService;
@@ -139,6 +141,7 @@ public class PaymentServiceImpl implements PaymentService {
                 PaymentMethod.COD, null, null,
                 "COD payment collected for order " + order.getOrderCode(),
                 "COD_COLLECTION", order.getOrderCode());
+        membership.awardIfEligible(order);
 
         log.info("COD payment completed: code={} orderCode={}",
                 payment.getPaymentCode(), order.getOrderCode());

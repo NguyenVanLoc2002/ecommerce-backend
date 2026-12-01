@@ -1,3 +1,4 @@
+address -> addresscatalog
 address -> customer
 address -> user
 admin -> auditlog

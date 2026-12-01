@@ -41,6 +41,8 @@ public class OrderResponse {
     private final String shippingStreet;
     private final String shippingWard;
     private final String shippingDistrict;
+    private final String shippingProvinceCode;
+    private final String shippingWardCode;
     private final String shippingCity;
     private final String shippingPostalCode;
 

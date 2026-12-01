@@ -87,6 +87,7 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.test.context.ActiveProfiles;
+import com.locnguyen.ecommerce.domains.payment.dto.RefundRequest;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
@@ -142,6 +143,7 @@ class MockPaymentCommerceLifecycleIntegrationTest {
         registry.add("spring.data.redis.port", () -> REDIS.getMappedPort(6379));
         registry.add("app.carrier.mock.enabled", () -> true);
         registry.add("app.tax.storefront-vat-inclusive", () -> true);
+        registry.add("app.membership.effective-at", () -> "2020-01-01T00:00:00");
         registry.add("app.jwt.secret", () -> TEST_JWT_SECRET);
         registry.add("app.jwt.access-token-expiration", () -> 900000);
     }
@@ -1041,6 +1043,50 @@ class MockPaymentCommerceLifecycleIntegrationTest {
                     assertThat(order.getStatus()).isEqualTo(OrderStatus.PROCESSING);
                     assertThat(order.getPaymentStatus()).isEqualTo(PaymentStatus.PAID);
                 });
+    }
+
+    @Test
+    void codMembershipAwardsOnlyAfterCollectionAndCompletionThenReversesOnce() {
+        for (boolean paidFirst : new boolean[]{true, false}) {
+            CommerceFixture fixture = createFixture();
+            addProductToCart(fixture);
+            CreateOrderRequest checkout = new CreateOrderRequest();
+            checkout.setShippingAddressId(fixture.addressId());
+            checkout.setPaymentMethod(PaymentMethod.COD);
+            var response = orderService.createOrder(fixture.customer(), checkout, UUID.randomUUID().toString());
+            var order = orderRepository.findById(response.getId()).orElseThrow();
+            assertThat(order.getMembershipSnapshot().getNetAmount())
+                    .isEqualByComparingTo(BigDecimal.valueOf(100_000L * ORDER_QUANTITY));
+            order.setStatus(OrderStatus.DELIVERED);
+            orderRepository.saveAndFlush(order);
+
+            if (paidFirst) {
+                paymentService.completeCodPayment(order.getId());
+            } else {
+                orderService.completeOrder(order.getId());
+            }
+            assertThat(customerRepository.findById(fixture.customer().getId()).orElseThrow().getQualifyingPoints()).isZero();
+
+            if (paidFirst) {
+                orderService.completeOrder(order.getId());
+            } else {
+                paymentService.completeCodPayment(order.getId());
+            }
+            long awarded = 10L * ORDER_QUANTITY;
+            var member = customerRepository.findById(fixture.customer().getId()).orElseThrow();
+            assertThat(member.getLoyaltyPoints()).isEqualTo(awarded);
+            assertThat(member.getQualifyingPoints()).isEqualTo(awarded);
+
+            var payment = paymentRepository.findByOrderId(order.getId()).orElseThrow();
+            var refund = paymentRefundService.initiateRefund(payment.getId(), new RefundRequest(payment.getAmount(), "Fixture", null));
+            paymentRefundService.completeRefund(refund.refundCode(), "COD-full-" + order.getId());
+            paymentRefundService.completeRefund(refund.refundCode(), "COD-full-" + order.getId());
+            var afterRefund = customerRepository.findById(fixture.customer().getId()).orElseThrow();
+            assertThat(afterRefund.getLoyaltyPoints()).isZero();
+            assertThat(afterRefund.getQualifyingPoints()).isZero();
+            assertThat(jdbc.sql("SELECT COUNT(*) FROM customer_membership_ledger WHERE order_id = :orderId")
+                    .param("orderId", order.getId().toString()).query(Long.class).single()).isEqualTo(2);
+        }
     }
 
     @Test

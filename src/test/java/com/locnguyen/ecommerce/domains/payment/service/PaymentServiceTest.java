@@ -8,6 +8,7 @@ import com.locnguyen.ecommerce.domains.order.entity.Order;
 import com.locnguyen.ecommerce.domains.order.enums.PaymentMethod;
 import com.locnguyen.ecommerce.domains.order.enums.PaymentStatus;
 import com.locnguyen.ecommerce.domains.order.repository.OrderRepository;
+import com.locnguyen.ecommerce.domains.order.service.OrderMembership;
 import com.locnguyen.ecommerce.domains.order.service.OrderHoldService;
 import com.locnguyen.ecommerce.domains.order.enums.OrderStatus;
 import com.locnguyen.ecommerce.domains.payment.dto.InitPaymentRequest;
@@ -73,6 +74,8 @@ class PaymentServiceTest {
     @Mock PaymentProviderRegistry providerRegistry;
     @Mock PaymentProperties paymentProperties;
     @Mock InvoiceService invoiceService;
+
+    @Mock OrderMembership membership;
 
     @InjectMocks PaymentServiceImpl paymentService;
 

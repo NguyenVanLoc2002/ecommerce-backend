@@ -1,6 +1,7 @@
 package com.locnguyen.ecommerce.domains.address.dto;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.locnguyen.ecommerce.domains.address.enums.AddressType;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Builder;
@@ -35,6 +36,8 @@ public class AddressResponse {
 
     @Schema(description = "District")
     private final String district;
+    private final String provinceCode;
+    private final String wardCode;
 
     @Schema(description = "City / Province")
     private final String city;
@@ -56,4 +59,15 @@ public class AddressResponse {
 
     @Schema(description = "Created timestamp")
     private final LocalDateTime createdAt;
+
+    @JsonProperty("isDefault")
+    public boolean isDefault() {
+        return isDefault;
+    }
+
+    @JsonProperty("default")
+    @Schema(description = "Legacy alias for isDefault", deprecated = true)
+    public boolean getLegacyDefault() {
+        return isDefault;
+    }
 }

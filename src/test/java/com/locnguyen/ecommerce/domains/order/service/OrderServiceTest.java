@@ -122,6 +122,8 @@ class OrderServiceTest {
         lenient().when(checkoutTransaction.execute(any())).thenAnswer(call ->
                 call.<java.util.function.Supplier<OrderResponse>>getArgument(0).get());
     }
+    @Mock OrderMembership membership;
+
     @InjectMocks OrderServiceImpl orderService;
 
     // ─── factories ───────────────────────────────────────────────────────────

@@ -9,6 +9,8 @@ import com.locnguyen.ecommerce.domains.address.dto.UpdateAddressRequest;
 import com.locnguyen.ecommerce.domains.address.entity.Address;
 import com.locnguyen.ecommerce.domains.address.mapper.AddressMapper;
 import com.locnguyen.ecommerce.domains.address.repository.AddressRepository;
+import com.locnguyen.ecommerce.domains.addresscatalog.model.AddressCatalogModels.AddressUnits;
+import com.locnguyen.ecommerce.domains.addresscatalog.service.AddressCatalog;
 import com.locnguyen.ecommerce.domains.address.service.AddressService;
 import com.locnguyen.ecommerce.domains.customer.entity.Customer;
 import com.locnguyen.ecommerce.domains.user.service.UserService;
@@ -27,6 +29,7 @@ import java.util.UUID;
 public class AddressServiceImpl implements AddressService {
 
     private final AddressRepository addressRepository;
+    private final AddressCatalog addressCatalog;
     private final AddressMapper addressMapper;
     private final UserService userService;
 
@@ -52,6 +55,7 @@ public class AddressServiceImpl implements AddressService {
     @Transactional
     public AddressResponse createAddress(CreateAddressRequest request) {
         Customer customer = userService.getCurrentCustomer();
+        AddressUnits units = addressCatalog.resolve(request.getProvinceCode(), request.getWardCode());
 
         if (Boolean.TRUE.equals(request.getIsDefault())) {
             addressRepository.clearDefaultByCustomerId(customer.getId());
@@ -62,9 +66,7 @@ public class AddressServiceImpl implements AddressService {
         address.setReceiverName(request.getReceiverName().trim());
         address.setPhoneNumber(request.getPhoneNumber());
         address.setStreetAddress(request.getStreetAddress().trim());
-        address.setWard(request.getWard().trim());
-        address.setDistrict(request.getDistrict().trim());
-        address.setCity(request.getCity().trim());
+        setUnits(address, units);
         address.setPostalCode(request.getPostalCode());
         address.setAddressType(request.getAddressType());
         address.setDefaultAddress(Boolean.TRUE.equals(request.getIsDefault()));
@@ -90,14 +92,11 @@ public class AddressServiceImpl implements AddressService {
         if (request.getStreetAddress() != null) {
             address.setStreetAddress(request.getStreetAddress().trim());
         }
-        if (request.getWard() != null) {
-            address.setWard(request.getWard().trim());
-        }
-        if (request.getDistrict() != null) {
-            address.setDistrict(request.getDistrict().trim());
-        }
-        if (request.getCity() != null) {
-            address.setCity(request.getCity().trim());
+        if (request.getProvinceCode() != null || request.getWardCode() != null) {
+            if (request.getProvinceCode() == null || request.getWardCode() == null) {
+                throw new AppException(ErrorCode.VALIDATION_ERROR, "Provide both provinceCode and wardCode");
+            }
+            setUnits(address, addressCatalog.resolve(request.getProvinceCode(), request.getWardCode()));
         }
         if (request.getPostalCode() != null) {
             address.setPostalCode(request.getPostalCode());
@@ -110,7 +109,7 @@ public class AddressServiceImpl implements AddressService {
         }
         if (request.getIsDefault() != null) {
             if (request.getIsDefault()) {
-                addressRepository.clearDefaultByCustomerId(address.getCustomer().getId());
+                addressRepository.clearOtherDefaults(address.getCustomer().getId(), addressId);
             }
             address.setDefaultAddress(request.getIsDefault());
         }
@@ -129,6 +128,14 @@ public class AddressServiceImpl implements AddressService {
         address.softDelete(actor);
         addressRepository.save(address);
         log.info("Address deleted: id={} deletedBy={}", addressId, actor);
+    }
+
+    private void setUnits(Address address, AddressUnits units) {
+        address.setProvinceCode(units.provinceCode());
+        address.setWardCode(units.wardCode());
+        address.setCity(units.provinceName());
+        address.setWard(units.wardName());
+        address.setDistrict(null);
     }
 
     private Address findOwnedAddress(UUID addressId) {

@@ -16,6 +16,7 @@ import com.locnguyen.ecommerce.domains.payment.repository.PaymentRefundRepositor
 import com.locnguyen.ecommerce.domains.payment.repository.PaymentRepository;
 import com.locnguyen.ecommerce.domains.payment.repository.PaymentTransactionRepository;
 import com.locnguyen.ecommerce.domains.order.repository.OrderRepository;
+import com.locnguyen.ecommerce.domains.order.service.OrderMembership;
 import com.locnguyen.ecommerce.domains.payment.service.impl.PaymentRefundServiceImpl;
 import com.locnguyen.ecommerce.domains.invoice.service.InvoiceService;
 import org.junit.jupiter.api.Nested;
@@ -55,6 +56,8 @@ class PaymentRefundServiceTest {
     @Mock InvoiceService invoiceService;
 
     @Mock com.locnguyen.ecommerce.infrastructure.payment.paypal.PaypalClient paypalClient;
+
+    @Mock OrderMembership membership;
 
     @InjectMocks PaymentRefundServiceImpl refundService;
 

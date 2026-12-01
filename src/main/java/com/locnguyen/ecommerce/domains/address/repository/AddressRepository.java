@@ -23,4 +23,11 @@ public interface AddressRepository extends JpaRepository<Address, UUID> {
     @Modifying
     @Query("UPDATE Address a SET a.defaultAddress = false WHERE a.customer.id = :customerId AND a.defaultAddress = true")
     void clearDefaultByCustomerId(@Param("customerId") UUID customerId);
+
+    @Modifying
+    @Query("""
+            UPDATE Address a SET a.defaultAddress = false
+            WHERE a.customer.id = :customerId AND a.defaultAddress = true AND a.id <> :addressId
+            """)
+    void clearOtherDefaults(@Param("customerId") UUID customerId, @Param("addressId") UUID addressId);
 }
