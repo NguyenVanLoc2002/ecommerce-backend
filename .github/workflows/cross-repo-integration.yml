@@ -1,0 +1,16 @@
+name: Cross-repository integration
+
+on:
+  pull_request:
+    branches: [dev, main]
+
+permissions:
+  contents: read
+
+jobs:
+  commerce-integration:
+    uses: NguyenVanLoc2002/ecommerce-customer-web/.github/workflows/cross-repo-integration.yml@4175859414b9e165e48820c09c20c528d7ba9107
+    with:
+      customer_sha: 4175859414b9e165e48820c09c20c528d7ba9107
+      backend_sha: ${{ github.event.pull_request.head.sha }}
+      admin_sha: 9406c235af6f7f11d92bc6897df3bd1e63666b7d

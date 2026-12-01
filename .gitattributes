@@ -1,5 +1,5 @@
 /mvnw text eol=lf
 *.cmd text eol=crlf
 
-# Match the Spotless line-ending policy for Java test fixtures.
-src/test/java/**/*.java text eol=crlf
+# Keep Java blobs normalized while matching Spotless in checkouts.
+src/*/java/**/*.java text eol=crlf

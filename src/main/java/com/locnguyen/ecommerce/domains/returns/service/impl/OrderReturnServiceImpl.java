@@ -339,7 +339,11 @@ public class OrderReturnServiceImpl implements OrderReturnService {
     public CustomerReturnDetail getForCustomer(UUID orderId, UUID returnId, Customer customer) {
         orderService.getOrderById(orderId, customer);
         var entry = findReturn(orderId, returnId);
-        var decisions = decisionRepository.findAllByReturnIdOrderByCreatedAtAsc(returnId);
+        // Decision timestamps have second precision. Verification precedes review when they tie.
+        var decisions = decisionRepository.findAllByReturnIdOrderByCreatedAtAsc(returnId).stream()
+                .sorted(Comparator.comparing(ReturnDecision::getCreatedAt)
+                        .thenComparing(decision -> decision.getNextStatus() != ReturnStatus.REQUESTED))
+                .toList();
         var receipt = handlingRepository.findByReturnIdAndNextStatus(returnId, ReturnStatus.RECEIVED);
         var inspection = handlingRepository.findByReturnIdAndNextStatus(returnId, ReturnStatus.INSPECTED);
         var refund = paymentRefundService.findReturnRefund(returnId)
