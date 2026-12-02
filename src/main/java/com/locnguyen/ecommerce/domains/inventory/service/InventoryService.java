@@ -6,6 +6,7 @@ import com.locnguyen.ecommerce.domains.inventory.dto.InventoryFilter;
 import com.locnguyen.ecommerce.domains.inventory.dto.InventoryListItemResponse;
 import com.locnguyen.ecommerce.domains.inventory.dto.InventoryResponse;
 import com.locnguyen.ecommerce.domains.inventory.dto.ReserveStockRequest;
+import com.locnguyen.ecommerce.domains.inventory.dto.StockCandidate;
 import com.locnguyen.ecommerce.domains.inventory.dto.StockFilter;
 import com.locnguyen.ecommerce.domains.inventory.dto.StockMovementResponse;
 import com.locnguyen.ecommerce.domains.inventory.entity.InventoryReservation;
@@ -27,6 +28,8 @@ public interface InventoryService {
     List<InventoryResponse> getInventoryByWarehouse(UUID warehouseId);
 
     InventoryResponse getInventoryDetail(UUID variantId, UUID warehouseId);
+
+    List<StockCandidate> findStockCandidates(List<UUID> variantIds);
 
     PagedResponse<StockMovementResponse> getStockMovements(StockFilter filter, Pageable pageable);
 

@@ -4,6 +4,7 @@ import com.locnguyen.ecommerce.domains.inventory.entity.StockMovement;
 import com.locnguyen.ecommerce.domains.inventory.enums.StockMovementType;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -26,6 +27,7 @@ public interface StockMovementRepository extends JpaRepository<StockMovement, UU
 
     Page<StockMovement> findByMovementType(StockMovementType movementType, Pageable pageable);
 
+    @EntityGraph(attributePaths = {"variant", "warehouse"})
     @Query("SELECT sm FROM StockMovement sm " +
             "WHERE (:variantId IS NULL OR sm.variant.id = :variantId) " +
             "AND (:warehouseId IS NULL OR sm.warehouse.id = :warehouseId) " +
