@@ -5,6 +5,7 @@ import com.locnguyen.ecommerce.common.response.ApiResponse;
 import com.locnguyen.ecommerce.common.response.PagedResponse;
 import com.locnguyen.ecommerce.domains.user.dto.AdminUserFilter;
 import com.locnguyen.ecommerce.domains.admin.dto.CreateUserRequest;
+import com.locnguyen.ecommerce.domains.admin.dto.DeleteUserRequest;
 import com.locnguyen.ecommerce.domains.admin.dto.UpdateUserRequest;
 import com.locnguyen.ecommerce.domains.admin.service.AdminUserService;
 import com.locnguyen.ecommerce.domains.auth.dto.UserResponse;
@@ -78,7 +79,7 @@ public class AdminUserController {
 
     @Operation(
             summary = "Create a system user with explicit role assignment",
-            description = "Admin-only. Creates users with any role (STAFF, ADMIN, SUPER_ADMIN). " +
+            description = "Creates a system user within the caller's delegation scope. A reason is required. " +
                     "Use the public /auth/register endpoint to create CUSTOMER accounts."
     )
     @ApiResponses(value = {
@@ -104,8 +105,8 @@ public class AdminUserController {
     @Operation(
             summary = "Update a system user",
             description = "Partial update — only provided fields are applied. Password and email " +
-                    "cannot be updated through this endpoint. Safety rules prevent removing the " +
-                    "caller's own admin privileges or removing the last SUPER_ADMIN."
+                    "cannot be updated through this endpoint. Role and status changes require a reason. " +
+                    "Delegation, self-management and last active SUPER_ADMIN safeguards apply."
     )
     @ApiResponses(value = {
             @io.swagger.v3.oas.annotations.responses.ApiResponse(
@@ -134,7 +135,7 @@ public class AdminUserController {
             summary = "Soft-delete (deactivate) a system user",
             description = "Soft-deletes the user via SoftDeleteEntity and sets status to INACTIVE. " +
                     "Deleted users cannot authenticate. The caller cannot delete themselves and " +
-                    "the last active SUPER_ADMIN cannot be deleted."
+                    "the last active SUPER_ADMIN cannot be deleted. A reason is required."
     )
     @ApiResponses(value = {
             @io.swagger.v3.oas.annotations.responses.ApiResponse(
@@ -143,12 +144,17 @@ public class AdminUserController {
                     responseCode = "404", description = "User not found",
                     content = @Content(schema = @Schema(implementation = com.locnguyen.ecommerce.common.response.ErrorResponse.class))),
             @io.swagger.v3.oas.annotations.responses.ApiResponse(
-                    responseCode = "403", description = "Forbidden — cannot delete self or last SUPER_ADMIN",
+                    responseCode = "422", description = "Missing or invalid change reason",
+                    content = @Content(schema = @Schema(implementation = com.locnguyen.ecommerce.common.response.ErrorResponse.class))),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(
+                    responseCode = "403", description = "Forbidden — outside delegation scope or unsafe self/last-admin change",
                     content = @Content(schema = @Schema(implementation = com.locnguyen.ecommerce.common.response.ErrorResponse.class)))
     })
     @DeleteMapping("/{id}")
-    public ApiResponse<Void> deleteUser(@PathVariable UUID id) {
-        adminUserService.deleteUser(id);
+    public ApiResponse<Void> deleteUser(
+            @PathVariable UUID id,
+            @RequestBody(required = false) DeleteUserRequest request) {
+        adminUserService.deleteUser(id, request == null ? null : request.reason());
         return ApiResponse.noContent();
     }
 }

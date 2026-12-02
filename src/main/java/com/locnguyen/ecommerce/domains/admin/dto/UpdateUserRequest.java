@@ -39,4 +39,7 @@ public class UpdateUserRequest {
             example = "[\"STAFF\"]",
             allowableValues = {"STAFF", "ADMIN", "SUPER_ADMIN"})
     private Set<RoleName> roles;
+
+    @Schema(description = "Required when roles or status change. Maximum 500 characters.")
+    private String reason;
 }
