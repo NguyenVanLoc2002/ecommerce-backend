@@ -79,7 +79,7 @@ public class AdminInventoryController {
     public ApiResponse<PagedResponse<StockMovementResponse>> getStockMovements(
             @Parameter(description = "Filter by variant ID") @RequestParam(required = false) UUID variantId,
             @Parameter(description = "Filter by warehouse ID") @RequestParam(required = false) UUID warehouseId,
-            @Parameter(description = "Filter by movement type (IMPORT, EXPORT, ADJUSTMENT, RETURN)")
+            @Parameter(description = "Filter by movement type (IMPORT, EXPORT, ADJUST, RETURN, RESERVE, RELEASE)")
             @RequestParam(required = false) StockMovementType movementType,
             @PageableDefault(size = AppConstants.DEFAULT_PAGE_SIZE) Pageable pageable) {
         StockFilter filter = new StockFilter();
@@ -93,7 +93,7 @@ public class AdminInventoryController {
 
     @Operation(
             summary = "Adjust stock — import, export, manual adjustment or return",
-            description = "Use movementType IMPORT to receive goods, EXPORT for write-offs, ADJUSTMENT for corrections, RETURN for customer returns."
+            description = "Use a signed nonzero quantity for ADJUST, or a positive quantity for IMPORT, EXPORT and RETURN."
     )
     @PostMapping("/adjust")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN')")

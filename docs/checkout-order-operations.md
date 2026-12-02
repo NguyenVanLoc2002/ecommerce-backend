@@ -109,9 +109,9 @@ Các lỗi cần bắt khi xử lý tồn kho:
 * **Oversell**: Bán quá số lượng tồn kho thực tế do nhiều người cùng mua một lúc.
 
 **Giải pháp:**
-* **Optimistic locking**: Sử dụng versioning.
-* **Update with condition**: `WHERE available >= quantity_to_buy`.
-* **Redis lock** (Optional): Sử dụng phân tán lock cho các case chịu tải cực cao.
+* Khóa ghi theo cặp `variant_id`–`warehouse_id` trước khi kiểm tra và cập nhật tồn.
+* Giữ hàng kiểm tra `available >= quantity`. Khi xuất đơn, lượng đã giữ của đơn được trừ khỏi cả `onHand` và `reserved`, vì vậy `available` giữ nguyên.
+* Mỗi thay đổi tồn cập nhật `version` và ghi movement trong cùng transaction. Xem [hợp đồng Inventory Admin](admin-api-contract.md#5-inventory) để đối chiếu dấu, quyền và lỗi.
 
 ---
 

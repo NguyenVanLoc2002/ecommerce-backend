@@ -802,12 +802,12 @@ Order detail may include the optional checkout delivery estimate captured at ord
   - `variantId`, `variantName`, `sku`
   - `warehouseId`, `warehouseName`
   - `onHand`, `reserved`, `available`
-  - `updatedAt`
+  - `updatedAt`, `version`
 - `InventoryResponse` (used by variant, warehouse and detail endpoints)
   - `id`, `variantId`, `variantName`, `sku`
   - `warehouseId`, `warehouseName`
   - `onHand`, `reserved`, `available`
-  - `updatedAt`
+  - `updatedAt`, `version`
 - `StockFilter`
   - `variantId`
   - `warehouseId`
@@ -823,8 +823,8 @@ Order detail may include the optional checkout delivery estimate captured at ord
 - `AdjustStockRequest`
   - `variantId`: required
   - `warehouseId`: required
-  - `quantity`: required, positive
-  - `movementType`: required
+  - `quantity`: required, integer with a sign determined by `movementType`
+  - `movementType`: required, one of `ADJUST`, `IMPORT`, `EXPORT`, `RETURN`
   - `note`: optional, max 500
 - `ReserveStockRequest`
   - `variantId`: required
@@ -882,12 +882,36 @@ Order detail may include the optional checkout delivery estimate captured at ord
 
 ### POST `/api/v1/admin/inventories/adjust`
 
-- Access: `ADMIN`, `SUPER_ADMIN`
-- Description: adjust/import/export/return stock
-- Request body:
-  - `AdjustStockRequest`
-- Response:
-  - `ApiResponse<StockMovementResponse>`
+Requires `ADMIN` or `SUPER_ADMIN`. The variant and warehouse must already have an inventory row. Send the UUIDs, the movement type, an integer quantity, and an optional note of up to 500 characters.
+
+```json
+{
+  "variantId": "ab5ea33c-bc9e-4ea1-a4f4-ed46ce6a84f7",
+  "warehouseId": "5216697a-a03f-4632-acea-5a7dd1f96141",
+  "movementType": "ADJUST",
+  "quantity": -2,
+  "note": "Physical recount"
+}
+```
+
+| Movement type | Request and movement quantity | Effect on `onHand` |
+| --- | --- | --- |
+| `ADJUST` | Signed, nonzero delta | Adds the delta |
+| `IMPORT` | Positive | Increases by quantity |
+| `EXPORT` | Positive | Decreases by quantity |
+| `RETURN` | Positive | Increases by quantity |
+
+HTTP 200 returns `ApiResponse<StockMovementResponse>` with the before and after values of `onHand`, `reserved`, and `available`. Manual adjustments keep `reserved` constant and may reduce `onHand` to exactly `reserved`. To hold or release stock, use the reservation endpoints.
+
+| HTTP | Error |
+| --- | --- |
+| 400 | `BAD_REQUEST` for malformed payloads or unknown enum values, including `ADJUSTMENT` |
+| 401 / 403 | Authentication required or role lacks write access |
+| 404 | `PRODUCT_VARIANT_NOT_FOUND`, `WAREHOUSE_NOT_FOUND` or `INVENTORY_NOT_FOUND` |
+| 409 | `CONCURRENT_MODIFICATION` for optimistic lock conflicts or `CONFLICT` for a database constraint conflict |
+| 422 | `VALIDATION_ERROR` for invalid quantity, unsupported movement type, overflow, or DTO validation failure. `INVENTORY_NOT_ENOUGH` if the resulting on-hand stock would fall below reserved stock |
+
+The inventory reads expose a per-pair `version`. Compare that value for the same variant and warehouse to detect committed stock changes between reads. Adjustments, holds, releases, order fulfillment and returns all advance the version when they change stock. The inventory update and its movement commit together.
 
 ### POST `/api/v1/admin/inventories/reserve`
 
@@ -1621,6 +1645,7 @@ endpoints all reject CUSTOMER-only accounts:
   - `lastName`: optional, max 100
   - `phoneNumber`: optional, `@PhoneNumber`
   - `roles`: required non-empty set of `RoleName`, restricted to `STAFF`, `ADMIN`, `SUPER_ADMIN`
+  - `reason`: required for creation with role assignment
 - `UpdateUserRequest`
   - all fields optional — partial update
   - `firstName`: max 100
@@ -1628,6 +1653,7 @@ endpoints all reject CUSTOMER-only accounts:
   - `phoneNumber`: `@PhoneNumber`; uniqueness enforced server-side
   - `status`: `UserStatus`
   - `roles`: replace assigned roles. Must be non-empty when provided. `CUSTOMER` is rejected.
+  - `reason`: required when the request changes the role set or status
   - **Not updatable** here: `email`, `password`. Update these via dedicated flows.
 - `UserResponse`
   - `id`, `email`, `firstName`, `lastName`, `phoneNumber`
@@ -1644,21 +1670,41 @@ endpoints all reject CUSTOMER-only accounts:
 - Default `page = 0`, `size = 20` (`AppConstants.DEFAULT_PAGE_SIZE`), `sort = createdAt,desc`.
 - Standard `page`, `size`, `sort` query params (see [api-common.md](./api-common.md)).
 
-### Safety rules
+### Delegation and safety rules
 
-The following are enforced by `AdminUserService` and return `403 FORBIDDEN`:
+The controller checks access to the endpoint. The service checks write authority against
+the caller's active account and the highest explicit administrative role present in both
+the account and the access token.
 
-- A caller cannot delete or deactivate themselves.
-- A caller cannot remove their own `SUPER_ADMIN` or sole `ADMIN` role (would lock them out).
-- The last active `SUPER_ADMIN` cannot be deleted, deactivated, locked, or have the
-  `SUPER_ADMIN` role removed.
+| Actor | Create with roles | Existing target for update, lock, unlock or soft delete | Roles allowed after update |
+| --- | --- | --- | --- |
+| `STAFF` / `CUSTOMER` | Denied | Denied | Denied |
+| `ADMIN` | `STAFF` | Other system users whose only system role is `STAFF` | `STAFF` |
+| `SUPER_ADMIN` | `STAFF`, `ADMIN`, `SUPER_ADMIN` | Other system users | `STAFF`, `ADMIN`, `SUPER_ADMIN` |
+
+- All roles in a requested set must fit the caller's scope. Replacing the set also
+  requires authority over the target's existing system roles.
+- Customer mutation endpoints reject targets linked to a system account. Use the staff
+  API when a system user also has a customer profile.
+- Callers may edit their own profile fields. Changing their own roles or status, or
+  soft-deleting their own account, returns `403 FORBIDDEN`.
+- The last active `SUPER_ADMIN` cannot be deleted, deactivated, locked or demoted.
+  Staff writes acquire a database lock before reading the actor and target, and retain
+  it until commit.
+- Create, effective role or status changes, and soft delete require a trimmed reason of
+  1–500 characters. Profile edits and requests that repeat the current role set and
+  status can omit the reason.
+- Audit records include the actor and target, the reason when required, and the role set,
+  status and soft-delete flag before and after the write. Create has no prior state.
+  The account write and its audit record commit together.
+- Scope violations return `403 FORBIDDEN`. Missing, blank or oversized required reasons
+  return `422 VALIDATION_ERROR`.
 
 ### Soft-delete behaviour
 
-- `DELETE` performs a soft delete (`SoftDeleteEntity`) and forces `status` to `INACTIVE`.
-- Deleted users are filtered by Hibernate `@SQLRestriction` and cannot authenticate
-  (login lookup uses `findByEmailAndDeletedFalse`). Access tokens still cached client-side
-  become unusable on next authenticated request.
+- `DELETE` performs a soft delete and sets status to `INACTIVE`.
+- Deleted users cannot log in or refresh their session. Staff write operations also
+  validate the caller's current account state when an existing access token is presented.
 
 ### Error codes
 
@@ -1667,7 +1713,7 @@ The following are enforced by `AdminUserService` and return `403 FORBIDDEN`:
 | `USER_NOT_FOUND` | id does not exist, user is soft-deleted, or the user is CUSTOMER-only (treated as not-found here) |
 | `EMAIL_ALREADY_EXISTS` | create with duplicate email |
 | `PHONE_ALREADY_EXISTS` | create or update with duplicate phone |
-| `VALIDATION_ERROR` | `roles` provided but empty, or `roles` contains no system role |
+| `VALIDATION_ERROR` | Empty or invalid role set, or a required reason is missing, blank or longer than 500 characters |
 | `BAD_REQUEST` | unknown role names supplied, `roles` contains `CUSTOMER`, or `filter.role=CUSTOMER` |
 | `FORBIDDEN` | safety rule violation (self-delete, last SUPER_ADMIN, etc.) or insufficient privileges |
 
@@ -1713,6 +1759,7 @@ The following are enforced by `AdminUserService` and return `403 FORBIDDEN`:
 
 - Access: `ADMIN`, `SUPER_ADMIN`
 - Description: soft-delete and deactivate the user (see soft-delete behaviour above)
+- JSON request body: `{"reason":"..."}` (required)
 - Response:
   - `ApiResponse<Void>` with `data = null`
 

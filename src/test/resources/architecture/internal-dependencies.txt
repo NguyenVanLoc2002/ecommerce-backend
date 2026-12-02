@@ -102,9 +102,6 @@ domains.order.service.impl.OrderServiceImpl -> domains.cart.repository.CartRepos
 domains.order.service.impl.OrderServiceImpl -> domains.category.entity.Category
 domains.order.service.impl.OrderServiceImpl -> domains.customer.entity.Customer
 domains.order.service.impl.OrderServiceImpl -> domains.idempotency.entity.IdempotencyKey
-domains.order.service.impl.OrderServiceImpl -> domains.inventory.entity.Inventory
-domains.order.service.impl.OrderServiceImpl -> domains.inventory.entity.Warehouse
-domains.order.service.impl.OrderServiceImpl -> domains.inventory.repository.InventoryRepository
 domains.order.service.impl.OrderServiceImpl -> domains.product.entity.Product
 domains.order.service.impl.OrderServiceImpl -> domains.productvariant.entity.ProductVariant
 domains.order.service.impl.OrderServiceImpl -> domains.user.entity.User

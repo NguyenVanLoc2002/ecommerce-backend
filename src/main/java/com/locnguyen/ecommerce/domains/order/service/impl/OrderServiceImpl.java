@@ -25,8 +25,7 @@ import com.locnguyen.ecommerce.domains.idempotency.enums.IdempotencyActionType;
 import com.locnguyen.ecommerce.domains.idempotency.enums.IdempotencyStatus;
 import com.locnguyen.ecommerce.domains.idempotency.service.IdempotencyService;
 import com.locnguyen.ecommerce.domains.inventory.dto.ReserveStockRequest;
-import com.locnguyen.ecommerce.domains.inventory.entity.Inventory;
-import com.locnguyen.ecommerce.domains.inventory.repository.InventoryRepository;
+import com.locnguyen.ecommerce.domains.inventory.dto.StockCandidate;
 import com.locnguyen.ecommerce.domains.inventory.service.InventoryService;
 import com.locnguyen.ecommerce.domains.invoice.service.InvoiceService;
 import com.locnguyen.ecommerce.domains.notification.enums.NotificationType;
@@ -77,6 +76,7 @@ import com.locnguyen.ecommerce.domains.shippingpolicy.service.FreeShippingPolicy
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -106,7 +106,6 @@ public class OrderServiceImpl implements OrderService {
     private final AddressRepository addressRepository;
     private final InventoryService inventoryService;
     private final OrderHoldService orderHoldService;
-    private final InventoryRepository inventoryRepository;
     private final PaymentService paymentService;
     private final NotificationService notificationService;
     private final AuditLogService auditLogService;
@@ -234,26 +233,23 @@ public class OrderServiceImpl implements OrderService {
                 .map(ci -> ci.getVariant().getId())
                 .toList();
 
-        List<Inventory> allInventories = inventoryRepository.findByVariantIdIn(variantIds);
-        Map<UUID, List<Inventory>> inventoriesByVariant = allInventories.stream()
-                .collect(Collectors.groupingBy(inv -> inv.getVariant().getId()));
+        Map<UUID, List<StockCandidate>> inventoriesByVariant = inventoryService.findStockCandidates(variantIds).stream()
+                .collect(Collectors.groupingBy(StockCandidate::variantId));
 
         for (CartItem ci : draft.cartItems()) {
-            List<Inventory> inventories = inventoriesByVariant.get(ci.getVariant().getId());
+            List<StockCandidate> inventories = inventoriesByVariant.get(ci.getVariant().getId());
             if (inventories == null || inventories.isEmpty()) {
                 throw new AppException(ErrorCode.INVENTORY_NOT_FOUND,
                         "No inventory record found for variant " + ci.getVariant().getId());
             }
 
-            Inventory bestInventory = inventories.stream()
-                    .max((a, b) -> Integer.compare(
-                            a.getOnHand() - a.getReserved(),
-                            b.getOnHand() - b.getReserved()))
+            StockCandidate bestInventory = inventories.stream()
+                    .max(Comparator.comparingInt(StockCandidate::available))
                     .orElseThrow(() -> new AppException(ErrorCode.INVENTORY_NOT_ENOUGH));
 
             ReserveStockRequest reserveRequest = new ReserveStockRequest();
             reserveRequest.setVariantId(ci.getVariant().getId());
-            reserveRequest.setWarehouseId(bestInventory.getWarehouse().getId());
+            reserveRequest.setWarehouseId(bestInventory.warehouseId());
             reserveRequest.setQuantity(ci.getQuantity());
             reserveRequest.setReferenceType("ORDER");
             reserveRequest.setReferenceId(orderCode);
