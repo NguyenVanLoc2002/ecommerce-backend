@@ -44,4 +44,8 @@ public class CreateUserRequest {
             example = "[\"STAFF\"]", requiredMode = Schema.RequiredMode.REQUIRED,
             allowableValues = {"STAFF", "ADMIN", "SUPER_ADMIN"})
     private Set<RoleName> roles;
+
+    @Schema(description = "Reason for creating a system user. Maximum 500 characters.",
+            requiredMode = Schema.RequiredMode.REQUIRED)
+    private String reason;
 }

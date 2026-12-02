@@ -63,6 +63,7 @@ public class AdminCustomerServiceImpl implements AdminCustomerService {
         if (user == null) {
             throw new AppException(ErrorCode.USER_NOT_FOUND);
         }
+        rejectSystemAccount(user);
 
         boolean userChanged = false;
 
@@ -127,6 +128,7 @@ public class AdminCustomerServiceImpl implements AdminCustomerService {
         if (user == null) {
             throw new AppException(ErrorCode.USER_NOT_FOUND);
         }
+        rejectSystemAccount(user);
 
         UserStatus newStatus = request.getStatus();
         if (newStatus != user.getStatus()) {
@@ -147,6 +149,7 @@ public class AdminCustomerServiceImpl implements AdminCustomerService {
     public void deleteCustomer(UUID id) {
         Customer customer = findCustomerOrThrow(id);
         User user = customer.getUser();
+        rejectSystemAccount(user);
         String actor = SecurityUtils.getCurrentUsernameOrSystem();
 
         if (user != null) {
@@ -161,6 +164,12 @@ public class AdminCustomerServiceImpl implements AdminCustomerService {
         log.info("Admin soft-deleted customer: id={} by={}", id, actor);
         auditLogService.log(AuditAction.CUSTOMER_DELETED, "CUSTOMER", String.valueOf(id),
                 "soft delete by admin");
+    }
+
+    private void rejectSystemAccount(User user) {
+        if (user != null && user.hasSystemRole()) {
+            throw new AppException(ErrorCode.FORBIDDEN, "Manage system accounts through the staff API");
+        }
     }
 
     private Customer findCustomerOrThrow(UUID id) {
