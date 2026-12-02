@@ -167,7 +167,7 @@ public class ShipmentBookingCoordinator {
                 + "|" + shipment.getEstimatedDeliveryDate() + "|" + shipment.getEstimatedCarrierCost()));
         attempt.setStatus(BookingAttemptStatus.PENDING);
         attempt.setStartedAt(LocalDateTime.now());
-        attemptRepository.saveAndFlush(attempt);
+        attempt = attemptRepository.saveAndFlush(attempt);
         shipment.setBookingAttemptKey(idempotencyKey);
         shipment.setBookingStatus(BookingAttemptStatus.PENDING);
         shipmentRepository.saveAndFlush(shipment);

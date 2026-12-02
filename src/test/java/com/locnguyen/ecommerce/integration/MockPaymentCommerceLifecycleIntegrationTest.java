@@ -83,6 +83,7 @@ import com.locnguyen.ecommerce.domains.returns.enums.ReturnReason;
 import com.locnguyen.ecommerce.domains.returns.repository.ReturnDecisionRepository;
 import com.locnguyen.ecommerce.domains.returns.enums.ReturnStatus;
 import com.locnguyen.ecommerce.domains.returns.service.OrderReturnService;
+import com.sun.net.httpserver.HttpServer;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -101,10 +102,12 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.math.BigDecimal;
+import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.LocalDate;
@@ -114,6 +117,7 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -1061,6 +1065,46 @@ class MockPaymentCommerceLifecycleIntegrationTest {
                 {"pickupAddress":"Address C","pickupLat":-90,"pickupLng":180,"pickupCoordinatesVerified":true}
                 """, 200);
         assertPickupCoordinates(adminHttp(admin, "GET", warehouse, null, 200), "-90", "180");
+
+        var bookingPayload = new AtomicReference<JsonNode>();
+        var provider = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        provider.createContext("/v3/accounts/token", exchange -> {
+            try (exchange) {
+                byte[] body = "{\"token\":\"fixture-token\"}".getBytes(StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().set("Content-Type", "application/json");
+                exchange.sendResponseHeaders(200, body.length);
+                exchange.getResponseBody().write(body);
+            }
+        });
+        provider.createContext("/v3/orders", exchange -> {
+            try (exchange) {
+                bookingPayload.set(objectMapper.readTree(exchange.getRequestBody()));
+                byte[] body = "{\"order_id\":\"PICKUP-BOOKED\",\"status\":\"ASSIGNING\"}".getBytes(StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().set("Content-Type", "application/json");
+                exchange.sendResponseHeaders(200, body.length);
+                exchange.getResponseBody().write(body);
+            }
+        });
+        provider.start();
+        try {
+            String providerUrl = "http://127.0.0.1:" + provider.getAddress().getPort();
+            adminHttp(admin, "PUT", integration, settings.replace("https://example.test", providerUrl), 200);
+            JsonNode booking = adminHttp(admin, "POST", "/shipments",
+                    "{\"orderId\":\"%s\",\"carrierId\":\"%s\"}".formatted(order.getId(), carrier.getId()), 201).path("data");
+            assertThat(booking.path("bookingStatus").asText()).isEqualTo("SUCCEEDED");
+            assertThat(booking.path("carrierShipmentId").asText()).isEqualTo("PICKUP-BOOKED");
+            assertThat(bookingPayload.get()).isNotNull();
+            assertThat(bookingPayload.get().path("path").get(0).path("address").asText()).isEqualTo("Address C");
+            assertThat(bookingPayload.get().path("path").get(1).path("cod").isIntegralNumber()).isTrue();
+            assertThat(bookingPayload.get().path("path").get(1).path("item_value").isIntegralNumber()).isTrue();
+            assertThat(bookingPayload.get().path("items").get(0).path("price").isIntegralNumber()).isTrue();
+            assertThat(bookingPayload.get().path("group_requests").isArray()).isTrue();
+            assertThat(bookingPayload.get().path("group_requests").isEmpty()).isTrue();
+            assertThat(bookingPayload.get().has("package_detail")).isFalse();
+        } finally {
+            provider.stop(0);
+        }
+
         adminHttp(admin, "PATCH", warehouse,
                 "{\"pickupAddress\":\"Address D\",\"pickupLat\":-90,\"pickupLng\":180}", 200);
         draft = adminHttp(admin, "GET", warehouse, null, 200).path("data");
