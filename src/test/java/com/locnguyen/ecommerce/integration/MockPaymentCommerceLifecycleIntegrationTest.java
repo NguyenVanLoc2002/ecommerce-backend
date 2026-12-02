@@ -2,11 +2,14 @@ package com.locnguyen.ecommerce.integration;
 
 import com.locnguyen.ecommerce.domains.shippingpolicy.model.FreeShippingModels;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.locnguyen.ecommerce.common.security.JwtTokenProvider;
 import com.locnguyen.ecommerce.domains.address.entity.Address;
 import com.locnguyen.ecommerce.domains.carrier.entity.Carrier;
 import com.locnguyen.ecommerce.domains.carrier.enums.CarrierProviderType;
 import com.locnguyen.ecommerce.domains.carrier.repository.CarrierRepository;
+import com.locnguyen.ecommerce.domains.shipment.repository.ShipmentRepository;
 import com.locnguyen.ecommerce.domains.shippingpolicy.service.FreeShippingPolicyService;
 import com.locnguyen.ecommerce.domains.shippingpolicy.model.FreeShippingModels.Change;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -80,11 +83,13 @@ import com.locnguyen.ecommerce.domains.returns.enums.ReturnReason;
 import com.locnguyen.ecommerce.domains.returns.repository.ReturnDecisionRepository;
 import com.locnguyen.ecommerce.domains.returns.enums.ReturnStatus;
 import com.locnguyen.ecommerce.domains.returns.service.OrderReturnService;
+import com.sun.net.httpserver.HttpServer;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.test.context.ActiveProfiles;
 import com.locnguyen.ecommerce.domains.payment.dto.RefundRequest;
@@ -97,12 +102,22 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.math.BigDecimal;
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.security.SecureRandom;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.Base64;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -111,12 +126,14 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@SpringBootTest
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 @Testcontainers
 class MockPaymentCommerceLifecycleIntegrationTest {
 
+    private static final String TEST_CARRIER_ENCRYPTION_KEY =
+            Base64.getEncoder().encodeToString(new SecureRandom().generateSeed(32));
     private static final String TEST_JWT_SECRET = UUID.randomUUID().toString() + UUID.randomUUID();
     private static final int ORDER_QUANTITY = 2;
     private static final int INITIAL_ON_HAND = 10;
@@ -145,11 +162,15 @@ class MockPaymentCommerceLifecycleIntegrationTest {
         registry.add("app.tax.storefront-vat-inclusive", () -> true);
         registry.add("app.membership.effective-at", () -> "2020-01-01T00:00:00");
         registry.add("app.jwt.secret", () -> TEST_JWT_SECRET);
+        registry.add("app.carrier.config-encryption-key", () -> TEST_CARRIER_ENCRYPTION_KEY);
         registry.add("app.jwt.access-token-expiration", () -> 900000);
     }
 
     @Autowired private UserRepository userRepository;
     @Autowired private CarrierRepository carrierRepository;
+    @Autowired private ShipmentRepository shipmentRepository;
+    @Autowired private ObjectMapper objectMapper;
+    @LocalServerPort private int serverPort;
     @Autowired private FreeShippingPolicyService freeShippingPolicy;
     @Autowired private JwtTokenProvider tokenProvider;
     @Autowired private JdbcClient jdbc;
@@ -977,6 +998,175 @@ class MockPaymentCommerceLifecycleIntegrationTest {
                     assertThat(item.getNetLineAmount()).isEqualByComparingTo(
                             item.getLineTotal().subtract(order.getDiscountAmount()));
                 });
+    }
+
+    @Test
+    void warehousePickupPatchAndAhamoveReadinessOverHttp() throws Exception {
+        CommerceFixture fixture = createFixture();
+        String email = fixture.customer().getUser().getEmail();
+        String admin = tokenProvider.generateAccessToken(email, List.of("ADMIN"));
+        String staff = tokenProvider.generateAccessToken(email, List.of("STAFF"));
+        String warehouseId = adminHttp(admin, "POST", "/warehouses", """
+                {"name":"Pickup","code":"PICKUP-%s","pickupAddress":"Address A",
+                 "pickupContactName":"Sender","pickupContactPhone":"0900000000",
+                 "pickupLat":10,"pickupLng":106}
+                """.formatted(UUID.randomUUID()), 200).path("data").path("id").asText();
+        String warehouse = "/warehouses/" + warehouseId;
+
+        adminHttp(staff, "PATCH", warehouse, "{\"pickupLat\":null,\"pickupLng\":null}", 403);
+        adminHttp(admin, "PATCH", warehouse, "{\"pickupContactName\":\"Updated Sender\"}", 200);
+        assertPickupCoordinates(adminHttp(admin, "GET", warehouse, null, 200), "10", "106");
+
+        adminHttp(admin, "PATCH", warehouse, "{\"pickupLat\":null}", 422);
+        adminHttp(admin, "PATCH", warehouse, "{\"pickupLat\":11,\"pickupLng\":null}", 422);
+        adminHttp(admin, "PATCH", warehouse, "{\"pickupLat\":91,\"pickupLng\":106}", 422);
+        assertPickupCoordinates(adminHttp(admin, "GET", warehouse, null, 200), "10", "106");
+
+        Carrier carrier = new Carrier();
+        carrier.setCode("PICKUP-AHAMOVE-" + UUID.randomUUID().toString().substring(0, 8));
+        carrier.setName("Pickup acceptance AhaMove");
+        carrier.setProviderType(CarrierProviderType.AHAMOVE);
+        carrier = carrierRepository.saveAndFlush(carrier);
+        String integration = "/carriers/" + carrier.getId() + "/integration/ahamove";
+        String settings = """
+                {"apiKey":"fixture-only","phone":"0900000000","defaultServiceCode":"BIKE",
+                 "baseUrl":"https://example.test","enabled":true,"pickupWarehouseId":"%s"}
+                """.formatted(warehouseId);
+        adminHttp(admin, "PUT", integration, settings, 200);
+        assertThat(adminHttp(admin, "PATCH", warehouse, "{\"status\":\"INACTIVE\"}", 409)
+                .path("message").asText()).contains(carrier.getCode());
+        assertThat(adminHttp(admin, "DELETE", warehouse, null, 409).path("message").asText())
+                .contains(carrier.getCode());
+
+        adminHttp(admin, "PATCH", warehouse,
+                "{\"pickupAddress\":\"Address B\",\"pickupLat\":null,\"pickupLng\":null}", 200);
+        JsonNode draft = adminHttp(admin, "GET", warehouse, null, 200).path("data");
+        assertThat(draft.path("pickupAddress").asText()).isEqualTo("Address B");
+        assertThat(draft.hasNonNull("pickupLat")).isFalse();
+        assertThat(draft.hasNonNull("pickupLng")).isFalse();
+        assertThat(adminHttp(admin, "GET", integration, null, 200)
+                .path("data").path("missingQuoteFields").toString()).contains("pickupWarehouse");
+        adminHttp(admin, "PUT", integration, settings, 422);
+
+        addProductToCart(fixture);
+        CreateOrderRequest checkout = new CreateOrderRequest();
+        checkout.setShippingAddressId(fixture.addressId());
+        checkout.setPaymentMethod(PaymentMethod.COD);
+        var order = orderService.createOrder(fixture.customer(), checkout, UUID.randomUUID().toString());
+        orderService.confirmOrder(order.getId());
+        orderService.processOrder(order.getId());
+
+        JsonNode blocked = adminHttp(admin, "POST", "/shipments",
+                "{\"orderId\":\"%s\",\"carrierId\":\"%s\"}".formatted(order.getId(), carrier.getId()), 422);
+        assertThat(blocked.path("message").asText()).contains("Pickup warehouse");
+        assertThat(shipmentRepository.existsByOrderId(order.getId())).isFalse();
+
+        adminHttp(admin, "PATCH", warehouse, """
+                {"pickupAddress":"Address C","pickupLat":-90,"pickupLng":180,"pickupCoordinatesVerified":true}
+                """, 200);
+        assertPickupCoordinates(adminHttp(admin, "GET", warehouse, null, 200), "-90", "180");
+
+        var bookingPayload = new AtomicReference<JsonNode>();
+        var provider = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        provider.createContext("/v3/accounts/token", exchange -> {
+            try (exchange) {
+                byte[] body = "{\"token\":\"fixture-token\"}".getBytes(StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().set("Content-Type", "application/json");
+                exchange.sendResponseHeaders(200, body.length);
+                exchange.getResponseBody().write(body);
+            }
+        });
+        provider.createContext("/v3/orders", exchange -> {
+            try (exchange) {
+                bookingPayload.set(objectMapper.readTree(exchange.getRequestBody()));
+                byte[] body = "{\"order_id\":\"PICKUP-BOOKED\",\"status\":\"ASSIGNING\"}".getBytes(StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().set("Content-Type", "application/json");
+                exchange.sendResponseHeaders(200, body.length);
+                exchange.getResponseBody().write(body);
+            }
+        });
+        provider.start();
+        try {
+            String providerUrl = "http://127.0.0.1:" + provider.getAddress().getPort();
+            adminHttp(admin, "PUT", integration, settings.replace("https://example.test", providerUrl), 200);
+            JsonNode booking = adminHttp(admin, "POST", "/shipments",
+                    "{\"orderId\":\"%s\",\"carrierId\":\"%s\"}".formatted(order.getId(), carrier.getId()), 201).path("data");
+            assertThat(booking.path("bookingStatus").asText()).isEqualTo("SUCCEEDED");
+            assertThat(booking.path("carrierShipmentId").asText()).isEqualTo("PICKUP-BOOKED");
+            assertThat(bookingPayload.get()).isNotNull();
+            assertThat(bookingPayload.get().path("path").get(0).path("address").asText()).isEqualTo("Address C");
+            assertThat(bookingPayload.get().path("path").get(1).path("cod").isIntegralNumber()).isTrue();
+            assertThat(bookingPayload.get().path("path").get(1).path("item_value").isIntegralNumber()).isTrue();
+            assertThat(bookingPayload.get().path("items").get(0).path("price").isIntegralNumber()).isTrue();
+            assertThat(bookingPayload.get().path("group_requests").isArray()).isTrue();
+            assertThat(bookingPayload.get().path("group_requests").isEmpty()).isTrue();
+            assertThat(bookingPayload.get().has("package_detail")).isFalse();
+        } finally {
+            provider.stop(0);
+        }
+
+        adminHttp(admin, "PATCH", warehouse,
+                "{\"pickupAddress\":\"Address D\",\"pickupLat\":-90,\"pickupLng\":180}", 200);
+        draft = adminHttp(admin, "GET", warehouse, null, 200).path("data");
+        assertThat(draft.path("pickupAddress").asText()).isEqualTo("Address D");
+        assertThat(draft.hasNonNull("pickupLat")).isFalse();
+        assertThat(draft.hasNonNull("pickupLng")).isFalse();
+
+        adminHttp(admin, "PATCH", warehouse, "{\"pickupLat\":15,\"pickupLng\":107}", 200);
+        assertPickupCoordinates(adminHttp(admin, "GET", warehouse, null, 200), "15", "107");
+        adminHttp(admin, "PATCH", warehouse, "{\"pickupLat\":null,\"pickupLng\":null}", 200);
+        draft = adminHttp(admin, "GET", warehouse, null, 200).path("data");
+        assertThat(draft.path("pickupAddress").asText()).isEqualTo("Address D");
+        assertThat(draft.hasNonNull("pickupLat")).isFalse();
+        assertThat(draft.hasNonNull("pickupLng")).isFalse();
+        adminHttp(admin, "PATCH", warehouse, "{\"pickupLat\":15,\"pickupLng\":107}", 200);
+        adminHttp(admin, "PATCH", warehouse, "{\"pickupAddress\":null}", 200);
+        draft = adminHttp(admin, "GET", warehouse, null, 200).path("data");
+        assertThat(draft.hasNonNull("pickupAddress")).isFalse();
+        assertThat(draft.hasNonNull("pickupLat")).isFalse();
+        assertThat(draft.hasNonNull("pickupLng")).isFalse();
+
+        String clearDefault = "{\"enabled\":false,\"pickupWarehouseId\":null}";
+        String deactivate = "{\"status\":\"INACTIVE\"}";
+        adminHttp(admin, "PUT", integration, clearDefault, 200);
+
+        // Competing requests must never both succeed and leave an inactive default.
+        var client = HttpClient.newHttpClient();
+        var select = client.sendAsync(adminRequest(admin, "PUT", integration,
+                "{\"enabled\":false,\"pickupWarehouseId\":\"%s\"}".formatted(warehouseId)),
+                HttpResponse.BodyHandlers.discarding());
+        var deactivateWarehouse = client.sendAsync(adminRequest(admin, "PATCH", warehouse, deactivate),
+                HttpResponse.BodyHandlers.discarding());
+        int selectStatus = select.get().statusCode();
+        int deactivateStatus = deactivateWarehouse.get().statusCode();
+        assertThat(List.of(selectStatus, deactivateStatus)).isIn(List.of(200, 409), List.of(422, 200));
+
+        adminHttp(admin, "PUT", integration, clearDefault, 200);
+        adminHttp(admin, "PATCH", warehouse, deactivate, 200);
+        adminHttp(admin, "DELETE", warehouse, null, 200);
+        adminHttp(admin, "GET", warehouse, null, 404);
+    }
+
+    private void assertPickupCoordinates(JsonNode response, String latitude, String longitude) {
+        assertThat(response.path("data").path("pickupLat").decimalValue()).isEqualByComparingTo(latitude);
+        assertThat(response.path("data").path("pickupLng").decimalValue()).isEqualByComparingTo(longitude);
+    }
+
+    private JsonNode adminHttp(String token, String method, String path, String body, int expectedStatus)
+            throws Exception {
+        var response = HttpClient.newHttpClient().send(adminRequest(token, method, path, body),
+                HttpResponse.BodyHandlers.ofString());
+        assertThat(response.statusCode()).as("%s %s %s", method, path, response.body()).isEqualTo(expectedStatus);
+        return objectMapper.readTree(response.body());
+    }
+
+    private HttpRequest adminRequest(String token, String method, String path, String body) {
+        return HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + serverPort + "/api/v1/admin" + path))
+                .timeout(Duration.ofSeconds(15))
+                .header("Authorization", "Bearer " + token)
+                .header("Content-Type", "application/json")
+                .method(method, body == null ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofString(body))
+                .build();
     }
 
     @Test

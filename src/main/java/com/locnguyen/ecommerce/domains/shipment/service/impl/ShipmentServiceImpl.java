@@ -83,8 +83,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         ShipmentBookingCoordinator.PreparedBooking prepared = bookingCoordinator.prepare(request);
         if (prepared.attemptId() != null) {
             try {
-                ShippingOrderResult result = prepared.provider().createShipment(
-                        prepared.shipment(), prepared.shipment().getOrder(), prepared.config(), prepared.idempotencyKey());
+                ShippingOrderResult result = prepared.booking().get();
                 if (result == null) {
                     return markUnknownAndRespond(prepared,
                             new AppException(ErrorCode.CARRIER_PROVIDER_STATUS_UNKNOWN));

@@ -24,6 +24,8 @@ public interface WarehouseService {
 
     void deleteWarehouse(UUID id);
 
+    void lockActivePickupWarehouse(UUID id);
+
     WarehousePickupLocation getPickupLocation(UUID id);
 
     Warehouse findOrThrow(UUID id);

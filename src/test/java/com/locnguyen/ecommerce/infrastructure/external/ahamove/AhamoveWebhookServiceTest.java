@@ -71,7 +71,7 @@ class AhamoveWebhookServiceTest {
         CarrierWebhookLog pending = new CarrierWebhookLog();
         when(carrierRepository.findFirstByProviderType(CarrierProviderType.AHAMOVE)).thenReturn(Optional.of(carrier));
         when(carrierConfigRepository.findByCarrierId(carrier.getId())).thenReturn(Optional.of(config));
-        when(configResolver.resolve(config)).thenReturn(buildResolvedConfig());
+        when(configResolver.resolveForExistingShipment(config)).thenReturn(buildResolvedConfig());
         when(carrierWebhookLogRepository.findByEventKeyWithLock(any())).thenReturn(Optional.of(pending));
         when(shipmentRepository.findByCarrierShipmentId("AHA-1")).thenReturn(Optional.of(shipment));
         when(carrierProvider.mapPayloadStatus(any())).thenReturn(ShipmentStatus.RETURNED);
@@ -90,7 +90,7 @@ class AhamoveWebhookServiceTest {
 
         when(carrierRepository.findFirstByProviderType(CarrierProviderType.AHAMOVE)).thenReturn(Optional.of(carrier));
         when(carrierConfigRepository.findByCarrierId(carrier.getId())).thenReturn(Optional.of(config));
-        when(configResolver.resolve(config)).thenReturn(resolvedConfig);
+        when(configResolver.resolveForExistingShipment(config)).thenReturn(resolvedConfig);
 
         when(carrierWebhookLogRepository.findByEventKeyWithLock(any())).thenReturn(Optional.of(log));
         when(shipmentRepository.findByCarrierShipmentId("AHA-1")).thenReturn(Optional.of(shipment));
@@ -117,7 +117,7 @@ class AhamoveWebhookServiceTest {
         CarrierConfig config = new CarrierConfig();
         when(carrierRepository.findFirstByProviderType(CarrierProviderType.AHAMOVE)).thenReturn(Optional.of(carrier));
         when(carrierConfigRepository.findByCarrierId(carrier.getId())).thenReturn(Optional.of(config));
-        when(configResolver.resolve(config)).thenReturn(buildResolvedConfig());
+        when(configResolver.resolveForExistingShipment(config)).thenReturn(buildResolvedConfig());
 
         assertThatThrownBy(() -> webhookService.receiveWebhook(validPayload("ASSIGNING"), Map.of("X-Webhook-Token", "wrong")))
                 .isInstanceOf(AppException.class)
@@ -134,7 +134,7 @@ class AhamoveWebhookServiceTest {
         CarrierConfig config = new CarrierConfig();
         when(carrierRepository.findFirstByProviderType(CarrierProviderType.AHAMOVE)).thenReturn(Optional.of(carrier));
         when(carrierConfigRepository.findByCarrierId(carrier.getId())).thenReturn(Optional.of(config));
-        when(configResolver.resolve(config)).thenReturn(buildResolvedConfig());
+        when(configResolver.resolveForExistingShipment(config)).thenReturn(buildResolvedConfig());
 
         assertThatThrownBy(() -> webhookService.receiveWebhook("{invalid", Map.of("X-Webhook-Token", "token")))
                 .isInstanceOf(AppException.class)
@@ -151,7 +151,7 @@ class AhamoveWebhookServiceTest {
         CarrierConfig config = new CarrierConfig();
         when(carrierRepository.findFirstByProviderType(CarrierProviderType.AHAMOVE)).thenReturn(Optional.of(carrier));
         when(carrierConfigRepository.findByCarrierId(carrier.getId())).thenReturn(Optional.of(config));
-        when(configResolver.resolve(config)).thenReturn(buildResolvedConfig());
+        when(configResolver.resolveForExistingShipment(config)).thenReturn(buildResolvedConfig());
         CarrierWebhookLog processed = new CarrierWebhookLog();
         processed.setProcessed(true);
         when(carrierWebhookLogRepository.findByEventKeyWithLock(any())).thenReturn(Optional.of(processed));
@@ -170,7 +170,7 @@ class AhamoveWebhookServiceTest {
 
         when(carrierRepository.findFirstByProviderType(CarrierProviderType.AHAMOVE)).thenReturn(Optional.of(carrier));
         when(carrierConfigRepository.findByCarrierId(carrier.getId())).thenReturn(Optional.of(config));
-        when(configResolver.resolve(config)).thenReturn(buildResolvedConfig());
+        when(configResolver.resolveForExistingShipment(config)).thenReturn(buildResolvedConfig());
 
         when(carrierWebhookLogRepository.findByEventKeyWithLock(any())).thenReturn(Optional.of(log));
         when(shipmentRepository.findByCarrierShipmentId("AHA-1")).thenReturn(Optional.of(shipment));

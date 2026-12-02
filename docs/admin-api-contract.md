@@ -959,7 +959,7 @@ The inventory reads expose a per-pair `version`. Compare that value for the same
   - `name`: required, max 100
   - `code`: required, max 50, pattern `^[A-Za-z0-9_-]+$`
   - `location`: optional, max 255
-  - pickup profile fields are optional unless the warehouse is selected for a carrier integration
+  - an incomplete pickup profile may be saved. Provide both coordinates or neither.
 - `UpdateWarehouseRequest`
   - partial update version of:
   - `name`, `location`, `status`, and pickup profile fields
@@ -998,18 +998,18 @@ The inventory reads expose a per-pair `version`. Compare that value for the same
 ### PATCH `/api/v1/admin/warehouses/{id}`
 
 - Access: `ADMIN`, `SUPER_ADMIN`
-- Description: partial update warehouse
-- Request body:
-  - `UpdateWarehouseRequest`
-- Response:
-  - `ApiResponse<WarehouseResponse>`
+- Omit `pickupAddress` to leave it unchanged. Send `null` or blank text to clear it.
+- Omit both coordinate fields to keep them when the normalized pickup address is unchanged. Send both as `null` to clear the pair. Send two decimals to set the pair, with latitude in `[-90, 90]` and longitude in `[-180, 180]`. Sending one field or mixing a decimal with `null` returns `422 VALIDATION_ERROR`.
+- Changing the normalized pickup address clears the coordinates, including any pair echoed by older clients. To set the pin for a new address in the same request, send both decimals and `pickupCoordinatesVerified: true` after the operator confirms the pin belongs to that address. This flag records the operator's confirmation for the request only. Changing contact details or the short display label leaves the pin unchanged when coordinates are omitted.
+- An active warehouse can be saved with an incomplete pickup profile. Null pickup fields are omitted in the standard warehouse response. AhaMove marks an incomplete selected warehouse with `pickupWarehouse` in `missingQuoteFields` and blocks new quotes and bookings.
+- Changing the status to `INACTIVE` returns `409 CONFLICT` when any carrier integration still references the warehouse as its default pickup. The error message lists the affected carrier codes so an admin can change or clear the reference first.
+- Response: `ApiResponse<WarehouseResponse>`
 
 ### DELETE `/api/v1/admin/warehouses/{id}`
 
 - Access: `ADMIN`, `SUPER_ADMIN`
-- Description: soft-delete warehouse
-- Response:
-  - `ApiResponse<Void>`
+- Soft-deletes the warehouse. Returns the same `409 CONFLICT` with affected carrier codes if it is still selected as a default pickup.
+- Response: `ApiResponse<Void>`
 
 ---
 

@@ -114,6 +114,18 @@ class ShipmentBookingCoordinatorTest {
     }
 
     @Test
+    void prepare_whenProviderRejectsPickup_doesNotPersistShipmentOrBookingAttempt() {
+        when(provider.prepareBooking(any(), any(), any(), any()))
+                .thenThrow(new AppException(ErrorCode.VALIDATION_ERROR, "Pickup warehouse is incomplete"));
+
+        assertThatThrownBy(() -> coordinator.prepare(request))
+                .isInstanceOf(AppException.class)
+                .hasMessage("Pickup warehouse is incomplete");
+        verify(shipmentRepository, never()).saveAndFlush(any());
+        verify(attemptRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
     void complete_bookingDoesNotMarkOrderShipped() {
         var prepared = coordinator.prepare(request);
         ShipmentBookingAttempt attempt = new ShipmentBookingAttempt();

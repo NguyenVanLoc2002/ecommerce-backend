@@ -12,14 +12,18 @@ import com.locnguyen.ecommerce.domains.inventory.entity.Warehouse;
 import com.locnguyen.ecommerce.domains.inventory.enums.WarehouseStatus;
 import com.locnguyen.ecommerce.domains.inventory.mapper.WarehouseMapper;
 import com.locnguyen.ecommerce.domains.inventory.repository.WarehouseRepository;
+import com.locnguyen.ecommerce.domains.inventory.service.PickupWarehouseUsage;
 import com.locnguyen.ecommerce.domains.inventory.service.WarehouseService;
 import com.locnguyen.ecommerce.domains.inventory.specification.WarehouseSpecification;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 
 @Slf4j
@@ -29,6 +33,7 @@ public class WarehouseServiceImpl implements WarehouseService {
 
     private final WarehouseRepository warehouseRepository;
     private final WarehouseMapper warehouseMapper;
+    private final PickupWarehouseUsage pickupWarehouseUsage;
 
     @Override
     @Transactional(readOnly = true)
@@ -61,6 +66,7 @@ public class WarehouseServiceImpl implements WarehouseService {
             throw new AppException(ErrorCode.BAD_REQUEST, "Warehouse code already exists");
         }
 
+        validatePickupCoordinates(request.getPickupLat(), request.getPickupLng());
         Warehouse warehouse = new Warehouse();
         warehouse.setName(request.getName().trim());
         warehouse.setCode(request.getCode().trim());
@@ -77,16 +83,17 @@ public class WarehouseServiceImpl implements WarehouseService {
     @Override
     @Transactional
     public WarehouseResponse updateWarehouse(UUID id, UpdateWarehouseRequest request) {
-        Warehouse warehouse = findOrThrow(id);
+        Warehouse warehouse = findForUpdate(id);
+        if (request.getStatus() == WarehouseStatus.INACTIVE && warehouse.getStatus() != WarehouseStatus.INACTIVE) {
+            requireUnusedPickupWarehouse(id);
+        }
+        updatePickupAddressAndCoordinates(warehouse, request);
 
         if (request.getName() != null) {
             warehouse.setName(request.getName().trim());
         }
         if (request.getLocation() != null) {
             warehouse.setLocation(request.getLocation());
-        }
-        if (request.getPickupAddress() != null) {
-            warehouse.setPickupAddress(normalizeOptional(request.getPickupAddress()));
         }
         if (request.getPickupShortAddress() != null) {
             warehouse.setPickupShortAddress(normalizeOptional(request.getPickupShortAddress()));
@@ -96,12 +103,6 @@ public class WarehouseServiceImpl implements WarehouseService {
         }
         if (request.getPickupContactPhone() != null) {
             warehouse.setPickupContactPhone(normalizeOptional(request.getPickupContactPhone()));
-        }
-        if (request.getPickupLat() != null) {
-            warehouse.setPickupLat(request.getPickupLat());
-        }
-        if (request.getPickupLng() != null) {
-            warehouse.setPickupLng(request.getPickupLng());
         }
         if (request.getStatus() != null) {
             warehouse.setStatus(request.getStatus());
@@ -115,7 +116,8 @@ public class WarehouseServiceImpl implements WarehouseService {
     @Override
     @Transactional
     public void deleteWarehouse(UUID id) {
-        Warehouse warehouse = findOrThrow(id);
+        Warehouse warehouse = findForUpdate(id);
+        requireUnusedPickupWarehouse(id);
         String actor = SecurityUtils.getCurrentUsernameOrSystem();
         warehouse.softDelete(actor);
         warehouseRepository.save(warehouse);
@@ -123,12 +125,16 @@ public class WarehouseServiceImpl implements WarehouseService {
     }
 
     @Override
-    @Transactional(readOnly = true)
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void lockActivePickupWarehouse(UUID id) {
+        requireActive(findForUpdate(id));
+    }
+
+    @Override
+    @Transactional(readOnly = true, noRollbackFor = AppException.class)
     public WarehousePickupLocation getPickupLocation(UUID id) {
         Warehouse warehouse = findOrThrow(id);
-        if (warehouse.getStatus() != WarehouseStatus.ACTIVE) {
-            throw new AppException(ErrorCode.VALIDATION_ERROR, "Pickup warehouse must be active");
-        }
+        requireActive(warehouse);
 
         String address = normalizeOptional(warehouse.getPickupAddress());
         String contactName = normalizeOptional(warehouse.getPickupContactName());
@@ -139,6 +145,7 @@ public class WarehouseServiceImpl implements WarehouseService {
                     "Pickup warehouse must include address, contact name, contact phone, latitude, and longitude");
         }
 
+        validatePickupCoordinates(warehouse.getPickupLat(), warehouse.getPickupLng());
         return new WarehousePickupLocation(
                 warehouse.getId(),
                 address,
@@ -155,14 +162,71 @@ public class WarehouseServiceImpl implements WarehouseService {
                 .orElseThrow(() -> new AppException(ErrorCode.WAREHOUSE_NOT_FOUND));
     }
 
+    private Warehouse findForUpdate(UUID id) {
+        return warehouseRepository.findByIdForUpdate(id)
+                .orElseThrow(() -> new AppException(ErrorCode.WAREHOUSE_NOT_FOUND));
+    }
+
+    private void requireActive(Warehouse warehouse) {
+        if (warehouse.getStatus() != WarehouseStatus.ACTIVE) {
+            throw new AppException(ErrorCode.VALIDATION_ERROR, "Pickup warehouse must be active");
+        }
+    }
+
+    private void requireUnusedPickupWarehouse(UUID id) {
+        List<String> carriers = pickupWarehouseUsage.findCarrierCodes(id);
+        if (!carriers.isEmpty()) {
+            throw new AppException(ErrorCode.CONFLICT,
+                    "Warehouse is the default pickup for " + String.join(", ", carriers)
+                            + ". Change or clear the pickup warehouse in those carrier integrations first.");
+        }
+    }
+
+    private void updatePickupAddressAndCoordinates(Warehouse warehouse, UpdateWarehouseRequest request) {
+        if (request.hasPickupLat() != request.hasPickupLng()) {
+            throw new AppException(ErrorCode.VALIDATION_ERROR, "Send pickupLat and pickupLng together");
+        }
+        BigDecimal latitude = request.getPickupLat();
+        BigDecimal longitude = request.getPickupLng();
+        validatePickupCoordinates(latitude, longitude);
+
+        String previousAddress = normalizeOptional(warehouse.getPickupAddress());
+        String address = request.hasPickupAddress() ? normalizeOptional(request.getPickupAddress()) : previousAddress;
+        boolean addressChanged = !Objects.equals(previousAddress, address);
+        if (request.isPickupCoordinatesVerified() && (address == null || latitude == null)) {
+            throw new AppException(ErrorCode.VALIDATION_ERROR,
+                    "Confirm pickup coordinates only with a pickup address and both coordinates");
+        }
+        if (request.hasPickupAddress()) {
+            warehouse.setPickupAddress(address);
+        }
+        if (addressChanged && !request.isPickupCoordinatesVerified()) {
+            warehouse.setPickupLat(null);
+            warehouse.setPickupLng(null);
+        } else if (request.hasPickupLat()) {
+            warehouse.setPickupLat(latitude);
+            warehouse.setPickupLng(longitude);
+        }
+    }
+
+    private void validatePickupCoordinates(BigDecimal latitude, BigDecimal longitude) {
+        if ((latitude == null) != (longitude == null)) {
+            throw new AppException(ErrorCode.VALIDATION_ERROR, "Pickup coordinates must both be set or both be null");
+        }
+        if (latitude != null && (latitude.abs().compareTo(BigDecimal.valueOf(90)) > 0
+                || longitude.abs().compareTo(BigDecimal.valueOf(180)) > 0)) {
+            throw new AppException(ErrorCode.VALIDATION_ERROR, "Pickup coordinates are out of range");
+        }
+    }
+
     private void applyPickupDetails(
             Warehouse warehouse,
             String address,
             String shortAddress,
             String contactName,
             String contactPhone,
-            java.math.BigDecimal latitude,
-            java.math.BigDecimal longitude) {
+            BigDecimal latitude,
+            BigDecimal longitude) {
         warehouse.setPickupAddress(normalizeOptional(address));
         warehouse.setPickupShortAddress(normalizeOptional(shortAddress));
         warehouse.setPickupContactName(normalizeOptional(contactName));

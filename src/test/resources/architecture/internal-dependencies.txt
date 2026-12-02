@@ -198,7 +198,6 @@ domains.shipment.service.impl.ShipmentBookingCoordinator -> domains.carrier.repo
 domains.shipment.service.impl.ShipmentBookingCoordinator -> domains.order.entity.Order
 domains.shipment.service.impl.ShipmentBookingCoordinator -> domains.order.repository.OrderRepository
 domains.shipment.service.impl.ShipmentBookingCoordinator$BookingLookup -> domains.carrier.entity.CarrierConfig
-domains.shipment.service.impl.ShipmentBookingCoordinator$PreparedBooking -> domains.carrier.entity.CarrierConfig
 domains.shipment.service.impl.ShipmentServiceImpl -> domains.carrier.entity.Carrier
 domains.shipment.service.impl.ShipmentServiceImpl -> domains.carrier.entity.CarrierConfig
 domains.shipment.service.impl.ShipmentServiceImpl -> domains.carrier.repository.CarrierConfigRepository
