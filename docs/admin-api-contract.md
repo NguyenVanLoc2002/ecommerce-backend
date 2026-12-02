@@ -2044,7 +2044,9 @@ Those legacy moderation endpoints exist in code but are not under `/api/v1/admin
 ### PATCH `/api/v1/admin/reviews/{id}/status`
 
 - Access: `STAFF`, `ADMIN`, `SUPER_ADMIN`
-- Description: approve or reject review
+- Description: approve or reject a pending review
+- Conflict: concurrent moderation can commit only one decision. A later attempt
+  returns `409 REVIEW_ALREADY_MODERATED` and can reload the saved result.
 - Request body:
   - `UpdateReviewStatusRequest`
 - Response:

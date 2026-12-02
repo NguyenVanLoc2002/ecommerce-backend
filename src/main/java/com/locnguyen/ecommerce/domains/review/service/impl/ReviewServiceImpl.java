@@ -193,7 +193,8 @@ public class ReviewServiceImpl implements ReviewService {
      */
     @Transactional
     public ReviewResponse moderateReview(UUID reviewId, ModerateReviewRequest request) {
-        Review review = findOrThrow(reviewId);
+        Review review = reviewRepository.findForModeration(reviewId)
+                .orElseThrow(() -> new AppException(ErrorCode.REVIEW_NOT_FOUND));
         String actor = SecurityUtils.getCurrentUsernameOrSystem();
 
         if (review.getStatus() != ReviewStatus.PENDING) {
@@ -217,26 +218,24 @@ public class ReviewServiceImpl implements ReviewService {
         String productName = review.getVariant().getProduct().getName();
 
         if (newStatus == ReviewStatus.APPROVED) {
-            notificationService.send(
+            notificationService.recordReviewModeration(
                     customer,
                     NotificationType.REVIEW_APPROVED,
                     "Review approved",
                     "Your review for \"" + productName + "\" has been approved and is now visible.",
-                    review.getId(),
-                    "REVIEW"
+                    review.getId()
             );
-            auditLogService.log(AuditAction.REVIEW_APPROVED, "REVIEW", String.valueOf(reviewId));
+            auditLogService.logInTransaction(AuditAction.REVIEW_APPROVED, "REVIEW", String.valueOf(reviewId), null);
         } else {
             String noteDetail = request.getAdminNote() != null ? " Reason: " + request.getAdminNote() : "";
-            notificationService.send(
+            notificationService.recordReviewModeration(
                     customer,
                     NotificationType.REVIEW_REJECTED,
                     "Review not published",
                     "Your review for \"" + productName + "\" could not be published." + noteDetail,
-                    review.getId(),
-                    "REVIEW"
+                    review.getId()
             );
-            auditLogService.log(AuditAction.REVIEW_REJECTED, "REVIEW", String.valueOf(reviewId),
+            auditLogService.logInTransaction(AuditAction.REVIEW_REJECTED, "REVIEW", String.valueOf(reviewId),
                     "adminNote=" + request.getAdminNote());
         }
 
