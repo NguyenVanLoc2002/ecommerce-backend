@@ -1,12 +1,12 @@
 package com.locnguyen.ecommerce.domains.inventory.repository;
 
+import com.locnguyen.ecommerce.domains.inventory.dto.StockCandidate;
 import com.locnguyen.ecommerce.domains.inventory.entity.Inventory;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Lock;
-import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -33,13 +33,13 @@ public interface InventoryRepository extends
     List<Inventory> findByVariantId(UUID variantId);
 
     /**
-     * Batch-load inventories for multiple variants in one query.
-     * Use this in order creation to avoid N+1 selects per cart item.
+     * Read warehouse candidates without loading managed inventory entities.
+     * Checkout later reads the selected pair under a write lock.
      */
     @Query("""
-            SELECT i
+            SELECT new com.locnguyen.ecommerce.domains.inventory.dto.StockCandidate(v.id, w.id, i.onHand - i.reserved)
             FROM Inventory i
-            JOIN FETCH i.warehouse w
+            JOIN i.warehouse w
             JOIN i.variant v
             JOIN v.product p
             WHERE v.id IN :variantIds
@@ -47,7 +47,7 @@ public interface InventoryRepository extends
               AND p.deleted = false
               AND w.deleted = false
             """)
-    List<Inventory> findByVariantIdIn(@Param("variantIds") List<UUID> variantIds);
+    List<StockCandidate> findStockCandidates(@Param("variantIds") List<UUID> variantIds);
 
     List<Inventory> findByWarehouseId(UUID warehouseId);
 
@@ -86,59 +86,6 @@ public interface InventoryRepository extends
             GROUP BY v.id
             """)
     List<VariantAvailability> sumAvailableByVariantIds(@Param("variantIds") List<UUID> variantIds);
-
-    /**
-     * Atomically increase on_hand (for IMPORT and RETURN operations).
-     *
-     * @return number of rows updated (0 or 1)
-     */
-    @Modifying
-    @Query("UPDATE Inventory i SET i.onHand = i.onHand + :quantity WHERE i.id = :id")
-    int increaseOnHand(@Param("id") UUID id, @Param("quantity") int quantity);
-
-    /**
-     * Atomically decrease on_hand (for EXPORT and COMPLETE ORDER operations).
-     * Prevents going below reserved count.
-     *
-     * @return number of rows updated (0 or 1)
-     */
-    @Modifying
-    @Query("UPDATE Inventory i SET i.onHand = i.onHand - :quantity " +
-            "WHERE i.id = :id AND i.onHand - :quantity >= i.reserved")
-    int decreaseOnHand(@Param("id") UUID id, @Param("quantity") int quantity);
-
-    /**
-     * Atomically increase reserved (for RESERVE/CHECKOUT operations).
-     * Prevents oversell by checking available >= quantity.
-     *
-     * @return number of rows updated (0 or 1)
-     */
-    @Modifying
-    @Query("UPDATE Inventory i SET i.reserved = i.reserved + :quantity " +
-            "WHERE i.id = :id AND (i.onHand - i.reserved) >= :quantity")
-    int increaseReserved(@Param("id") UUID id, @Param("quantity") int quantity);
-
-    /**
-     * Atomically decrease reserved (for RELEASE on cancel).
-     * Prevents reserved going below zero.
-     *
-     * @return number of rows updated (0 or 1)
-     */
-    @Modifying
-    @Query("UPDATE Inventory i SET i.reserved = i.reserved - :quantity " +
-            "WHERE i.id = :id AND i.reserved >= :quantity")
-    int decreaseReserved(@Param("id") UUID id, @Param("quantity") int quantity);
-
-    /**
-     * Atomically decrease both on_hand and reserved (for ORDER COMPLETE).
-     * Checks available >= quantity.
-     *
-     * @return number of rows updated (0 or 1)
-     */
-    @Modifying
-    @Query("UPDATE Inventory i SET i.onHand = i.onHand - :quantity, i.reserved = i.reserved - :quantity " +
-            "WHERE i.id = :id AND (i.onHand - i.reserved) >= :quantity AND i.reserved >= :quantity")
-    int decreaseOnHandAndReserved(@Param("id") UUID id, @Param("quantity") int quantity);
 
     /**
      * Pessimistic lock read for critical sections.
