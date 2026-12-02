@@ -19,6 +19,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
@@ -44,6 +45,20 @@ public class NotificationServiceImpl implements NotificationService {
         notification.setBody(message);
         notification.setReferenceId(returnId);
         notification.setReferenceType("RETURN");
+        notificationRepository.save(notification);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void recordReviewModeration(
+            Customer customer, NotificationType type, String title, String body, UUID reviewId) {
+        Notification notification = new Notification();
+        notification.setCustomer(customer);
+        notification.setType(type);
+        notification.setTitle(title);
+        notification.setBody(body);
+        notification.setReferenceId(reviewId);
+        notification.setReferenceType("REVIEW");
         notificationRepository.save(notification);
     }
 
