@@ -15,6 +15,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.math.BigDecimal;
@@ -94,6 +95,19 @@ class AhamoveConfigResolverTest {
         assertThat(resolved.apiKey()).isEqualTo("db-api-key");
         assertThat(resolved.phone()).isEqualTo("84338710667");
         assertThat(resolved.groupServiceId()).isEqualTo("BIKE");
+    }
+
+    @Test
+    void resolveForExistingShipmentAuthenticatesWithoutLoadingCurrentPickup() {
+        CarrierConfig config = new CarrierConfig();
+        config.setDefaultPickupWarehouseId(UUID.randomUUID());
+
+        AhamoveResolvedConfig resolved = resolver.resolveForExistingShipment(config);
+
+        assertThat(resolved.apiKey()).isEqualTo("env-api-key");
+        assertThat(resolved.webhookToken()).isEqualTo("env-webhook");
+        assertThat(resolved.pickupAddress()).isNull();
+        verifyNoInteractions(warehouseService);
     }
 
     @Test

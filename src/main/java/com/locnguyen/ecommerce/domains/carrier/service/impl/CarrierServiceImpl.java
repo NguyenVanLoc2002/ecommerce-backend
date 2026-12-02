@@ -232,6 +232,9 @@ public class CarrierServiceImpl implements CarrierService {
             config.setEnabled(request.getEnabled());
         }
 
+        if (request.getPickupWarehouseId() != null) {
+            warehouseService.lockActivePickupWarehouse(request.getPickupWarehouseId());
+        }
         applyTypedAhamoveSettings(config, request);
         ensureConnectionStatusDefault(config);
         validateAhamoveIntegration(config);

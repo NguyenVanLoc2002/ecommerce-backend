@@ -2,6 +2,7 @@ package com.locnguyen.ecommerce.domains.inventory.service;
 
 import com.locnguyen.ecommerce.common.exception.AppException;
 import com.locnguyen.ecommerce.common.exception.ErrorCode;
+import com.locnguyen.ecommerce.domains.inventory.dto.UpdateWarehouseRequest;
 import com.locnguyen.ecommerce.domains.inventory.entity.Warehouse;
 import com.locnguyen.ecommerce.domains.inventory.enums.WarehouseStatus;
 import com.locnguyen.ecommerce.domains.inventory.mapper.WarehouseMapper;
@@ -67,6 +68,24 @@ class WarehouseServiceTest {
                 .isInstanceOf(AppException.class)
                 .extracting(error -> ((AppException) error).getErrorCode())
                 .isEqualTo(ErrorCode.VALIDATION_ERROR);
+    }
+
+    @Test
+    void patchContactKeepsLegacyAddressAndCoordinatesWhenAddressWasOmitted() {
+        UUID warehouseId = UUID.randomUUID();
+        Warehouse warehouse = completeWarehouse(warehouseId);
+        warehouse.setPickupAddress(" 12 Nguyen Hue, District 1 ");
+        when(warehouseRepository.findByIdForUpdate(warehouseId)).thenReturn(Optional.of(warehouse));
+        when(warehouseRepository.save(warehouse)).thenReturn(warehouse);
+        UpdateWarehouseRequest request = new UpdateWarehouseRequest();
+        request.setPickupContactName("New contact");
+
+        warehouseService.updateWarehouse(warehouseId, request);
+
+        assertThat(warehouse.getPickupAddress()).isEqualTo(" 12 Nguyen Hue, District 1 ");
+        assertThat(warehouse.getPickupContactName()).isEqualTo("New contact");
+        assertThat(warehouse.getPickupLat()).isEqualByComparingTo("10.7765");
+        assertThat(warehouse.getPickupLng()).isEqualByComparingTo("106.7009");
     }
 
     private Warehouse completeWarehouse(UUID id) {

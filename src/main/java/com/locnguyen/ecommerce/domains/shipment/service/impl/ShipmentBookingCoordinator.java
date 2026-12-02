@@ -45,6 +45,7 @@ import java.security.NoSuchAlgorithmException;
 import java.time.LocalDateTime;
 import java.util.HexFormat;
 import java.util.UUID;
+import java.util.function.Supplier;
 
 @Service
 @RequiredArgsConstructor
@@ -133,6 +134,11 @@ public class ShipmentBookingCoordinator {
             }
         }
 
+        String idempotencyKey = provider != null && providerType != CarrierProviderType.MANUAL
+                ? UUID.randomUUID().toString() : null;
+        Supplier<ShippingOrderResult> booking = idempotencyKey != null
+                ? provider.prepareBooking(shipment, order, config, idempotencyKey) : null;
+
         shipment = shipmentRepository.saveAndFlush(shipment);
         if (carrierOverride) {
             auditLogService.logWithActor(AuditAction.SHIPMENT_CARRIER_OVERRIDDEN, "SHIPMENT",
@@ -149,10 +155,9 @@ public class ShipmentBookingCoordinator {
             ShipmentAuditAfterCommit.log(auditLogService, AuditAction.SHIPMENT_CREATED, shipment.getId(),
                     SecurityUtils.getCurrentUsernameOrSystem(), "source=MANUAL; status=PENDING");
 
-            return new PreparedBooking(shipment.getId(), null, null, null, null, shipment);
+            return new PreparedBooking(shipment.getId(), null, null, null, shipment);
         }
 
-        String idempotencyKey = UUID.randomUUID().toString();
         ShipmentBookingAttempt attempt = new ShipmentBookingAttempt();
         attempt.setShipment(shipment);
         attempt.setProviderType(providerType);
@@ -168,7 +173,7 @@ public class ShipmentBookingCoordinator {
         shipmentRepository.saveAndFlush(shipment);
         auditLogService.log(AuditAction.SHIPMENT_CREATED, "SHIPMENT", shipment.getId().toString(),
                 "Carrier booking attempt persisted before provider call; provider=" + providerType);
-        return new PreparedBooking(shipment.getId(), attempt.getId(), provider, config, idempotencyKey, shipment);
+        return new PreparedBooking(shipment.getId(), attempt.getId(), booking, idempotencyKey, shipment);
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -297,8 +302,8 @@ public class ShipmentBookingCoordinator {
         }
     }
 
-    public record PreparedBooking(UUID shipmentId, UUID attemptId, CarrierProvider provider,
-                                  CarrierConfig config, String idempotencyKey, Shipment shipment) {}
+    public record PreparedBooking(UUID shipmentId, UUID attemptId, Supplier<ShippingOrderResult> booking,
+                                  String idempotencyKey, Shipment shipment) {}
 
     public record BookingLookup(UUID attemptId, BookingAttemptStatus status, String idempotencyKey,
                                 String shipmentCode, CarrierProvider provider, CarrierConfig config,

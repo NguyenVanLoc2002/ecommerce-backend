@@ -1,11 +1,16 @@
 package com.locnguyen.ecommerce.domains.inventory.dto;
 
+import com.fasterxml.jackson.annotation.JsonSetter;
+import com.fasterxml.jackson.annotation.Nulls;
 import com.locnguyen.ecommerce.domains.inventory.enums.WarehouseStatus;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Size;
+import lombok.AccessLevel;
 import lombok.Data;
+import lombok.Getter;
+import lombok.Setter;
 
 import java.math.BigDecimal;
 
@@ -41,6 +46,51 @@ public class UpdateWarehouseRequest {
     @DecimalMax(value = "180.0")
     private BigDecimal pickupLng;
 
+    @Schema(description = "Set to true to confirm the supplied coordinates belong to the new pickup address")
+    private boolean pickupCoordinatesVerified;
+
+    @Getter(AccessLevel.NONE)
+    @Setter(AccessLevel.NONE)
+    private boolean pickupAddressPresent;
+
+    @Getter(AccessLevel.NONE)
+    @Setter(AccessLevel.NONE)
+    private boolean pickupLatPresent;
+
+    @Getter(AccessLevel.NONE)
+    @Setter(AccessLevel.NONE)
+    private boolean pickupLngPresent;
+
     @Schema(example = "ACTIVE", description = "ACTIVE or INACTIVE")
     private WarehouseStatus status;
+
+    @JsonSetter(value = "pickupAddress", nulls = Nulls.SET)
+    public void setPickupAddress(String pickupAddress) {
+        this.pickupAddress = pickupAddress;
+        pickupAddressPresent = true;
+    }
+
+    @JsonSetter(value = "pickupLat", nulls = Nulls.SET)
+    public void setPickupLat(BigDecimal pickupLat) {
+        this.pickupLat = pickupLat;
+        pickupLatPresent = true;
+    }
+
+    @JsonSetter(value = "pickupLng", nulls = Nulls.SET)
+    public void setPickupLng(BigDecimal pickupLng) {
+        this.pickupLng = pickupLng;
+        pickupLngPresent = true;
+    }
+
+    public boolean hasPickupAddress() {
+        return pickupAddressPresent;
+    }
+
+    public boolean hasPickupLat() {
+        return pickupLatPresent;
+    }
+
+    public boolean hasPickupLng() {
+        return pickupLngPresent;
+    }
 }

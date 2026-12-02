@@ -23,22 +23,27 @@ public class AhamoveConfigResolver {
     private final WarehouseService warehouseService;
 
     public AhamoveResolvedConfig resolve(CarrierConfig config) {
-        return resolve(config, true, true);
+        return resolve(config, true, true, true);
     }
 
     public AhamoveResolvedConfig resolveAllowDisabled(CarrierConfig config) {
-        return resolve(config, false, true);
+        return resolve(config, false, true, true);
     }
 
     public AhamoveResolvedConfig resolveExplicit(CarrierConfig config) {
-        return resolve(config, true, false);
+        return resolve(config, true, false, true);
     }
 
     public AhamoveResolvedConfig resolveAllowDisabledExplicit(CarrierConfig config) {
-        return resolve(config, false, false);
+        return resolve(config, false, false, true);
     }
 
-    private AhamoveResolvedConfig resolve(CarrierConfig config, boolean requireEnabled, boolean allowPropertyFallback) {
+    public AhamoveResolvedConfig resolveForExistingShipment(CarrierConfig config) {
+        return resolve(config, true, true, false);
+    }
+
+    private AhamoveResolvedConfig resolve(
+            CarrierConfig config, boolean requireEnabled, boolean allowPropertyFallback, boolean requirePickup) {
         if (config == null) {
             throw new AppException(ErrorCode.CARRIER_CONFIG_MISSING,
                     "AhaMove carrier config is missing");
@@ -49,7 +54,7 @@ public class AhamoveConfigResolver {
         }
 
         AhamoveConfigData data = parseConfigData(config.getConfigJson());
-        WarehousePickupLocation pickupLocation = resolvePickupLocation(config);
+        WarehousePickupLocation pickupLocation = requirePickup ? resolvePickupLocation(config) : null;
         String baseUrl = firstNonBlank(config.getBaseUrl(), properties.getBaseUrl());
         String apiKey = allowPropertyFallback
                 ? firstNonBlank(decrypt(config.getApiKeyEnc()), properties.getApiKey())
@@ -97,7 +102,7 @@ public class AhamoveConfigResolver {
             throw new AppException(ErrorCode.CARRIER_CONFIG_MISSING,
                     "AhaMove phone is not configured");
         }
-        if (isBlank(pickupAddress)) {
+        if (requirePickup && isBlank(pickupAddress)) {
             throw new AppException(ErrorCode.CARRIER_CONFIG_MISSING,
                     "AhaMove pickupAddress must be configured in carrier configJson");
         }
@@ -108,7 +113,7 @@ public class AhamoveConfigResolver {
                 phone.trim(),
                 brandName != null ? brandName.trim() : null,
                 trimToNull(webhookToken),
-                pickupAddress.trim(),
+                trimToNull(pickupAddress),
                 trimToNull(pickupShortAddress),
                 pickupName != null ? pickupName.trim() : null,
                 pickupPhone != null ? pickupPhone.trim() : null,

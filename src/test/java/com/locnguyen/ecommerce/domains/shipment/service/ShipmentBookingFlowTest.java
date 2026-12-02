@@ -132,7 +132,8 @@ class ShipmentBookingFlowTest {
     @Test
     void createShipment_whenProviderConfirms_persistsSuccessfulAttempt() {
         var prepared = new ShipmentBookingCoordinator.PreparedBooking(
-                shipmentId, attemptId, provider, config, idempotencyKey, shipment);
+                shipmentId, attemptId, () -> provider.createShipment(shipment, order, config, idempotencyKey),
+                idempotencyKey, shipment);
         var booking = ShippingOrderResult.builder().carrierShipmentId("provider-1").build();
         when(bookingCoordinator.prepare(request)).thenReturn(prepared);
         when(bookingCoordinator.getShipmentResponse(shipmentId)).thenReturn(response);
@@ -148,7 +149,8 @@ class ShipmentBookingFlowTest {
     @Test
     void createShipment_whenProviderTimesOut_keepsUnknownAttemptInsteadOfReportingFailure() {
         var prepared = new ShipmentBookingCoordinator.PreparedBooking(
-                shipmentId, attemptId, provider, config, idempotencyKey, shipment);
+                shipmentId, attemptId, () -> provider.createShipment(shipment, order, config, idempotencyKey),
+                idempotencyKey, shipment);
         when(bookingCoordinator.prepare(request)).thenReturn(prepared);
         when(bookingCoordinator.getShipmentResponse(shipmentId)).thenReturn(response);
         when(provider.createShipment(shipment, order, config, idempotencyKey))
@@ -164,7 +166,8 @@ class ShipmentBookingFlowTest {
     @Test
     void createShipment_whenLocalResultPersistenceFails_marksAttemptUnknown() {
         var prepared = new ShipmentBookingCoordinator.PreparedBooking(
-                shipmentId, attemptId, provider, config, idempotencyKey, shipment);
+                shipmentId, attemptId, () -> provider.createShipment(shipment, order, config, idempotencyKey),
+                idempotencyKey, shipment);
         var booking = ShippingOrderResult.builder().carrierShipmentId("provider-2").build();
         when(bookingCoordinator.prepare(request)).thenReturn(prepared);
         when(bookingCoordinator.getShipmentResponse(shipmentId)).thenReturn(response);
@@ -180,7 +183,7 @@ class ShipmentBookingFlowTest {
     @Test
     void createShipment_forInternalManualCarrier_doesNotCallProvider() {
         when(bookingCoordinator.prepare(request)).thenReturn(
-                new ShipmentBookingCoordinator.PreparedBooking(shipmentId, null, null, null, null, shipment));
+                new ShipmentBookingCoordinator.PreparedBooking(shipmentId, null, null, null, shipment));
         when(bookingCoordinator.getShipmentResponse(shipmentId)).thenReturn(response);
 
         service.createShipment(request);
