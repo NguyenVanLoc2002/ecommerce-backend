@@ -32,10 +32,10 @@ import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
-import java.util.stream.Collectors;
-
 import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.Collectors;
+
 @Slf4j
 @Service
 @RequiredArgsConstructor
@@ -90,6 +90,12 @@ public class InventoryServiceImpl implements InventoryService {
         return inventoryMapper.toResponse(inventory);
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    public List<StockCandidate> findStockCandidates(List<UUID> variantIds) {
+        return inventoryRepository.findStockCandidates(variantIds);
+    }
+
     @Transactional(readOnly = true)
     public PagedResponse<StockMovementResponse> getStockMovements(StockFilter filter, Pageable pageable) {
         Page<StockMovement> page = stockMovementRepository.filter(
@@ -107,30 +113,10 @@ public class InventoryServiceImpl implements InventoryService {
     @Transactional
     public StockMovementResponse importStock(UUID variantId, UUID warehouseId, int quantity, String note) {
         validateVariant(variantId);
-        warehouseService.findOrThrow(warehouseId);
+        Warehouse warehouse = warehouseService.findOrThrow(warehouseId);
 
-        Inventory inventory = getOrCreateInventory(variantId, warehouseId);
-        String actor = SecurityUtils.getCurrentUsernameOrSystem();
-
-        int beforeOnHand = inventory.getOnHand();
-        int beforeReserved = inventory.getReserved();
-        int beforeAvailable = beforeOnHand - beforeReserved;
-
-        inventoryRepository.increaseOnHand(inventory.getId(), quantity);
-        inventoryRepository.flush();
-
-        // Re-read after update for accurate after-values
-        Inventory updated = inventoryRepository.findById(inventory.getId()).orElseThrow();
-        StockMovement movement = recordMovement(
-                inventory, StockMovementType.IMPORT, quantity,
-                beforeOnHand, beforeReserved, beforeAvailable,
-                updated.getOnHand(), updated.getReserved(), updated.getAvailable(),
-                note, actor
-        );
-
-        log.info("Stock imported: variantId={} warehouseId={} qty={} by={}",
-                variantId, warehouseId, quantity, actor);
-        return inventoryMapper.toResponse(movement);
+        Inventory inventory = getOrCreateInventory(variantId, warehouse);
+        return changeOnHand(inventory, StockMovementType.IMPORT, quantity, note, null, null);
     }
 
     /**
@@ -141,32 +127,8 @@ public class InventoryServiceImpl implements InventoryService {
         validateVariant(variantId);
         warehouseService.findOrThrow(warehouseId);
 
-        Inventory inventory = inventoryRepository.findByVariantIdAndWarehouseId(variantId, warehouseId)
-                .orElseThrow(() -> new AppException(ErrorCode.INVENTORY_NOT_FOUND));
-        String actor = SecurityUtils.getCurrentUsernameOrSystem();
-
-        int beforeOnHand = inventory.getOnHand();
-        int beforeReserved = inventory.getReserved();
-        int beforeAvailable = beforeOnHand - beforeReserved;
-
-        int updated = inventoryRepository.decreaseOnHand(inventory.getId(), quantity);
-        if (updated == 0) {
-            throw new AppException(ErrorCode.INVENTORY_NOT_ENOUGH,
-                    "Cannot export: would leave on_hand below reserved count");
-        }
-        inventoryRepository.flush();
-
-        Inventory refreshed = inventoryRepository.findById(inventory.getId()).orElseThrow();
-        StockMovement movement = recordMovement(
-                inventory, StockMovementType.EXPORT, quantity,
-                beforeOnHand, beforeReserved, beforeAvailable,
-                refreshed.getOnHand(), refreshed.getReserved(), refreshed.getAvailable(),
-                note, actor
-        );
-
-        log.info("Stock exported: variantId={} warehouseId={} qty={} by={}",
-                variantId, warehouseId, quantity, actor);
-        return inventoryMapper.toResponse(movement);
+        Inventory inventory = lockInventory(variantId, warehouseId);
+        return changeOnHand(inventory, StockMovementType.EXPORT, quantity, note, null, null);
     }
 
     /**
@@ -174,34 +136,21 @@ public class InventoryServiceImpl implements InventoryService {
      */
     @Transactional
     public StockMovementResponse adjustStock(AdjustStockRequest request) {
+        StockMovementType type = request.getMovementType();
+        int quantity = request.getQuantity();
+        if (quantity == 0 || (type != StockMovementType.ADJUST && quantity < 0)) {
+            throw new AppException(ErrorCode.VALIDATION_ERROR,
+                    "ADJUST requires a nonzero quantity; IMPORT, EXPORT and RETURN require a positive quantity");
+        }
+        if (type == StockMovementType.RESERVE || type == StockMovementType.RELEASE) {
+            throw new AppException(ErrorCode.VALIDATION_ERROR,
+                    "Adjustment movement type must be ADJUST, IMPORT, EXPORT or RETURN");
+        }
+
         validateVariant(request.getVariantId());
         warehouseService.findOrThrow(request.getWarehouseId());
-
-        StockMovementType type = request.getMovementType();
-
-        Inventory inventory = inventoryRepository
-                .findByVariantIdAndWarehouseId(request.getVariantId(), request.getWarehouseId())
-                .orElseThrow(() -> new AppException(ErrorCode.INVENTORY_NOT_FOUND));
-        String actor = SecurityUtils.getCurrentUsernameOrSystem();
-
-        int beforeOnHand = inventory.getOnHand();
-        int beforeReserved = inventory.getReserved();
-        int beforeAvailable = beforeOnHand - beforeReserved;
-
-        applyAdjustment(inventory, type, request.getQuantity());
-        inventoryRepository.flush();
-
-        Inventory refreshed = inventoryRepository.findById(inventory.getId()).orElseThrow();
-        StockMovement movement = recordMovement(
-                inventory, type, request.getQuantity(),
-                beforeOnHand, beforeReserved, beforeAvailable,
-                refreshed.getOnHand(), refreshed.getReserved(), refreshed.getAvailable(),
-                request.getNote(), actor
-        );
-
-        log.info("Stock adjusted: variantId={} warehouseId={} type={} qty={} by={}",
-                request.getVariantId(), request.getWarehouseId(), type, request.getQuantity(), actor);
-        return inventoryMapper.toResponse(movement);
+        Inventory inventory = lockInventory(request.getVariantId(), request.getWarehouseId());
+        return changeOnHand(inventory, type, quantity, request.getNote(), null, null);
     }
 
     /**
@@ -209,29 +158,13 @@ public class InventoryServiceImpl implements InventoryService {
      */
     @Transactional
     public StockMovementResponse returnStock(UUID variantId, UUID warehouseId, int quantity,
-                                              String referenceType, String referenceId) {
+                                             String referenceType, String referenceId) {
         validateVariant(variantId);
         warehouseService.findOrThrow(warehouseId);
 
-        Inventory inventory = inventoryRepository.findByVariantIdAndWarehouseIdWithLock(variantId, warehouseId)
-                .orElseThrow(() -> new AppException(ErrorCode.INVENTORY_NOT_FOUND));
-        String actor = SecurityUtils.getCurrentUsernameOrSystem();
-
-        int beforeOnHand = inventory.getOnHand();
-        int beforeReserved = inventory.getReserved();
-        int beforeAvailable = beforeOnHand - beforeReserved;
-
-        inventory.setOnHand(Math.addExact(beforeOnHand, quantity));
-        StockMovement movement = recordMovement(
-                inventory, StockMovementType.RETURN, quantity,
-                beforeOnHand, beforeReserved, beforeAvailable,
-                inventory.getOnHand(), inventory.getReserved(), inventory.getAvailable(),
-                "Returned stock", actor, referenceType, referenceId
-        );
-
-        log.info("Stock returned: variantId={} warehouseId={} qty={} ref={}:{} by={}",
-                variantId, warehouseId, quantity, referenceType, referenceId, actor);
-        return inventoryMapper.toResponse(movement);
+        Inventory inventory = lockInventory(variantId, warehouseId);
+        return changeOnHand(inventory, StockMovementType.RETURN, quantity,
+                "Returned stock", referenceType, referenceId);
     }
 
     // ─── Reservation operations ──────────────────────────────────────────────
@@ -282,35 +215,19 @@ public class InventoryServiceImpl implements InventoryService {
         validateVariant(request.getVariantId());
         Warehouse warehouse = warehouseService.findOrThrow(request.getWarehouseId());
 
-        Inventory inventory = inventoryRepository
-                .findByVariantIdAndWarehouseIdWithLock(request.getVariantId(), request.getWarehouseId())
-                .orElseThrow(() -> new AppException(ErrorCode.INVENTORY_NOT_FOUND));
-
-        int available = inventory.getOnHand() - inventory.getReserved();
-        if (available < request.getQuantity()) {
+        Inventory inventory = lockInventory(request.getVariantId(), request.getWarehouseId());
+        int quantity = request.getQuantity();
+        int available = inventory.getAvailable();
+        if (available < quantity) {
             throw new AppException(ErrorCode.INVENTORY_NOT_ENOUGH,
-                    "Available stock is " + available + ", requested " + request.getQuantity());
+                    "Available stock is " + available + ", requested " + quantity);
         }
 
-        String actor = SecurityUtils.getCurrentUsernameOrSystem();
-        int beforeOnHand = inventory.getOnHand();
-        int beforeReserved = inventory.getReserved();
-        int beforeAvailable = beforeOnHand - beforeReserved;
-
-        int updated = inventoryRepository.increaseReserved(inventory.getId(), request.getQuantity());
-        if (updated == 0) {
-            throw new AppException(ErrorCode.STOCK_RESERVATION_FAILED);
-        }
-        inventoryRepository.flush();
-
-        Inventory refreshed = inventoryRepository.findById(inventory.getId()).orElseThrow();
-        recordMovement(
-                inventory, StockMovementType.RESERVE, request.getQuantity(),
-                beforeOnHand, beforeReserved, beforeAvailable,
-                refreshed.getOnHand(), refreshed.getReserved(), refreshed.getAvailable(),
+        StockBalance before = StockBalance.of(inventory);
+        inventory.setReserved(before.reserved() + quantity);
+        recordMovement(inventory, StockMovementType.RESERVE, quantity, before,
                 "Reserved for " + request.getReferenceType() + ":" + request.getReferenceId(),
-                actor, request.getReferenceType(), request.getReferenceId()
-        );
+                request.getReferenceType(), request.getReferenceId());
 
         InventoryReservation reservation = new InventoryReservation();
         reservation.setVariant(inventory.getVariant());
@@ -323,7 +240,7 @@ public class InventoryServiceImpl implements InventoryService {
 
         log.info("Stock reserved: variantId={} warehouseId={} qty={} ref={}:{} by={}",
                 request.getVariantId(), request.getWarehouseId(), request.getQuantity(),
-                request.getReferenceType(), request.getReferenceId(), actor);
+                request.getReferenceType(), request.getReferenceId(), SecurityUtils.getCurrentUsernameOrSystem());
         return reservation;
     }
 
@@ -339,41 +256,8 @@ public class InventoryServiceImpl implements InventoryService {
             return;
         }
 
-        String actor = SecurityUtils.getCurrentUsernameOrSystem();
-
         for (InventoryReservation reservation : reservations) {
-            Inventory inventory = inventoryRepository
-                    .findByVariantIdAndWarehouseIdWithLock(
-                            reservation.getVariant().getId(),
-                            reservation.getWarehouse().getId())
-                    .orElseThrow(() -> new AppException(ErrorCode.INVENTORY_NOT_FOUND));
-
-            int beforeOnHand = inventory.getOnHand();
-            int beforeReserved = inventory.getReserved();
-            int beforeAvailable = beforeOnHand - beforeReserved;
-
-            int updated = inventoryRepository.decreaseReserved(inventory.getId(), reservation.getQuantity());
-            if (updated == 0) {
-                throw new AppException(ErrorCode.STOCK_RESERVATION_FAILED,
-                        "Failed to release reservation " + reservation.getId());
-            }
-            inventoryRepository.flush();
-
-            Inventory refreshed = inventoryRepository.findById(inventory.getId()).orElseThrow();
-            recordMovement(
-                    inventory, StockMovementType.RELEASE, reservation.getQuantity(),
-                    beforeOnHand, beforeReserved, beforeAvailable,
-                    refreshed.getOnHand(), refreshed.getReserved(), refreshed.getAvailable(),
-                    "Released from " + referenceType + ":" + referenceId,
-                    actor, referenceType, referenceId
-            );
-
-            reservation.setStatus(ReservationStatus.RELEASED);
-            reservationRepository.save(reservation);
-
-            log.info("Stock released: variantId={} qty={} ref={}:{} by={}",
-                    reservation.getVariant().getId(), reservation.getQuantity(),
-                    referenceType, referenceId, actor);
+            releaseReservation(reservation, referenceType, referenceId);
         }
     }
 
@@ -393,37 +277,7 @@ public class InventoryServiceImpl implements InventoryService {
             return;
         }
 
-        String actor = SecurityUtils.getCurrentUsernameOrSystem();
-        Inventory inventory = inventoryRepository
-                .findByVariantIdAndWarehouseIdWithLock(
-                        variantId, reservation.getWarehouse().getId())
-                .orElseThrow(() -> new AppException(ErrorCode.INVENTORY_NOT_FOUND));
-
-        int beforeOnHand = inventory.getOnHand();
-        int beforeReserved = inventory.getReserved();
-        int beforeAvailable = beforeOnHand - beforeReserved;
-
-        int updated = inventoryRepository.decreaseReserved(inventory.getId(), reservation.getQuantity());
-        if (updated == 0) {
-            throw new AppException(ErrorCode.STOCK_RESERVATION_FAILED,
-                    "Failed to release reserved stock for variant " + variantId);
-        }
-        inventoryRepository.flush();
-
-        Inventory refreshed = inventoryRepository.findById(inventory.getId()).orElseThrow();
-        recordMovement(
-                inventory, StockMovementType.RELEASE, reservation.getQuantity(),
-                beforeOnHand, beforeReserved, beforeAvailable,
-                refreshed.getOnHand(), refreshed.getReserved(), refreshed.getAvailable(),
-                "Released from " + referenceType + ":" + referenceId,
-                actor, referenceType, referenceId
-        );
-
-        reservation.setStatus(ReservationStatus.RELEASED);
-        reservationRepository.save(reservation);
-
-        log.info("Stock released: variantId={} qty={} ref={}:{} by={}",
-                variantId, reservation.getQuantity(), referenceType, referenceId, actor);
+        releaseReservation(reservation, referenceType, referenceId);
     }
 
     /**
@@ -442,32 +296,18 @@ public class InventoryServiceImpl implements InventoryService {
         String actor = SecurityUtils.getCurrentUsernameOrSystem();
 
         for (InventoryReservation reservation : reservations) {
-            Inventory inventory = inventoryRepository
-                    .findByVariantIdAndWarehouseIdWithLock(
-                            reservation.getVariant().getId(),
-                            reservation.getWarehouse().getId())
-                    .orElseThrow(() -> new AppException(ErrorCode.INVENTORY_NOT_FOUND));
-
-            int beforeOnHand = inventory.getOnHand();
-            int beforeReserved = inventory.getReserved();
-            int beforeAvailable = beforeOnHand - beforeReserved;
-
-            int updated = inventoryRepository.decreaseOnHandAndReserved(
-                    inventory.getId(), reservation.getQuantity());
-            if (updated == 0) {
+            Inventory inventory = lockInventory(reservation.getVariant().getId(), reservation.getWarehouse().getId());
+            StockBalance before = StockBalance.of(inventory);
+            int quantity = reservation.getQuantity();
+            if (before.reserved() < quantity || before.onHand() < before.reserved()) {
                 throw new AppException(ErrorCode.STOCK_RESERVATION_FAILED,
                         "Failed to complete reservation " + reservation.getId());
             }
-            inventoryRepository.flush();
 
-            Inventory refreshed = inventoryRepository.findById(inventory.getId()).orElseThrow();
-            recordMovement(
-                    inventory, StockMovementType.EXPORT, reservation.getQuantity(),
-                    beforeOnHand, beforeReserved, beforeAvailable,
-                    refreshed.getOnHand(), refreshed.getReserved(), refreshed.getAvailable(),
-                    "Order completed " + referenceType + ":" + referenceId,
-                    actor, referenceType, referenceId
-            );
+            inventory.setOnHand(before.onHand() - quantity);
+            inventory.setReserved(before.reserved() - quantity);
+            recordMovement(inventory, StockMovementType.EXPORT, quantity, before,
+                    "Order completed " + referenceType + ":" + referenceId, referenceType, referenceId);
 
             reservation.setStatus(ReservationStatus.RELEASED);
             reservationRepository.save(reservation);
@@ -560,10 +400,9 @@ public class InventoryServiceImpl implements InventoryService {
         }
     }
 
-    private Inventory getOrCreateInventory(UUID variantId, UUID warehouseId) {
-        return inventoryRepository.findByVariantIdAndWarehouseId(variantId, warehouseId)
+    private Inventory getOrCreateInventory(UUID variantId, Warehouse warehouse) {
+        return inventoryRepository.findByVariantIdAndWarehouseIdWithLock(variantId, warehouse.getId())
                 .orElseGet(() -> {
-                    Warehouse warehouse = warehouseService.findOrThrow(warehouseId);
                     ProductVariant variant = productVariantRepository.findByIdAndDeletedFalse(variantId)
                             .orElseThrow(() -> new AppException(ErrorCode.PRODUCT_VARIANT_NOT_FOUND));
 
@@ -574,59 +413,57 @@ public class InventoryServiceImpl implements InventoryService {
                 });
     }
 
-    private void applyAdjustment(Inventory inventory, StockMovementType type, int quantity) {
-        switch (type) {
-            case IMPORT, RETURN -> inventoryRepository.increaseOnHand(inventory.getId(), quantity);
-            case EXPORT -> {
-                int updated = inventoryRepository.decreaseOnHand(inventory.getId(), quantity);
-                if (updated == 0) {
-                    throw new AppException(ErrorCode.INVENTORY_NOT_ENOUGH,
-                            "Cannot adjust: would leave on_hand below reserved count");
-                }
-            }
-            case ADJUST -> {
-                // Positive quantity: increase on_hand. Negative: decrease on_hand (admin correction).
-                if (quantity >= 0) {
-                    inventoryRepository.increaseOnHand(inventory.getId(), quantity);
-                } else {
-                    int updated = inventoryRepository.decreaseOnHand(inventory.getId(), -quantity);
-                    if (updated == 0) {
-                        throw new AppException(ErrorCode.INVENTORY_NOT_ENOUGH,
-                                "Cannot adjust: would leave on_hand below reserved count");
-                    }
-                }
-            }
-            case RESERVE -> {
-                int updated = inventoryRepository.increaseReserved(inventory.getId(), quantity);
-                if (updated == 0) {
-                    throw new AppException(ErrorCode.STOCK_RESERVATION_FAILED);
-                }
-            }
-            case RELEASE -> {
-                int updated = inventoryRepository.decreaseReserved(inventory.getId(), quantity);
-                if (updated == 0) {
-                    throw new AppException(ErrorCode.INVENTORY_NOT_ENOUGH,
-                            "Cannot release more than reserved count");
-                }
-            }
+    private void releaseReservation(InventoryReservation reservation, String referenceType, String referenceId) {
+        UUID variantId = reservation.getVariant().getId();
+        Inventory inventory = lockInventory(variantId, reservation.getWarehouse().getId());
+        StockBalance before = StockBalance.of(inventory);
+        int quantity = reservation.getQuantity();
+        if (before.reserved() < quantity) {
+            throw new AppException(ErrorCode.STOCK_RESERVATION_FAILED,
+                    "Failed to release reservation " + reservation.getId());
         }
+
+        inventory.setReserved(before.reserved() - quantity);
+        recordMovement(inventory, StockMovementType.RELEASE, quantity, before,
+                "Released from " + referenceType + ":" + referenceId, referenceType, referenceId);
+        reservation.setStatus(ReservationStatus.RELEASED);
+        reservationRepository.save(reservation);
+
+        log.info("Stock released: variantId={} qty={} ref={}:{} by={}",
+                variantId, quantity, referenceType, referenceId, SecurityUtils.getCurrentUsernameOrSystem());
+    }
+
+    private Inventory lockInventory(UUID variantId, UUID warehouseId) {
+        return inventoryRepository.findByVariantIdAndWarehouseIdWithLock(variantId, warehouseId)
+                .orElseThrow(() -> new AppException(ErrorCode.INVENTORY_NOT_FOUND));
+    }
+
+    private StockMovementResponse changeOnHand(Inventory inventory, StockMovementType type, int quantity,
+                                              String note, String referenceType, String referenceId) {
+        StockBalance before = StockBalance.of(inventory);
+        long delta = type == StockMovementType.EXPORT ? -(long) quantity : quantity;
+        long afterOnHand = before.onHand() + delta;
+        if (afterOnHand < before.reserved()) {
+            throw new AppException(ErrorCode.INVENTORY_NOT_ENOUGH,
+                    "Cannot adjust: would leave on_hand below reserved count");
+        }
+        if (afterOnHand > Integer.MAX_VALUE) {
+            throw new AppException(ErrorCode.VALIDATION_ERROR, "Resulting on_hand exceeds the supported maximum");
+        }
+
+        inventory.setOnHand((int) afterOnHand);
+        StockMovement movement = recordMovement(inventory, type, quantity, before, note, referenceType, referenceId);
+        log.info("Stock changed: variantId={} warehouseId={} type={} qty={} by={}",
+                inventory.getVariant().getId(), inventory.getWarehouse().getId(), type, quantity,
+                SecurityUtils.getCurrentUsernameOrSystem());
+        return inventoryMapper.toResponse(movement);
     }
 
     private StockMovement recordMovement(Inventory inventory, StockMovementType type, int quantity,
-                                          int beforeOnHand, int beforeReserved, int beforeAvailable,
-                                          int afterOnHand, int afterReserved, int afterAvailable,
-                                          String note, String createdBy) {
-        return recordMovement(inventory, type, quantity,
-                beforeOnHand, beforeReserved, beforeAvailable,
-                afterOnHand, afterReserved, afterAvailable,
-                note, createdBy, null, null);
-    }
+                                         StockBalance before, String note, String referenceType, String referenceId) {
+        // Flush each stock change so the version advances even when a later change offsets it.
+        inventoryRepository.flush();
 
-    private StockMovement recordMovement(Inventory inventory, StockMovementType type, int quantity,
-                                          int beforeOnHand, int beforeReserved, int beforeAvailable,
-                                          int afterOnHand, int afterReserved, int afterAvailable,
-                                          String note, String createdBy,
-                                          String referenceType, String referenceId) {
         StockMovement movement = new StockMovement();
         movement.setVariant(inventory.getVariant());
         movement.setWarehouse(inventory.getWarehouse());
@@ -635,13 +472,18 @@ public class InventoryServiceImpl implements InventoryService {
         movement.setReferenceType(referenceType);
         movement.setReferenceId(referenceId);
         movement.setNote(note);
-        movement.setBeforeOnHand(beforeOnHand);
-        movement.setBeforeReserved(beforeReserved);
-        movement.setBeforeAvailable(beforeAvailable);
-        movement.setAfterOnHand(afterOnHand);
-        movement.setAfterReserved(afterReserved);
-        movement.setAfterAvailable(afterAvailable);
+        movement.setBeforeOnHand(before.onHand());
+        movement.setBeforeReserved(before.reserved());
+        movement.setBeforeAvailable(before.onHand() - before.reserved());
+        movement.setAfterOnHand(inventory.getOnHand());
+        movement.setAfterReserved(inventory.getReserved());
+        movement.setAfterAvailable(inventory.getAvailable());
         return stockMovementRepository.save(movement);
     }
 
+    private record StockBalance(int onHand, int reserved) {
+        private static StockBalance of(Inventory inventory) {
+            return new StockBalance(inventory.getOnHand(), inventory.getReserved());
+        }
+    }
 }

@@ -3,7 +3,6 @@ package com.locnguyen.ecommerce.domains.inventory.dto;
 import com.locnguyen.ecommerce.domains.inventory.enums.StockMovementType;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
-import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 import lombok.Data;
 
@@ -21,12 +20,12 @@ public class AdjustStockRequest {
     private UUID warehouseId;
 
     @NotNull(message = "Quantity is required")
-    @Positive(message = "Quantity must be positive")
-    @Schema(example = "50", requiredMode = Schema.RequiredMode.REQUIRED)
+    @Schema(example = "-2", description = "Nonzero signed delta for ADJUST; positive quantity otherwise",
+            requiredMode = Schema.RequiredMode.REQUIRED)
     private Integer quantity;
 
     @NotNull(message = "Movement type is required")
-    @Schema(example = "IMPORT", description = "IMPORT, EXPORT, ADJUSTMENT, RETURN",
+    @Schema(example = "IMPORT", allowableValues = {"ADJUST", "IMPORT", "EXPORT", "RETURN"},
             requiredMode = Schema.RequiredMode.REQUIRED)
     private StockMovementType movementType;
 

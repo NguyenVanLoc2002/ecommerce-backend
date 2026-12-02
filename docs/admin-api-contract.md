@@ -802,12 +802,12 @@ Order detail may include the optional checkout delivery estimate captured at ord
   - `variantId`, `variantName`, `sku`
   - `warehouseId`, `warehouseName`
   - `onHand`, `reserved`, `available`
-  - `updatedAt`
+  - `updatedAt`, `version`
 - `InventoryResponse` (used by variant, warehouse and detail endpoints)
   - `id`, `variantId`, `variantName`, `sku`
   - `warehouseId`, `warehouseName`
   - `onHand`, `reserved`, `available`
-  - `updatedAt`
+  - `updatedAt`, `version`
 - `StockFilter`
   - `variantId`
   - `warehouseId`
@@ -823,8 +823,8 @@ Order detail may include the optional checkout delivery estimate captured at ord
 - `AdjustStockRequest`
   - `variantId`: required
   - `warehouseId`: required
-  - `quantity`: required, positive
-  - `movementType`: required
+  - `quantity`: required, integer with a sign determined by `movementType`
+  - `movementType`: required, one of `ADJUST`, `IMPORT`, `EXPORT`, `RETURN`
   - `note`: optional, max 500
 - `ReserveStockRequest`
   - `variantId`: required
@@ -882,12 +882,36 @@ Order detail may include the optional checkout delivery estimate captured at ord
 
 ### POST `/api/v1/admin/inventories/adjust`
 
-- Access: `ADMIN`, `SUPER_ADMIN`
-- Description: adjust/import/export/return stock
-- Request body:
-  - `AdjustStockRequest`
-- Response:
-  - `ApiResponse<StockMovementResponse>`
+Requires `ADMIN` or `SUPER_ADMIN`. The variant and warehouse must already have an inventory row. Send the UUIDs, the movement type, an integer quantity, and an optional note of up to 500 characters.
+
+```json
+{
+  "variantId": "ab5ea33c-bc9e-4ea1-a4f4-ed46ce6a84f7",
+  "warehouseId": "5216697a-a03f-4632-acea-5a7dd1f96141",
+  "movementType": "ADJUST",
+  "quantity": -2,
+  "note": "Physical recount"
+}
+```
+
+| Movement type | Request and movement quantity | Effect on `onHand` |
+| --- | --- | --- |
+| `ADJUST` | Signed, nonzero delta | Adds the delta |
+| `IMPORT` | Positive | Increases by quantity |
+| `EXPORT` | Positive | Decreases by quantity |
+| `RETURN` | Positive | Increases by quantity |
+
+HTTP 200 returns `ApiResponse<StockMovementResponse>` with the before and after values of `onHand`, `reserved`, and `available`. Manual adjustments keep `reserved` constant and may reduce `onHand` to exactly `reserved`. To hold or release stock, use the reservation endpoints.
+
+| HTTP | Error |
+| --- | --- |
+| 400 | `BAD_REQUEST` for malformed payloads or unknown enum values, including `ADJUSTMENT` |
+| 401 / 403 | Authentication required or role lacks write access |
+| 404 | `PRODUCT_VARIANT_NOT_FOUND`, `WAREHOUSE_NOT_FOUND` or `INVENTORY_NOT_FOUND` |
+| 409 | `CONCURRENT_MODIFICATION` for optimistic lock conflicts or `CONFLICT` for a database constraint conflict |
+| 422 | `VALIDATION_ERROR` for invalid quantity, unsupported movement type, overflow, or DTO validation failure. `INVENTORY_NOT_ENOUGH` if the resulting on-hand stock would fall below reserved stock |
+
+The inventory reads expose a per-pair `version`. Compare that value for the same variant and warehouse to detect committed stock changes between reads. Adjustments, holds, releases, order fulfillment and returns all advance the version when they change stock. The inventory update and its movement commit together.
 
 ### POST `/api/v1/admin/inventories/reserve`
 
