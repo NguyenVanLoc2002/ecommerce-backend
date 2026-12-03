@@ -8,11 +8,14 @@ import com.locnguyen.ecommerce.domains.inventory.dto.WarehouseResponse;
 import com.locnguyen.ecommerce.domains.inventory.entity.Warehouse;
 
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 public interface WarehouseService {
 
     List<WarehouseResponse> getActiveWarehouses();
+
+    Set<UUID> activeWarehouseIds(Set<UUID> ids);
 
     List<WarehouseResponse> getWarehouses(WarehouseFilter filter);
 

@@ -25,6 +25,7 @@ public enum AuditAction {
     USER_ENABLED,
     STAFF_PERMISSION_OVERRIDE_CHANGED,
     STAFF_ROLE_PERMISSION_CHANGED,
+    STAFF_WAREHOUSE_ASSIGNMENT_CHANGED,
 
     // ─── Customer ────────────────────────────────────────────────────────────
     CUSTOMER_UPDATED,

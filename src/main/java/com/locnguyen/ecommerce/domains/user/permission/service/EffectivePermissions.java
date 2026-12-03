@@ -10,6 +10,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.util.ConcurrentLruCache;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -95,12 +96,54 @@ public class EffectivePermissions {
     }
 
     public boolean canUseScope(Set<RoleName> roles, Scope scope, Definition definition) {
-        return Scope.GLOBAL.equals(scope) && switch (definition.minimumRole()) {
+        RoleName minimum = scopeMinimum(scope, definition);
+        return minimum != null && switch (minimum) {
             case STAFF -> roles.stream().anyMatch(EffectivePermissions::isStaffRole);
             case ADMIN -> roles.contains(RoleName.ADMIN) || roles.contains(RoleName.SUPER_ADMIN);
             case SUPER_ADMIN -> roles.contains(RoleName.SUPER_ADMIN);
             case CUSTOMER -> false;
         };
+    }
+
+    private RoleName scopeMinimum(Scope scope, Definition definition) {
+        if (Scope.GLOBAL.equals(scope)) {
+            return definition.minimumRole();
+        }
+        return "WAREHOUSE".equals(scope.type()) ? definition.warehouseMinimumRole() : null;
+    }
+
+    public boolean allowsGlobal(Account account, String code) {
+        Policy policy = policyAt(account.policyVersion());
+        var definition = policy.definitions().get(code);
+        if (definition == null) {
+            return false;
+        }
+        var override = loadOverrides(account.id()).stream()
+                .filter(rule -> Scope.GLOBAL.equals(rule.scope()) && code.equals(rule.code())).findFirst().orElse(null);
+        return decide(account, Scope.GLOBAL, definition, policy.grants().getOrDefault(code, Set.of()), override).allowed();
+    }
+
+    public Set<UUID> allowedWarehouses(Account account, String code, Set<UUID> assignedActiveWarehouses) {
+        if (!account.active() || assignedActiveWarehouses.isEmpty()) {
+            return Set.of();
+        }
+
+        Policy policy = policyAt(account.policyVersion());
+        Definition definition = policy.definitions().get(code);
+        if (definition == null || definition.warehouseMinimumRole() == null) {
+            return Set.of();
+        }
+        Map<Scope, Rule> overrides = new HashMap<>();
+        for (Rule rule : loadOverrides(account.id())) {
+            if (code.equals(rule.code())) {
+                overrides.put(rule.scope(), rule);
+            }
+        }
+        Set<RoleName> grantedRoles = policy.grants().getOrDefault(code, Set.of());
+        return assignedActiveWarehouses.stream().filter(id -> {
+            Scope scope = Scope.warehouse(id);
+            return decide(account, scope, definition, grantedRoles, overrides.get(scope)).allowed();
+        }).collect(Collectors.toUnmodifiableSet());
     }
 
     private Decision decide(Account account, Scope scope, Definition definition, Set<RoleName> grants, Rule override) {
@@ -110,7 +153,7 @@ public class EffectivePermissions {
         Source source;
         if (!account.active()) {
             source = Source.INACTIVE;
-        } else if (!Scope.GLOBAL.equals(scope)) {
+        } else if (scopeMinimum(scope, definition) == null) {
             source = Source.OUTSIDE_SCOPE;
         } else if (!eligible) {
             source = Source.ROLE_LIMIT;
@@ -132,6 +175,11 @@ public class EffectivePermissions {
             repository.setOverride(id, new Rule(code, scope, effect));
         }
         repository.bumpAccountVersion(id);
+    }
+
+    public void revokeWarehouseAccess(UUID id, Scope scope) {
+        repository.deleteScopeAllows(id, scope);
+        accountChanged(id);
     }
 
     public void setRoleGrant(RoleName role, String code, boolean granted) {

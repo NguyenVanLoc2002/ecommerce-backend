@@ -6,6 +6,8 @@ import com.locnguyen.ecommerce.domains.admin.service.StaffPermissionManagement;
 import com.locnguyen.ecommerce.domains.admin.service.StaffPermissionManagement.Preview;
 import com.locnguyen.ecommerce.domains.admin.service.StaffPermissionManagement.RoleGrants;
 import com.locnguyen.ecommerce.domains.admin.service.StaffPermissionManagement.View;
+import com.locnguyen.ecommerce.domains.inventory.service.ReservationWarehouseAccess;
+import com.locnguyen.ecommerce.domains.inventory.service.ReservationWarehouseAccess.Access;
 import com.locnguyen.ecommerce.domains.user.enums.RoleName;
 import com.locnguyen.ecommerce.domains.user.permission.PermissionModel.Effect;
 import com.locnguyen.ecommerce.domains.user.permission.PermissionModel.Scope;
@@ -29,6 +31,13 @@ import java.util.UUID;
 public class StaffPermissionController {
 
     private final StaffPermissionManagement management;
+    private final ReservationWarehouseAccess reservationWarehouseAccess;
+
+    @GetMapping("/permissions/me/reservation-warehouses")
+    @PreAuthorize("hasAuthority('staff-session')")
+    public ApiResponse<Access> reservationWarehouses() {
+        return ApiResponse.success(reservationWarehouseAccess.currentWarehouseOptions());
+    }
 
     @GetMapping("/permissions/me")
     @PreAuthorize("hasAuthority('staff-session')")
@@ -38,8 +47,8 @@ public class StaffPermissionController {
 
     @GetMapping("/users/{id}/permissions")
     @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN')")
-    public ApiResponse<View> get(@PathVariable UUID id) {
-        return ApiResponse.success(management.get(id));
+    public ApiResponse<View> get(@PathVariable UUID id, @RequestParam(required = false) UUID warehouseId) {
+        return ApiResponse.success(management.get(id, warehouseId));
     }
 
     @PostMapping("/users/{id}/permissions/preview")
@@ -65,8 +74,9 @@ public class StaffPermissionController {
     @PutMapping("/roles/{role}/permissions/{code}")
     @PreAuthorize("hasRole('SUPER_ADMIN')")
     public ApiResponse<RoleGrants> setRole(@PathVariable RoleName role, @PathVariable String code,
+                                          @RequestParam(defaultValue = "GLOBAL") String scope,
                                           @Valid @RequestBody RoleGrantRequest request) {
-        return ApiResponse.success(management.changeRole(role, code, request.granted(), request.version(),
+        return ApiResponse.success(management.changeRole(role, code, request.granted(), scope, request.version(),
                 request.reason()));
     }
 

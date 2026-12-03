@@ -16,6 +16,7 @@ import com.locnguyen.ecommerce.domains.user.enums.UserStatus;
 import com.locnguyen.ecommerce.domains.user.repository.RoleRepository;
 import com.locnguyen.ecommerce.domains.user.permission.service.EffectivePermissions;
 import com.locnguyen.ecommerce.domains.user.repository.UserRepository;
+import com.locnguyen.ecommerce.domains.user.permission.service.WarehouseAssignments;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
@@ -55,6 +56,7 @@ class AdminUserServiceTest {
     @Mock AuditLogService auditLogService;
     @Spy ObjectMapper objectMapper = new ObjectMapper();
 
+    @Mock WarehouseAssignments assignments;
     @InjectMocks AdminUserServiceImpl adminUserService;
 
     private static final UUID TARGET_ID = UUID.fromString("11111111-1111-1111-1111-111111111111");

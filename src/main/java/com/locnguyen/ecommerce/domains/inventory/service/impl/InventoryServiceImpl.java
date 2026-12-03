@@ -33,6 +33,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
@@ -64,6 +65,16 @@ public class InventoryServiceImpl implements InventoryService {
     public Page<OrderHoldListItem> findOrderHolds(
             String orderCode, UUID warehouseId, UUID variantId, ReservationStatus status, Pageable pageable) {
         return reservationRepository.findOrderHolds(orderCode, warehouseId, variantId, status, pageable);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Page<OrderHoldListItem> findScopedOrderHolds(
+            String orderCode, Set<UUID> warehouseIds, UUID variantId, ReservationStatus status, Pageable pageable) {
+        if (warehouseIds.isEmpty()) {
+            throw new AppException(ErrorCode.FORBIDDEN);
+        }
+        return reservationRepository.findScopedOrderHolds(orderCode, warehouseIds, variantId, status, pageable);
     }
 
     @Transactional(readOnly = true)

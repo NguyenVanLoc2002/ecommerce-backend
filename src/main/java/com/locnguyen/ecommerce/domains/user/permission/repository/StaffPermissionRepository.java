@@ -59,7 +59,7 @@ public class StaffPermissionRepository {
 
     public Policy policy() {
         return jdbc.sql("""
-                SELECT v.revision, p.code, p.minimum_role, p.staff_delegable, r.name AS role_name
+                SELECT v.revision, p.code, p.minimum_role, p.staff_delegable, p.warehouse_minimum_role, r.name AS role_name
                 FROM staff_permission_policy v
                 CROSS JOIN staff_permissions p
                 LEFT JOIN staff_role_permissions rp ON rp.permission_code = p.code
@@ -72,8 +72,9 @@ public class StaffPermissionRepository {
             while (rows.next()) {
                 version = rows.getLong("revision");
                 String code = rows.getString("code");
+                String warehouseRole = rows.getString("warehouse_minimum_role");
                 definitions.putIfAbsent(code, new Definition(code, RoleName.valueOf(rows.getString("minimum_role")),
-                        rows.getBoolean("staff_delegable")));
+                        rows.getBoolean("staff_delegable"), warehouseRole == null ? null : RoleName.valueOf(warehouseRole)));
                 String role = rows.getString("role_name");
                 if (role != null) {
                     grants.computeIfAbsent(code, ignored -> EnumSet.noneOf(RoleName.class)).add(RoleName.valueOf(role));
@@ -117,6 +118,14 @@ public class StaffPermissionRepository {
                 DELETE FROM staff_permission_overrides
                 WHERE user_id = :id AND scope_type = 'GLOBAL' AND scope_key = '' AND permission_code IN (:codes)
                 """).param("id", userId.toString()).param("codes", codes).update();
+    }
+
+    public void deleteScopeAllows(UUID userId, Scope scope) {
+        jdbc.sql("""
+                DELETE FROM staff_permission_overrides
+                WHERE user_id = :id AND scope_type = :type AND scope_key = :key AND effect = 'ALLOW'
+                """).param("id", userId.toString()).param("type", scope.type())
+                .param("key", scope.key()).update();
     }
 
     public void bumpAccountVersion(UUID userId) {

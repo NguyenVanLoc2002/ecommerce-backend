@@ -17,9 +17,14 @@ public final class PermissionModel {
 
     public record Scope(String type, String key) {
         public static final Scope GLOBAL = new Scope("GLOBAL", "");
+
+        public static Scope warehouse(UUID id) {
+            return new Scope("WAREHOUSE", id.toString());
+        }
     }
 
-    public record Definition(String code, RoleName minimumRole, boolean staffDelegable) {}
+    public record Definition(String code, RoleName minimumRole, boolean staffDelegable,
+                             RoleName warehouseMinimumRole) {}
 
     public record Rule(String code, Scope scope, Effect effect) {}
 

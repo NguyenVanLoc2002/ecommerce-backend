@@ -21,6 +21,7 @@ import com.locnguyen.ecommerce.domains.user.entity.User;
 import com.locnguyen.ecommerce.domains.user.enums.RoleName;
 import com.locnguyen.ecommerce.domains.user.enums.UserStatus;
 import com.locnguyen.ecommerce.domains.user.permission.service.EffectivePermissions;
+import com.locnguyen.ecommerce.domains.user.permission.service.WarehouseAssignments;
 import com.locnguyen.ecommerce.domains.user.permission.PermissionModel.Rule;
 import com.locnguyen.ecommerce.domains.user.repository.RoleRepository;
 import com.locnguyen.ecommerce.domains.user.repository.UserRepository;
@@ -49,6 +50,7 @@ public class AdminUserServiceImpl implements AdminUserService {
     private final AuditLogService auditLogService;
     private final ObjectMapper objectMapper;
     private final EffectivePermissions permissions;
+    private final WarehouseAssignments assignments;
 
     @Override
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -165,6 +167,9 @@ public class AdminUserServiceImpl implements AdminUserService {
             user.setStatus(nextStatus);
         }
 
+        if (rolesChanged || statusChanged) {
+            assignments.accountChanged(id, nextStatus == UserStatus.ACTIVE, nextRoles, request.getReason().strip());
+        }
         user = userRepository.save(user);
         audit(AuditAction.USER_UPDATED, actor, user, before,
                 rolesChanged || statusChanged ? request.getReason() : null, revokedOverrides);
@@ -190,6 +195,7 @@ public class AdminUserServiceImpl implements AdminUserService {
         user.softDelete(actor.email());
         userRepository.save(user);
         permissions.accountChanged(id);
+        assignments.accountChanged(id, false, roles, reason.strip());
         audit(AuditAction.USER_DISABLED, actor, user, before, reason, List.of());
     }
 

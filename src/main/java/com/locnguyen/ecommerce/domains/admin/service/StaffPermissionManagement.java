@@ -8,6 +8,8 @@ import com.locnguyen.ecommerce.common.utils.SecurityUtils;
 import com.locnguyen.ecommerce.domains.auditlog.enums.AuditAction;
 import com.locnguyen.ecommerce.domains.auditlog.service.AuditLogService;
 import com.locnguyen.ecommerce.domains.user.enums.RoleName;
+import com.locnguyen.ecommerce.domains.user.permission.WarehouseAssignment.Kind;
+import com.locnguyen.ecommerce.domains.user.permission.service.WarehouseAssignments;
 import com.locnguyen.ecommerce.domains.user.permission.service.EffectivePermissions;
 import com.locnguyen.ecommerce.domains.user.permission.PermissionModel.*;
 import lombok.RequiredArgsConstructor;
@@ -29,18 +31,25 @@ import java.util.stream.Collectors;
 public class StaffPermissionManagement {
 
     private final EffectivePermissions permissions;
+    private final WarehouseAssignments assignments;
+    private final WarehouseAssignmentManagement warehouseManagement;
     private final AuditLogService auditLog;
     private final ObjectMapper json;
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
-    public View get(UUID userId) {
+    public View get(UUID userId, UUID warehouseId) {
         Account actor = activeActor();
         RoleName actorRole = StaffDelegation.explicitAdministrativeRole(actor.roles());
         Account target = permissions.requireStaffAccount(userId);
         if (!actor.id().equals(userId)) {
             StaffDelegation.requireTargetRoles(actorRole, target.roles());
         }
-        return view(target, permissions.currentPolicy(), permissions.loadOverrides(userId));
+        Scope scope = Scope.GLOBAL;
+        if (warehouseId != null) {
+            scope = Scope.warehouse(warehouseId);
+            requireWarehouseScope(actor, actorRole, target, warehouseId);
+        }
+        return view(target, scope, permissions.currentPolicy(), permissions.loadOverrides(userId));
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -82,14 +91,17 @@ public class StaffPermissionManagement {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public View override(UUID userId, Scope scope, String code, Effect effect, String version, String reason) {
-        requireGlobalScope(scope);
         permissions.lockStaffWrites();
         Account actor = activeActor();
         Account target = permissions.requireStaffAccount(userId);
         RoleName actorRole = requireOtherUser(actor, target);
         Policy policy = permissions.currentPolicy();
         Definition definition = requirePermission(policy, code);
-        if (actorRole == RoleName.ADMIN && !definition.staffDelegable()) {
+        if (!Scope.GLOBAL.equals(scope)) {
+            UUID warehouseId = warehouseKey(scope, definition);
+            requireWarehouseScope(actor, actorRole, target, warehouseId);
+            scope = Scope.warehouse(warehouseId);
+        } else if (actorRole == RoleName.ADMIN && !definition.staffDelegable()) {
             throw new AppException(ErrorCode.FORBIDDEN, "Permission exceeds your delegation scope");
         }
         if (effect == Effect.DENY && code.equals("staff.accounts.write")
@@ -103,18 +115,18 @@ public class StaffPermissionManagement {
         checkVersion(version, target.version());
         String explanation = StaffDelegation.requireReason(reason);
         List<Rule> previous = permissions.loadOverrides(userId);
-        var before = decision(target, policy, previous, code);
+        var before = decision(target, scope, policy, previous, code);
         if (Objects.equals(before.override(), effect)) {
-            return view(target, policy, previous);
+            return view(target, scope, policy, previous);
         }
 
         permissions.saveOverride(userId, code, scope, effect);
         Account updated = permissions.requireStaffAccount(userId);
         List<Rule> overrides = permissions.loadOverrides(userId);
-        var after = decision(updated, policy, overrides, code);
+        var after = decision(updated, scope, policy, overrides, code);
         audit(AuditAction.STAFF_PERMISSION_OVERRIDE_CHANGED, "USER", userId.toString(),
                 new Change(actor.id(), scope, code, before, after, explanation));
-        return view(updated, policy, overrides);
+        return view(updated, scope, policy, overrides);
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -125,7 +137,7 @@ public class StaffPermissionManagement {
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
-    public RoleGrants changeRole(RoleName role, String code, boolean granted, String version, String reason) {
+    public RoleGrants changeRole(RoleName role, String code, boolean granted, String scope, String version, String reason) {
         permissions.lockStaffWrites();
         Account actor = activeActor();
         requireSuperAdmin(actor);
@@ -135,7 +147,16 @@ public class StaffPermissionManagement {
         }
         Policy policy = permissions.currentPolicy();
         Definition definition = requirePermission(policy, code);
-        if (granted && !permissions.canUseScope(Set.of(role), Scope.GLOBAL, definition)) {
+        Scope grantScope = switch (scope) {
+            case "GLOBAL" -> Scope.GLOBAL;
+            case "WAREHOUSE" -> new Scope("WAREHOUSE", "");
+            default -> throw new AppException(ErrorCode.BAD_REQUEST, "Unsupported grant scope");
+        };
+        boolean warehouseOnly = role == RoleName.STAFF && definition.warehouseMinimumRole() == RoleName.STAFF
+                && !permissions.canUseScope(Set.of(role), Scope.GLOBAL, definition);
+        boolean warehouseGrant = !Scope.GLOBAL.equals(grantScope);
+        if (warehouseOnly != warehouseGrant
+                || (granted && !permissions.canUseScope(Set.of(role), grantScope, definition))) {
             throw new AppException(ErrorCode.FORBIDDEN, "Permission exceeds the role's scope");
         }
 
@@ -148,7 +169,7 @@ public class StaffPermissionManagement {
 
         permissions.setRoleGrant(role, code, granted);
         audit(AuditAction.STAFF_ROLE_PERMISSION_CHANGED, "ROLE", role.name(),
-                new Change(actor.id(), Scope.GLOBAL, code, before, granted, explanation));
+                new Change(actor.id(), grantScope, code, before, granted, explanation));
         return roleView(permissions.currentPolicy(), role);
     }
 
@@ -173,9 +194,26 @@ public class StaffPermissionManagement {
         }
     }
 
-    private static void requireGlobalScope(Scope scope) {
-        if (!Scope.GLOBAL.equals(scope)) {
-            throw new AppException(ErrorCode.BAD_REQUEST, "Only GLOBAL scope is available");
+    private UUID warehouseKey(Scope scope, Definition definition) {
+        if (!"WAREHOUSE".equals(scope.type()) || definition.warehouseMinimumRole() == null || scope.key() == null) {
+            throw new AppException(ErrorCode.BAD_REQUEST, "Unsupported permission scope");
+        }
+        try {
+            UUID id = UUID.fromString(scope.key());
+            if (!id.toString().equalsIgnoreCase(scope.key())) {
+                throw new IllegalArgumentException("Noncanonical warehouse UUID");
+            }
+            return id;
+        } catch (IllegalArgumentException exception) {
+            throw new AppException(ErrorCode.BAD_REQUEST, "Invalid warehouse UUID");
+        }
+    }
+
+    private void requireWarehouseScope(Account actor, RoleName role, Account target, UUID warehouseId) {
+        warehouseManagement.requireManagedWarehouse(actor, role, warehouseId);
+        if (!target.active() || !Kind.STAFF_ACCESS.accepts(target.roles())
+                || !assignments.warehouseIds(target.id(), Kind.STAFF_ACCESS).contains(warehouseId)) {
+            throw new AppException(ErrorCode.FORBIDDEN);
         }
     }
 
@@ -199,14 +237,18 @@ public class StaffPermissionManagement {
         return definition;
     }
 
-    private Decision decision(Account account, Policy policy, List<Rule> rules, String code) {
-        return permissions.decisions(account, Scope.GLOBAL, policy, rules).stream()
+    private Decision decision(Account account, Scope scope, Policy policy, List<Rule> rules, String code) {
+        return permissions.decisions(account, scope, policy, rules).stream()
                 .filter(decision -> decision.code().equals(code)).findFirst().orElseThrow();
     }
 
     private View view(Account account, Policy policy, List<Rule> rules) {
-        return new View(account.id(), account.active(), account.roles(), Scope.GLOBAL, account.version(),
-                permissions.decisions(account, Scope.GLOBAL, policy, rules));
+        return view(account, Scope.GLOBAL, policy, rules);
+    }
+
+    private View view(Account account, Scope scope, Policy policy, List<Rule> rules) {
+        return new View(account.id(), account.active(), account.roles(), scope, account.version(),
+                permissions.decisions(account, scope, policy, rules));
     }
 
     private RoleGrants roleView(Policy policy, RoleName role) {
