@@ -941,6 +941,53 @@ paths:
           minLength: 1
           maxLength: 100
   /admin/customers/{customerId}/membership/adjustments:
+    get:
+      operationId: listLoyaltyAdjustments
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdjustmentPageEnvelope'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '422':
+          $ref: '#/components/responses/Error422'
+        '500':
+          $ref: '#/components/responses/Error500'
+      parameters:
+      - name: customerId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: page
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int64
+          minimum: 0
+          default: 0
+      - name: size
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 100
+          default: 20
     post:
       operationId: proposeLoyaltyAdjustment
       responses:
@@ -1615,6 +1662,33 @@ components:
           type: boolean
         hasPrevious:
           type: boolean
+    AdjustmentPage:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Adjustment'
+        page:
+          type: integer
+          format: int64
+          minimum: 0
+        size:
+          type: integer
+          format: int64
+          minimum: 1
+        totalItems:
+          type: integer
+          format: int64
+          minimum: 0
+        totalPages:
+          type: integer
+          format: int64
+          minimum: 0
+        hasNext:
+          type: boolean
+        hasPrevious:
+          type: boolean
     Error:
       type: object
       properties:
@@ -1807,6 +1881,25 @@ components:
           format: date-time
         data:
           $ref: '#/components/schemas/Reward'
+      required:
+      - success
+      - code
+      - data
+      - timestamp
+    AdjustmentPageEnvelope:
+      type: object
+      properties:
+        success:
+          type: boolean
+        code:
+          type: string
+        message:
+          type: string
+        timestamp:
+          type: string
+          format: date-time
+        data:
+          $ref: '#/components/schemas/AdjustmentPage'
       required:
       - success
       - code

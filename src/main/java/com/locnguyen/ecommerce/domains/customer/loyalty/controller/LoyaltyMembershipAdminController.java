@@ -31,6 +31,12 @@ public class LoyaltyMembershipAdminController {
                 LoyaltyPages.request(page, size)));
     }
 
+    @GetMapping("/adjustments")
+    public ApiResponse<PagedResponse<Adjustment>> adjustments(@PathVariable UUID customerId,
+            @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "20") int size) {
+        return ApiResponse.success(membership.adjustments(customerId, LoyaltyPages.request(page, size)));
+    }
+
     @PostMapping("/adjustments")
     @ResponseStatus(HttpStatus.CREATED)
     public ApiResponse<Adjustment> propose(@PathVariable UUID customerId,

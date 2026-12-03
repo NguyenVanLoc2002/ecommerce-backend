@@ -8,10 +8,13 @@ import com.locnguyen.ecommerce.domains.address.entity.Address;
 import com.locnguyen.ecommerce.domains.address.repository.AddressRepository;
 import com.locnguyen.ecommerce.domains.customer.entity.Customer;
 import com.locnguyen.ecommerce.domains.customer.repository.CustomerRepository;
+import com.locnguyen.ecommerce.domains.customer.service.MembershipLedger;
+import com.locnguyen.ecommerce.domains.customer.service.MembershipLedger.Source;
 import com.locnguyen.ecommerce.domains.user.entity.User;
 import com.locnguyen.ecommerce.domains.user.enums.RoleName;
 import com.locnguyen.ecommerce.domains.user.repository.RoleRepository;
 import com.locnguyen.ecommerce.domains.user.repository.UserRepository;
+import java.math.BigDecimal;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.time.Duration;
@@ -35,6 +38,7 @@ import org.springframework.http.*;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.containers.GenericContainer;
@@ -70,6 +74,7 @@ class LoyaltyRedemptionIntegrationTest {
         registry.add("app.email.smtp.enabled", () -> false);
         registry.add("app.payment.momo.enabled", () -> false);
         registry.add("app.payment.paypal.enabled", () -> false);
+        registry.add("app.inventory.count-preview-delay-ms", () -> 600000);
         registry.add("app.loyalty.staff.support", SUPPORT_ACTOR::toString);
         registry.add("app.loyalty.staff.warehouse", WAREHOUSE_ACTOR::toString);
     }
@@ -81,6 +86,8 @@ class LoyaltyRedemptionIntegrationTest {
     @Autowired private CustomerRepository customers;
     @Autowired private AddressRepository addresses;
     @Autowired private JdbcTemplate jdbc;
+    @Autowired private MembershipLedger orderLedger;
+    @Autowired private TransactionTemplate transactions;
 
     @BeforeEach
     void setupHttp() {
@@ -262,6 +269,45 @@ class LoyaltyRedemptionIntegrationTest {
     }
 
     @Test
+    void anOrderReversalAndRedemptionShareTheAccountLock() throws Exception {
+        String admin = actor(RoleName.ADMIN);
+        Account account = customer(200, 600, 0, "79");
+        Gift gift = gift(admin, 2, 2);
+        UUID orderId = UUID.randomUUID();
+        insertOrder(jdbc, orderId.toString(), account.customer(), "QC-" + orderId);
+        UUID customerId = UUID.fromString(account.customer());
+
+        List<Boolean> results = race(
+                () -> redeem(account, gift, key()).getStatusCode() == HttpStatus.CREATED,
+                () -> transactions.execute(tx -> orderLedger.record(customers.findById(customerId).orElseThrow(),
+                        orderId, "test-order-v1", Source.REFUND_SETTLED, orderId.toString(), -70,
+                        BigDecimal.ZERO)));
+        assertThat(results).containsExactly(true, true);
+        assertThat(count("SELECT loyalty_points FROM customers WHERE id = ?", account.customer())).isEqualTo(50);
+        assertThat(count("SELECT qualifying_points FROM customers WHERE id = ?", account.customer())).isEqualTo(530);
+        assertThat(count("SELECT COUNT(*) FROM customer_membership_ledger WHERE customer_id = ?", account.customer()))
+                .isEqualTo(2);
+    }
+
+    @Test
+    void cancellationAndHandoverCannotBothWin() throws Exception {
+        String admin = actor(RoleName.ADMIN);
+        Account account = customer(120, 600, 0, "79");
+        Gift gift = gift(admin, 2, 2);
+        String id = data(redeem(account, gift, key()), HttpStatus.CREATED).path("redemptionId").asText();
+        var results = race(() -> call(HttpMethod.POST, CUSTOMER + "/redemptions/" + id + "/cancel", account.token(),
+                        key(), Map.of("reason", "Cancel before handing over")),
+                () -> action(admin, id, "FULFILL", Instant.now().truncatedTo(ChronoUnit.MILLIS), false));
+        assertThat(results.stream().map(ResponseEntity::getStatusCode))
+                .containsExactlyInAnyOrder(HttpStatus.OK, HttpStatus.CONFLICT);
+        String status = jdbc.queryForObject("SELECT status FROM loyalty_redemptions WHERE id = ?", String.class, id);
+        assertThat(status).isIn("CANCELLED", "FULFILLED");
+        long expectedBalance = status.equals("CANCELLED") ? 120 : 40;
+        assertThat(count("SELECT loyalty_points FROM customers WHERE id = ?", account.customer()))
+                .isEqualTo(expectedBalance);
+    }
+
+    @Test
     void v67HistoryRetainsOriginalOrderAndUnknownBalancesAfterUpgrade() {
         String admin = actor(RoleName.ADMIN);
         var history = data(call(HttpMethod.GET, "/api/v1/admin/customers/" + LEGACY_CUSTOMER + "/membership/ledger",
@@ -274,7 +320,7 @@ class LoyaltyRedemptionIntegrationTest {
         assertThat(old.path("redemptionId").isNull()).isTrue();
         assertThat(count("SELECT loyalty_points FROM customers WHERE id = ?", LEGACY_CUSTOMER)).isEqualTo(31);
         assertThat(count("SELECT qualifying_points FROM customers WHERE id = ?", LEGACY_CUSTOMER)).isEqualTo(5);
-        assertThat(count("SELECT COUNT(*) FROM flyway_schema_history WHERE version IN ('67', '70', '71') AND success"))
+        assertThat(count("SELECT COUNT(*) FROM flyway_schema_history WHERE version IN ('67', '70', '73') AND success"))
                 .isEqualTo(3);
     }
 
@@ -301,6 +347,8 @@ class LoyaltyRedemptionIntegrationTest {
         String adjustmentId = data(call(HttpMethod.POST, adjustments, superAdmin, key(), Map.of(
                 "availableDelta", 5, "qualifyingDelta", -110, "reason", "Verified request", "documentRef", "REQ-1")),
                 HttpStatus.CREATED).path("id").asText();
+        assertThat(data(call(HttpMethod.GET, adjustments, superAdmin, null, null), HttpStatus.OK)
+                .path("items").get(0).path("id").asText()).isEqualTo(adjustmentId);
         String approval = adjustments + "/" + adjustmentId + "/approval";
         var proof = Map.of("reason", "Reconciled", "documentRef", "APP-1");
         expect(call(HttpMethod.POST, approval, superAdmin, key(), proof), HttpStatus.FORBIDDEN, "FORBIDDEN");
@@ -341,6 +389,8 @@ class LoyaltyRedemptionIntegrationTest {
         long afterMany = selectCount();
         assertThat(afterOne - start).isBetween(2L, 8L);
         assertThat(afterMany - afterOne).isEqualTo(afterOne - start);
+        System.out.printf("Loyalty history SELECT count: %d for one row, %d for six rows%n",
+                afterOne - start, afterMany - afterOne);
     }
 
     private long selectCount() {
@@ -371,12 +421,7 @@ class LoyaltyRedemptionIntegrationTest {
                     INSERT INTO customers (id, user_id, loyalty_points, qualifying_points, created_at, updated_at)
                     VALUES (?, ?, 31, 5, UTC_TIMESTAMP(), UTC_TIMESTAMP())
                     """, LEGACY_CUSTOMER, LEGACY_USER);
-            jdbc.update("""
-                    INSERT INTO orders (id, customer_id, order_code, receiver_name, receiver_phone,
-                        shipping_street, shipping_ward, shipping_city, sub_total, total_amount, created_at, updated_at)
-                    VALUES (?, ?, 'LEGACY-LOYALTY', 'QC Customer', '0900000000',
-                        '100 Test Street', 'QC Ward', 'QC City', 50000, 50000, UTC_TIMESTAMP(), UTC_TIMESTAMP())
-                    """, LEGACY_ORDER, LEGACY_CUSTOMER);
+            insertOrder(jdbc, LEGACY_ORDER, LEGACY_CUSTOMER, "LEGACY-LOYALTY");
             jdbc.update("""
                     INSERT INTO customer_membership_ledger (customer_id, order_id, policy_version, source_type,
                         source_ref, available_delta, qualifying_delta, recovery_delta, retained_net_amount,
@@ -387,6 +432,15 @@ class LoyaltyRedemptionIntegrationTest {
         } catch (SQLException failure) {
             throw new IllegalStateException("Could not seed V67 legacy Loyalty history", failure);
         }
+    }
+
+    private static void insertOrder(JdbcTemplate jdbc, String orderId, String customer, String code) {
+        jdbc.update("""
+                INSERT INTO orders (id, customer_id, order_code, receiver_name, receiver_phone,
+                    shipping_street, shipping_ward, shipping_city, sub_total, total_amount, created_at, updated_at)
+                VALUES (?, ?, ?, 'QC Customer', '0900000000',
+                    '100 Test Street', 'QC Ward', 'QC City', 50000, 50000, UTC_TIMESTAMP(), UTC_TIMESTAMP())
+                """, orderId, customer, code);
     }
 
     private Gift gift(String admin, long stock, long limit) {

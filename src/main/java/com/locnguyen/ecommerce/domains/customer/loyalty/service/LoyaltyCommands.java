@@ -31,6 +31,7 @@ public class LoyaltyCommands {
         this.repository = repository;
         this.json = json;
         this.tx = new TransactionTemplate(manager);
+        this.tx.setTimeout(15);
         this.tx.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
     }
 

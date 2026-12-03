@@ -42,6 +42,12 @@ public class LoyaltyMembership {
         return history(id, filter, page, true);
     }
 
+    public PagedResponse<Adjustment> adjustments(UUID customer, Pageable page) {
+        access.require(Permission.ADJUST);
+        customers.findByIdAndDeletedFalse(customer).orElseThrow(() -> new AppException(ErrorCode.CUSTOMER_NOT_FOUND));
+        return PagedResponse.of(adjustments.page(customer, page));
+    }
+
     public Adjustment propose(UUID customer, AdjustmentInput input, String key) {
         var actor = access.require(Permission.ADJUST);
         return commands.run(actor.id(), "ADJUSTMENT_PROPOSE", key, List.of(customer, input), Adjustment.class, () -> {

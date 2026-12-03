@@ -87,7 +87,8 @@ CREATE TABLE loyalty_adjustments (
     document_ref VARCHAR(100) NOT NULL,
     requested_at DATETIME(6) NOT NULL,
     approved_at DATETIME(6),
-    CONSTRAINT fk_loyalty_adjustment_customer FOREIGN KEY (customer_id) REFERENCES customers(id)
+    CONSTRAINT fk_loyalty_adjustment_customer FOREIGN KEY (customer_id) REFERENCES customers(id),
+    INDEX idx_loyalty_adjustment_customer (customer_id, requested_at, id)
 );
 
 ALTER TABLE customer_membership_ledger
@@ -105,7 +106,8 @@ ALTER TABLE customer_membership_ledger
     ADD CONSTRAINT ck_membership_ledger_origin CHECK (
         (source_type IN ('REDEMPTION_DEBIT', 'REDEMPTION_REVERSAL')
             AND redemption_id IS NOT NULL AND order_id IS NULL AND retained_net_amount IS NULL
-            AND qualifying_delta = 0 AND recovery_delta = 0
+            AND source_ref = redemption_id AND qualifying_delta = 0 AND recovery_delta = 0
+            AND document_type IS NOT NULL AND document_ref IS NOT NULL
             AND available_before IS NOT NULL AND available_after IS NOT NULL
             AND ((source_type = 'REDEMPTION_DEBIT' AND available_delta < 0 AND original_debit_id IS NULL)
               OR (source_type = 'REDEMPTION_REVERSAL' AND available_delta > 0 AND original_debit_id IS NOT NULL)))
