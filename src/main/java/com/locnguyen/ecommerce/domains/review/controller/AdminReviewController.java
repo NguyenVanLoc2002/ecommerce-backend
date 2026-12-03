@@ -25,13 +25,14 @@ import java.util.UUID;
 @RequiredArgsConstructor
 @RequestMapping(AppConstants.API_V1 + "/admin/reviews")
 @SecurityRequirement(name = "bearerAuth")
-@PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN', 'STAFF')")
+@PreAuthorize("denyAll()")
 public class AdminReviewController {
 
     private final ReviewService reviewService;
 
     @Operation(summary = "List all reviews (paginated, filterable)")
     @GetMapping
+    @PreAuthorize("hasAuthority('permission:review.read')")
     public ApiResponse<PagedResponse<ReviewResponse>> list(
             ReviewFilter filter,
             @RequestParam(defaultValue = "0") int page,
@@ -46,11 +47,13 @@ public class AdminReviewController {
 
     @Operation(summary = "Get a review by ID")
     @GetMapping("/{id}")
+    @PreAuthorize("hasAuthority('permission:review.read')")
     public ApiResponse<ReviewResponse> getById(@PathVariable UUID id) {
         return ApiResponse.success(reviewService.adminGetById(id));
     }
 
     @GetMapping("/{reviewId}/media/{assetId}")
+    @PreAuthorize("hasAuthority('permission:review.read')")
     public ResponseEntity<byte[]> getImage(@PathVariable UUID reviewId, @PathVariable UUID assetId,
                                           @RequestParam(defaultValue = "false") boolean thumbnail) {
         return ReviewImageHttpResponse.of(reviewService.readModerationImage(reviewId, assetId, thumbnail));
@@ -62,6 +65,7 @@ public class AdminReviewController {
                     "The customer is notified automatically on either outcome."
     )
     @PatchMapping("/{id}/status")
+    @PreAuthorize("hasAuthority('permission:review.write')")
     public ApiResponse<ReviewResponse> moderate(
             @PathVariable UUID id,
             @Valid @RequestBody UpdateReviewStatusRequest request) {

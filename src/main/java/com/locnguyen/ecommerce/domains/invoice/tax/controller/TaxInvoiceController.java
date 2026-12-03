@@ -16,17 +16,19 @@ import org.springframework.web.bind.annotation.*;
 
 @RestController
 @RequestMapping(AppConstants.API_V1 + "/admin/tax/invoices/{invoiceId}")
-@PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN')")
 @RequiredArgsConstructor
+@PreAuthorize("denyAll()")
 public class TaxInvoiceController {
     private final TaxInvoiceDocuments documents;
 
     @GetMapping("/preparation")
+    @PreAuthorize("hasAuthority('permission:invoice.tax.read')")
     public ApiResponse<Preparation> preparation(@PathVariable UUID invoiceId) {
         return ApiResponse.success(documents.preparation(invoiceId));
     }
 
     @GetMapping("/preparation.csv")
+    @PreAuthorize("hasAuthority('permission:invoice.tax.read')")
     public ResponseEntity<String> csv(@PathVariable UUID invoiceId) {
         String content = documents.exportCsv(invoiceId);
         return ResponseEntity.ok()
@@ -37,6 +39,7 @@ public class TaxInvoiceController {
     }
 
     @PutMapping("/external-record")
+    @PreAuthorize("hasAuthority('permission:invoice.tax.write')")
     public ApiResponse<ExternalRecord> record(@PathVariable UUID invoiceId, @RequestBody @Valid ExternalEvidence request) {
         return ApiResponse.success(documents.record(invoiceId, request));
     }

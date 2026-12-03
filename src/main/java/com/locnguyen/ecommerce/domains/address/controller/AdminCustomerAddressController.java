@@ -23,13 +23,14 @@ import java.util.UUID;
 @RestController
 @RequestMapping(AppConstants.API_V1 + "/admin/customers/{customerId}/addresses")
 @RequiredArgsConstructor
-@PreAuthorize("hasAnyRole('STAFF', 'ADMIN', 'SUPER_ADMIN')")
 @SecurityRequirement(name = "bearerAuth")
+@PreAuthorize("denyAll()")
 public class AdminCustomerAddressController {
 
     private final AddressService addressService;
 
     @GetMapping
+    @PreAuthorize("hasAuthority('permission:customer.address.read')")
     @Operation(summary = "List a customer's current saved addresses",
             description = "Returns current address-book entries. Checkout-time snapshots are in admin order detail.")
     public ResponseEntity<ApiResponse<List<AddressResponse>>> getCustomerAddresses(@PathVariable UUID customerId) {

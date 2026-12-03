@@ -39,7 +39,7 @@ import org.springframework.web.multipart.MultipartFile;
 @RestController
 @RequestMapping(AppConstants.API_V1 + "/admin/inventories/count-imports")
 @SecurityRequirement(name = "bearerAuth")
-@PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN')")
+@PreAuthorize("denyAll()")
 @RequiredArgsConstructor
 @Validated
 public class AdminInventoryCountController {
@@ -52,6 +52,7 @@ public class AdminInventoryCountController {
     private final CountReportWriter writer;
 
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PreAuthorize("hasAuthority('permission:inventory.write')")
     public ResponseEntity<ApiResponse<Job>> upload(@RequestParam("file") MultipartFile file) throws IOException {
         service.requireUploadAccess();
         Job job = service.stage(reader.read(file.getInputStream()));
@@ -60,11 +61,13 @@ public class AdminInventoryCountController {
     }
 
     @GetMapping("/{id}")
+    @PreAuthorize("hasAuthority('permission:inventory.write')")
     public ResponseEntity<ApiResponse<Job>> status(@PathVariable UUID id) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(ApiResponse.success(service.get(id)));
     }
 
     @GetMapping("/{id}/rows")
+    @PreAuthorize("hasAuthority('permission:inventory.write')")
     public ResponseEntity<ApiResponse<PagedResponse<Line>>> rows(@PathVariable UUID id,
             @RequestParam(defaultValue = "0") @Min(0) int page,
             @RequestParam(defaultValue = "50") @Min(1) @Max(200) int size) {
@@ -73,6 +76,7 @@ public class AdminInventoryCountController {
     }
 
     @PostMapping(path = "/{id}/commit", consumes = MediaType.APPLICATION_JSON_VALUE)
+    @PreAuthorize("hasAuthority('permission:inventory.write')")
     public ResponseEntity<ApiResponse<Job>> commit(@PathVariable UUID id, @Valid @RequestBody CommitRequest request) {
         Job job = service.commit(id, request.previewToken());
         if (job.status() == Status.CONFLICT) {
@@ -85,6 +89,7 @@ public class AdminInventoryCountController {
     }
 
     @GetMapping("/{id}/result")
+    @PreAuthorize("hasAuthority('permission:inventory.write')")
     public ResponseEntity<byte[]> report(@PathVariable UUID id) {
         byte[] content = writer.write(service.report(id));
         return ResponseEntity.ok().contentType(XLSX).cacheControl(CacheControl.noStore())

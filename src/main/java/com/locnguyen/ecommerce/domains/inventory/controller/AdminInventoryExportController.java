@@ -22,6 +22,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping(AppConstants.API_V1 + "/admin/inventories")
 @RequiredArgsConstructor
 @SecurityRequirement(name = "bearerAuth")
+@PreAuthorize("denyAll()")
 public class AdminInventoryExportController {
 
     private static final MediaType XLSX = MediaType.parseMediaType(
@@ -31,7 +32,7 @@ public class AdminInventoryExportController {
 
     @Operation(summary = "Download an inventory XLSX export or physical count template")
     @PostMapping(value = "/export", consumes = MediaType.APPLICATION_JSON_VALUE)
-    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN')")
+    @PreAuthorize("hasAuthority('permission:inventory.export')")
     public ResponseEntity<byte[]> export(@Valid @RequestBody InventoryExportRequest request) {
         var file = service.export(request);
         return ResponseEntity.ok()

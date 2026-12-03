@@ -46,7 +46,7 @@ public class AddressServiceImpl implements AddressService {
     }
 
     @Override
-    @PreAuthorize("hasAnyRole('STAFF', 'ADMIN', 'SUPER_ADMIN')")
+    @PreAuthorize("hasAuthority('permission:customer.address.read')")
     @Transactional(readOnly = true)
     public List<AddressResponse> getCustomerAddresses(UUID customerId) {
         customerProfileLookup.requireExistingProfile(customerId);

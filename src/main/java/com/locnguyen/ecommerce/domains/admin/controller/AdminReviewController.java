@@ -31,13 +31,13 @@ import java.util.UUID;
 @RequestMapping(AppConstants.API_V1 + "/reviews")
 @RequiredArgsConstructor
 @SecurityRequirement(name = "bearerAuth")
-@PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN', 'STAFF')")
 public class AdminReviewController {
 
     private final ReviewService reviewService;
 
     @Operation(summary = "Get reviews pending moderation (filterable by product, customer, rating, status)")
     @GetMapping("/pending")
+    @PreAuthorize("hasAuthority('permission:review.read')")
     public ApiResponse<PagedResponse<ReviewResponse>> getPendingReviews(
             ReviewFilter filter,
             @PageableDefault(size = AppConstants.DEFAULT_PAGE_SIZE) Pageable pageable) {
@@ -46,12 +46,14 @@ public class AdminReviewController {
 
     @Operation(summary = "Get a review by ID")
     @GetMapping("/{id}")
+    @PreAuthorize("hasAuthority('permission:review.read')")
     public ApiResponse<ReviewResponse> getReviewById(@PathVariable UUID id) {
         return ApiResponse.success(reviewService.getReviewById(id));
     }
 
     @Operation(summary = "Approve or reject a pending review")
     @PatchMapping("/{id}/moderate")
+    @PreAuthorize("hasAuthority('permission:review.write')")
     public ApiResponse<ReviewResponse> moderateReview(
             @PathVariable UUID id,
             @Valid @RequestBody ModerateReviewRequest request) {
@@ -60,7 +62,7 @@ public class AdminReviewController {
 
     @Operation(summary = "Soft-delete a review")
     @DeleteMapping("/{id}")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN')")
+    @PreAuthorize("hasAuthority('permission:review.write.restricted')")
     public ApiResponse<Void> deleteReview(@PathVariable UUID id) {
         reviewService.deleteReview(id);
         return ApiResponse.noContent();

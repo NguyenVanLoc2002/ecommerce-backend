@@ -93,8 +93,8 @@ public class ShipmentBookingCoordinator {
                 : checkoutCarrierName != null && (selectedCarrierId != null
                 || !checkoutCarrierName.equals(normalizeOptional(selectedCarrierName)));
         if (carrierOverride) {
-            if (!SecurityUtils.hasAnyRole("ADMIN", "SUPER_ADMIN")) {
-                throw new AppException(ErrorCode.FORBIDDEN, "Carrier override requires ADMIN or SUPER_ADMIN permission");
+            if (!SecurityUtils.hasPermission("shipment.carrier.override")) {
+                throw new AppException(ErrorCode.FORBIDDEN, "Carrier override permission is required");
             }
             CarrierOverrideReason reason = request.getOverrideReasonCode();
             if (reason == null || (reason == CarrierOverrideReason.OTHER

@@ -41,14 +41,6 @@ public interface UserRepository extends JpaRepository<User, UUID>, JpaSpecificat
 
     boolean existsByPhoneNumber(String phoneNumber);
 
-    @Query("""
-            select count(u) from User u join u.roles r
-            where u.id = :id and u.deleted = false and u.status = :status and r.name in :roles
-            """)
-    long countByIdStatusAndRoles(@Param("id") UUID id,
-                                 @Param("status") com.locnguyen.ecommerce.domains.user.enums.UserStatus status,
-                                 @Param("roles") java.util.Set<RoleName> roles);
-
     /**
      * Count active (non-deleted) users that have the given role assigned.
      * Used to guard the "last SUPER_ADMIN" safety rule.

@@ -14,14 +14,17 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.data.domain.Pageable;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.MariaDBContainer;
 import org.testcontainers.junit.jupiter.Container;
@@ -41,6 +44,7 @@ import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -80,6 +84,7 @@ class AdminUserSecurityIntegrationTest {
     @Autowired CustomerRepository customers;
     @Autowired PasswordEncoder passwordEncoder;
     @Autowired JdbcTemplate jdbc;
+    @Autowired @Qualifier("requestMappingHandlerMapping") RequestMappingHandlerMapping mappings;
 
     private final HttpClient http = HttpClient.newHttpClient();
     private final Set<UUID> fixtures = new HashSet<>();
@@ -88,6 +93,8 @@ class AdminUserSecurityIntegrationTest {
     void removeFixtures() {
         for (UUID id : fixtures) {
             jdbc.update("delete from customers where user_id = ?", id.toString());
+            jdbc.update("delete from staff_permission_overrides where user_id = ?", id.toString());
+            jdbc.update("delete from staff_permission_revisions where user_id = ?", id.toString());
             jdbc.update("delete from user_roles where user_id = ?", id.toString());
             jdbc.update("delete from users where id = ?", id.toString());
         }
@@ -248,8 +255,45 @@ class AdminUserSecurityIntegrationTest {
         String lockedToken = login(lockedAdmin);
         expect(call("PATCH", USERS + "/" + lockedAdmin.getId(), superToken,
                 Map.of("status", "LOCKED", "reason", REASON)), 200, null);
-        expect(call("DELETE", ownPath, lockedToken, Map.of("reason", REASON)), 403, "FORBIDDEN");
+        expect(call("DELETE", ownPath, lockedToken, Map.of("reason", REASON)), 401, "UNAUTHORIZED");
         assertThat(statusOf(admin.getId())).isEqualTo("ACTIVE");
+    }
+
+    @Test
+    void bothExistingSessionsUseCurrentRolesAndRejectLockedAccountsOnProtectedReads() throws Exception {
+        User staff = fixture(RoleName.ADMIN, RoleName.STAFF);
+        String first = login(staff);
+        String second = login(staff);
+        String manager = login(fixture(RoleName.SUPER_ADMIN));
+        String target = USERS + "/" + staff.getId();
+        String inventories = "/api/v1/admin/inventories";
+        for (String session : List.of(first, second)) {
+            expect(call("GET", USERS, session, null), 200, null);
+        }
+
+        expect(call("PATCH", target, manager, Map.of("roles", List.of("STAFF"), "reason", REASON)), 200, null);
+        for (String session : List.of(first, second)) {
+            expect(call("GET", USERS, session, null), 403, "FORBIDDEN");
+            expect(call("GET", inventories, session, null), 200, null);
+            expect(call("GET", inventories + "/reservations", session, null), 403, "FORBIDDEN");
+        }
+
+        expect(call("PATCH", target, manager, Map.of("status", "LOCKED", "reason", REASON)), 200, null);
+        for (String session : List.of(first, second)) {
+            expect(call("GET", inventories, session, null), 401, "UNAUTHORIZED");
+        }
+    }
+
+    @Test
+    void promotionAppliesToOldSessionWithoutElevatingItsDelegationAuthority() throws Exception {
+        User staff = fixture(RoleName.STAFF);
+        String session = login(staff);
+        String manager = login(fixture(RoleName.SUPER_ADMIN));
+        expect(call("PATCH", USERS + "/" + staff.getId(), manager,
+                Map.of("roles", List.of("STAFF", "ADMIN"), "reason", REASON)), 200, null);
+        expect(call("GET", "/api/v1/admin/products", session, null), 200, null);
+        expect(call("GET", USERS, session, null), 403, "FORBIDDEN");
+        expect(call("GET", USERS, login(staff), null), 200, null);
     }
 
     @Test
@@ -299,8 +343,8 @@ class AdminUserSecurityIntegrationTest {
             });
             assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
             start.countDown();
-            assertThat(List.of(a.get(30, TimeUnit.SECONDS).status(), b.get(30, TimeUnit.SECONDS).status()))
-                    .containsExactlyInAnyOrder(200, 403);
+            var statuses = List.of(a.get(30, TimeUnit.SECONDS).status(), b.get(30, TimeUnit.SECONDS).status());
+            assertThat(statuses).contains(200).anyMatch(status -> status == 401 || status == 403);
             assertThat(users.countActiveByRoleName(RoleName.SUPER_ADMIN)).isEqualTo(1);
             long changes = List.of(first, second).stream().flatMap(user -> userAudits(user.getId()).stream())
                     .filter(action -> action.equals("USER_UPDATED") || action.equals("USER_DISABLED")).count();
@@ -308,6 +352,297 @@ class AdminUserSecurityIntegrationTest {
         } finally {
             pool.shutdownNow();
         }
+    }
+
+    @Test
+    void everyAdminHandlerHasCatalogAuthorizationOrAnExplicitControlPlaneCheck() {
+        var codePattern = Pattern.compile("permission:([a-z.]+)");
+        var catalog = jdbc.queryForList("SELECT code FROM staff_permissions", String.class);
+        var loyaltyControllers = Set.of("LoyaltyAdminController", "LoyaltyMembershipAdminController");
+        mappings.getHandlerMethods().forEach((mapping, handler) -> {
+            if (mapping.getPatternValues().stream().noneMatch(path -> path.startsWith("/api/v1/admin/"))) {
+                return;
+            }
+            String controller = handler.getBeanType().getSimpleName();
+            if (loyaltyControllers.contains(controller)) {
+                // The controller checks the staff session. The use case checks the pilot operation.
+                PreAuthorize authorization = handler.getBeanType().getAnnotation(PreAuthorize.class);
+                assertThat(authorization).as("%s", mapping).isNotNull();
+                assertThat(authorization.value()).isEqualTo("hasAuthority('staff-session')");
+                return;
+            }
+            PreAuthorize authorization = handler.getMethodAnnotation(PreAuthorize.class);
+            assertThat(authorization).as("%s", mapping).isNotNull();
+            if (!controller.equals("StaffPermissionController")) {
+                var permission = codePattern.matcher(authorization.value());
+                assertThat(permission.find()).as("%s", mapping).isTrue();
+                assertThat(catalog).contains(permission.group(1));
+            }
+        });
+    }
+
+    @Test
+    void denyBeatsMultipleRolesAndInheritRestoresAccessInBothExistingSessions() throws Exception {
+        User target = fixture(RoleName.STAFF, RoleName.ADMIN);
+        String first = login(target);
+        String second = login(target);
+        String manager = login(fixture(RoleName.SUPER_ADMIN));
+        String path = USERS + "/" + target.getId() + "/permissions";
+        String products = "/api/v1/admin/products";
+        String reindex = products + "/search/reindex";
+        Result start = call("GET", path, manager, null);
+        expect(start, 200, null);
+        assertThat(permission(start, "brand.read").path("inheritedFrom")).hasSize(2);
+        expect(call("GET", products, first, null), 200, null);
+        expect(call("POST", reindex, second, null), 200, null);
+        assertThat(first).isNotEqualTo(second);
+
+        Result deny = override(path, "product.read", manager, "DENY", start);
+        expect(deny, 200, null);
+        assertThat(permission(deny, "product.read").path("source").asText()).isEqualTo("DENY");
+        Result blockBulk = override(path, "product.reindex", manager, "DENY", deny);
+        expect(blockBulk, 200, null);
+        for (String session : List.of(first, second)) {
+            expect(call("GET", products, session, null), 403, "FORBIDDEN");
+            expect(call("POST", reindex, session, null), 403, "FORBIDDEN");
+        }
+        var audit = audit(target.getId(), "STAFF_PERMISSION_OVERRIDE_CHANGED");
+        assertThat(audit.details().at("/scope/type").asText()).isEqualTo("GLOBAL");
+        assertThat(audit.details().at("/before/source").asText()).isEqualTo("ROLE");
+        assertThat(audit.details().at("/after/source").asText()).isEqualTo("DENY");
+        assertThat(audit.details().at("/reason").asText()).isEqualTo(REASON);
+
+        Result restored = override(path, "product.read", manager, "INHERIT", blockBulk);
+        expect(restored, 200, null);
+        assertThat(permission(restored, "product.read").path("source").asText()).isEqualTo("ROLE");
+        assertThat(permission(restored, "product.read").path("override").isNull()).isTrue();
+        for (String session : List.of(first, second)) {
+            expect(call("GET", products, session, null), 200, null);
+        }
+    }
+
+    @Test
+    void functionalGrantsCannotAssignScopeOrBypassDelegation() throws Exception {
+        User target = fixture(RoleName.STAFF);
+        String session = login(target);
+        User admin = fixture(RoleName.ADMIN);
+        String administrator = login(admin);
+        String manager = login(fixture(RoleName.SUPER_ADMIN));
+        String path = USERS + "/" + target.getId() + "/permissions";
+        Result start = call("GET", path, manager, null);
+        expect(start, 200, null);
+        assertThat(permission(start, "product.read").path("source").asText()).isEqualTo("DEFAULT_DENY");
+
+        expect(override(path, "product.read", administrator, "ALLOW", start), 403, "FORBIDDEN");
+        expect(override(path, "inventory.reservations", manager, "ALLOW", start), 403, "FORBIDDEN");
+        expect(override(path, "staff.accounts.write", manager, "ALLOW", start), 403, "FORBIDDEN");
+        User root = fixture(RoleName.SUPER_ADMIN);
+        String rootPath = USERS + "/" + root.getId() + "/permissions";
+        Result rootAccess = call("GET", rootPath, manager, null);
+        expect(rootAccess, 200, null);
+        expect(override(rootPath, "staff.accounts.write", manager, "DENY", rootAccess), 403, "FORBIDDEN");
+        expect(override(USERS + "/" + admin.getId() + "/permissions", "brand.read", administrator,
+                "ALLOW", start), 403, "FORBIDDEN");
+        expect(call("PUT", path + "/brand.read/override", manager, Map.of(
+                "scope", Map.of("type", "WAREHOUSE", "key", UUID.randomUUID()),
+                "mode", "ALLOW", "version", version(start), "reason", REASON)), 400, "BAD_REQUEST");
+        expect(call("PUT", path + "/brand.read/override", manager, Map.of(
+                "scope", Map.of("type", "GLOBAL", "key", UUID.randomUUID()),
+                "mode", "ALLOW", "version", version(start), "reason", REASON)), 400, "BAD_REQUEST");
+        assertThat(userAudits(target.getId())).doesNotContain("STAFF_PERMISSION_OVERRIDE_CHANGED");
+
+        Result granted = override(path, "product.read", manager, "ALLOW", start);
+        expect(granted, 200, null);
+        assertThat(permission(granted, "product.read").path("source").asText()).isEqualTo("ALLOW");
+        expect(call("GET", "/api/v1/admin/products", session, null), 200, null);
+        expect(call("GET", USERS, session, null), 403, "FORBIDDEN");
+        expect(call("GET", "/api/v1/admin/inventories/reservations", session, null), 403, "FORBIDDEN");
+        expect(call("GET", "/api/v1/admin/permissions/me", session, null), 200, null);
+    }
+
+    @Test
+    void administrativeSessionKeepsItsDelegationCeilingUntilRenewedAfterPromotion() throws Exception {
+        User actor = fixture(RoleName.ADMIN);
+        String oldSession = login(actor);
+        String manager = login(fixture(RoleName.SUPER_ADMIN));
+        User peer = fixture(RoleName.ADMIN);
+        String peerAccount = USERS + "/" + peer.getId();
+        String peerPermissions = peerAccount + "/permissions";
+        String staffPermissions = USERS + "/" + fixture(RoleName.STAFF).getId() + "/permissions";
+        String rolePermissions = "/api/v1/admin/roles/STAFF/permissions";
+
+        expect(call("PATCH", USERS + "/" + actor.getId(), manager,
+                Map.of("roles", List.of("ADMIN", "SUPER_ADMIN"), "reason", REASON)), 200, null);
+
+        Result peerSnapshot = call("GET", peerPermissions, manager, null);
+        Result staffSnapshot = call("GET", staffPermissions, oldSession, null);
+        Result roleSnapshot = call("GET", rolePermissions, manager, null);
+        expect(peerSnapshot, 200, null);
+        expect(staffSnapshot, 200, null);
+        expect(roleSnapshot, 200, null);
+
+        var proposed = Map.<String, Object>of("roles", List.of("ADMIN", "STAFF"));
+        expect(call("GET", peerPermissions, oldSession, null), 403, "FORBIDDEN");
+        expect(call("POST", peerPermissions + "/preview", oldSession, proposed), 403, "FORBIDDEN");
+        expect(override(peerPermissions, "brand.read", oldSession, "DENY", peerSnapshot), 403, "FORBIDDEN");
+        expect(override(staffPermissions, "product.read", oldSession, "ALLOW", staffSnapshot), 403, "FORBIDDEN");
+        expect(call("GET", rolePermissions, oldSession, null), 403, "FORBIDDEN");
+        expect(changeGrant(rolePermissions, "brand.read", oldSession, false, roleSnapshot), 403, "FORBIDDEN");
+        expect(call("PATCH", peerAccount, oldSession, Map.of("firstName", "Forbidden")), 403, "FORBIDDEN");
+
+        assertThat(version(call("GET", peerPermissions, manager, null))).isEqualTo(version(peerSnapshot));
+        assertThat(userAudits(peer.getId())).doesNotContain("USER_UPDATED", "STAFF_PERMISSION_OVERRIDE_CHANGED");
+
+        String newSession = login(actor);
+        expect(call("GET", peerPermissions, newSession, null), 200, null);
+        expect(call("POST", peerPermissions + "/preview", newSession, proposed), 200, null);
+        expect(override(peerPermissions, "brand.read", newSession, "DENY", peerSnapshot), 200, null);
+        expect(call("GET", rolePermissions, newSession, null), 200, null);
+        expect(call("PATCH", peerAccount, newSession, Map.of("firstName", "Approved")), 200, null);
+    }
+
+    @Test
+    void roleGrantChangesInvalidateWarmSessionsAndUnionsOtherRoleGrants() throws Exception {
+        String manager = login(fixture(RoleName.SUPER_ADMIN));
+        String admin = login(fixture(RoleName.ADMIN));
+        String staff = login(fixture(RoleName.STAFF));
+        String multi = login(fixture(RoleName.ADMIN, RoleName.STAFF));
+        String path = "/api/v1/admin/roles/STAFF/permissions";
+        String brands = "/api/v1/admin/brands";
+        String brand = brands + "/" + UUID.randomUUID();
+        Result start = call("GET", path, manager, null);
+        expect(start, 200, null);
+        expect(call("GET", brands, staff, null), 200, null);
+        expect(call("GET", brands, multi, null), 200, null);
+        expect(call("GET", brand, staff, null), 404, "BRAND_NOT_FOUND");
+        expect(changeGrant(path, "brand.read", admin, false, start), 403, "FORBIDDEN");
+        expect(changeGrant(path, "inventory.reservations", manager, true, start), 403, "FORBIDDEN");
+        Result changed = changeGrant(path, "brand.read", manager, false, start);
+        expect(changed, 200, null);
+        try {
+            expect(call("GET", brands, staff, null), 403, "FORBIDDEN");
+            expect(call("GET", brand, staff, null), 403, "FORBIDDEN");
+            expect(call("GET", brands, multi, null), 200, null);
+            expect(call("GET", brand, multi, null), 404, "BRAND_NOT_FOUND");
+            expect(changeGrant(path, "brand.read", manager, true, start), 409, "CONCURRENT_MODIFICATION");
+        } finally {
+            expect(changeGrant(path, "brand.read", manager, true, changed), 200, null);
+        }
+        expect(call("GET", brands, staff, null), 200, null);
+    }
+
+    @Test
+    void rolePreviewUsesVersionAndRevokesOnlyOutOfScopeAllows() throws Exception {
+        String manager = login(fixture(RoleName.SUPER_ADMIN));
+        User target = fixture(RoleName.ADMIN);
+        String session = login(target);
+        String user = USERS + "/" + target.getId();
+        String path = user + "/permissions";
+        Result start = call("GET", path, manager, null);
+        Result granted = override(path, "inventory.reservations", manager, "ALLOW", start);
+        expect(granted, 200, null);
+        Result preview = call("POST", path + "/preview", manager, Map.of("roles", List.of("STAFF")));
+        expect(preview, 200, null);
+        assertThat(preview.body().at("/data/reviewRequired").toString()).contains("inventory.reservations");
+        Result intervening = override(path, "brand.read", manager, "DENY", granted);
+        expect(intervening, 200, null);
+        var demotion = Map.<String, Object>of("roles", List.of("STAFF"), "reason", REASON,
+                "permissionVersion", version(preview));
+        expect(call("PATCH", user, manager, demotion), 409, "CONCURRENT_MODIFICATION");
+        var refreshed = new HashMap<>(demotion);
+        refreshed.put("permissionVersion", version(intervening));
+        expect(call("PATCH", user, manager, refreshed), 200, null);
+        expect(call("GET", "/api/v1/admin/inventories/reservations", session, null), 403, "FORBIDDEN");
+        Result after = call("GET", path, manager, null);
+        assertThat(permission(after, "inventory.reservations").path("override").isNull()).isTrue();
+        assertThat(permission(after, "brand.read").path("source").asText()).isEqualTo("DENY");
+        assertThat(audit(target.getId(), "USER_UPDATED").details().at("/revokedOverrides/0/code").asText())
+                .isEqualTo("inventory.reservations");
+    }
+
+    @Test
+    void concurrentOverrideEditorsCannotBothCommitTheSameVersion() throws Exception {
+        User target = fixture(RoleName.STAFF);
+        User actor = fixture(RoleName.ADMIN);
+        String first = login(actor);
+        String second = login(actor);
+        String path = USERS + "/" + target.getId() + "/permissions";
+        Result start = call("GET", path, first, null);
+        expect(start, 200, null);
+        var pool = Executors.newFixedThreadPool(2);
+        var ready = new CountDownLatch(2);
+        var go = new CountDownLatch(1);
+        try {
+            var a = pool.submit(() -> {
+                ready.countDown();
+                assertThat(go.await(5, TimeUnit.SECONDS)).isTrue();
+                return override(path, "brand.read", first, "DENY", start);
+            });
+            var b = pool.submit(() -> {
+                ready.countDown();
+                assertThat(go.await(5, TimeUnit.SECONDS)).isTrue();
+                return override(path, "brand.read", second, "ALLOW", start);
+            });
+            assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
+            go.countDown();
+            assertThat(List.of(a.get(30, TimeUnit.SECONDS).status(), b.get(30, TimeUnit.SECONDS).status()))
+                    .containsExactlyInAnyOrder(200, 409);
+            assertThat(userAudits(target.getId())).containsExactly("STAFF_PERMISSION_OVERRIDE_CHANGED");
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void overrideAndItsVersionRollBackWhenAuditFails() throws Exception {
+        User target = fixture(RoleName.STAFF);
+        String session = login(target);
+        String manager = login(fixture(RoleName.ADMIN));
+        String path = USERS + "/" + target.getId() + "/permissions";
+        Result start = call("GET", path, manager, null);
+        expect(call("GET", "/api/v1/admin/brands", session, null), 200, null);
+        jdbc.execute("""
+                CREATE TRIGGER reject_override_audit BEFORE INSERT ON audit_logs FOR EACH ROW
+                BEGIN
+                  IF NEW.entity_id = '%s' AND NEW.action = 'STAFF_PERMISSION_OVERRIDE_CHANGED' THEN
+                    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Permission audit test failure';
+                  END IF;
+                END
+                """.formatted(target.getId()));
+        try {
+            expect(override(path, "brand.read", manager, "DENY", start), 500, "INTERNAL_SERVER_ERROR");
+        } finally {
+            jdbc.execute("DROP TRIGGER reject_override_audit");
+        }
+        Result after = call("GET", path, manager, null);
+        assertThat(version(after)).isEqualTo(version(start));
+        assertThat(permission(after, "brand.read").path("source").asText()).isEqualTo("ROLE");
+        assertThat(userAudits(target.getId())).doesNotContain("STAFF_PERMISSION_OVERRIDE_CHANGED");
+        expect(call("GET", "/api/v1/admin/brands", session, null), 200, null);
+    }
+
+    private Result override(String path, String code, String token, String mode, Result snapshot) throws Exception {
+        return call("PUT", path + "/" + code + "/override", token, Map.of(
+                "scope", Map.of("type", "GLOBAL", "key", ""),
+                "mode", mode, "version", version(snapshot), "reason", REASON));
+    }
+
+    private Result changeGrant(String path, String code, String token, boolean granted, Result snapshot) throws Exception {
+        return call("PUT", path + "/" + code, token,
+                Map.of("granted", granted, "version", version(snapshot), "reason", REASON));
+    }
+
+    private static String version(Result snapshot) {
+        return snapshot.body().at("/data/version").asText();
+    }
+
+    private static JsonNode permission(Result snapshot, String code) {
+        for (JsonNode entry : snapshot.body().at("/data/permissions")) {
+            if (entry.path("code").asText().equals(code)) {
+                return entry;
+            }
+        }
+        throw new AssertionError("Missing permission " + code + " in " + snapshot.body());
     }
 
     @Test

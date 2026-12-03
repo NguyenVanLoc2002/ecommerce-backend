@@ -29,7 +29,7 @@ import java.util.UUID;
 @RequestMapping(AppConstants.API_V1 + "/admin/vouchers")
 @RequiredArgsConstructor
 @SecurityRequirement(name = "bearerAuth")
-@PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN', 'STAFF')")
+@PreAuthorize("denyAll()")
 public class AdminVoucherController {
 
     private final VoucherService voucherService;
@@ -38,18 +38,21 @@ public class AdminVoucherController {
 
     @Operation(summary = "Get voucher by ID")
     @GetMapping("/{id}")
+    @PreAuthorize("hasAuthority('permission:voucher.read')")
     public ApiResponse<VoucherResponse> getById(@PathVariable UUID id) {
         return ApiResponse.success(voucherService.getById(id));
     }
 
     @Operation(summary = "Get voucher by code")
     @GetMapping("/code/{code}")
+    @PreAuthorize("hasAuthority('permission:voucher.read')")
     public ApiResponse<VoucherResponse> getByCode(@PathVariable String code) {
         return ApiResponse.success(voucherService.getByCode(code));
     }
 
     @Operation(summary = "List vouchers (filterable, paginated)")
     @GetMapping
+    @PreAuthorize("hasAuthority('permission:voucher.read')")
     public ApiResponse<PagedResponse<VoucherResponse>> getVouchers(
             VoucherFilter filter,
             @PageableDefault(size = AppConstants.DEFAULT_PAGE_SIZE) Pageable pageable) {
@@ -58,6 +61,7 @@ public class AdminVoucherController {
 
     @Operation(summary = "Get usage history for a voucher")
     @GetMapping("/{id}/usages")
+    @PreAuthorize("hasAuthority('permission:voucher.read')")
     public ApiResponse<PagedResponse<VoucherUsageResponse>> getUsages(
             @PathVariable UUID id,
             @PageableDefault(size = AppConstants.DEFAULT_PAGE_SIZE) Pageable pageable) {
@@ -68,14 +72,14 @@ public class AdminVoucherController {
 
     @Operation(summary = "Create a voucher for a promotion")
     @PostMapping
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN')")
+    @PreAuthorize("hasAuthority('permission:voucher.write')")
     public ApiResponse<VoucherResponse> create(@Valid @RequestBody CreateVoucherRequest request) {
         return ApiResponse.created(voucherService.createVoucher(request));
     }
 
     @Operation(summary = "Update a voucher")
     @PatchMapping("/{id}")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN')")
+    @PreAuthorize("hasAuthority('permission:voucher.write')")
     public ApiResponse<VoucherResponse> update(
             @PathVariable UUID id,
             @Valid @RequestBody UpdateVoucherRequest request) {
@@ -84,7 +88,7 @@ public class AdminVoucherController {
 
     @Operation(summary = "Soft-delete a voucher")
     @DeleteMapping("/{id}")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN')")
+    @PreAuthorize("hasAuthority('permission:voucher.write')")
     public ApiResponse<Void> delete(@PathVariable UUID id) {
         voucherService.deleteVoucher(id);
         return ApiResponse.noContent();

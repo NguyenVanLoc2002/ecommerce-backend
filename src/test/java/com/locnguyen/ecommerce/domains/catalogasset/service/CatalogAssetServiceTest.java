@@ -49,7 +49,8 @@ class CatalogAssetServiceTest {
     void setUp() {
         SecurityContextHolder.clearContext();
         SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(
-                "system", "", List.of(new SimpleGrantedAuthority("ROLE_ADMIN"))));
+                "system", "", List.of(new SimpleGrantedAuthority("permission:catalog.upload.write"),
+                        new SimpleGrantedAuthority("permission:catalog.upload.product"))));
         R2StorageProperties properties = new R2StorageProperties();
         properties.setPublicBaseUrl("https://assets.example.com");
         properties.setCatalogPrefix("catalog/products");
@@ -89,7 +90,7 @@ class CatalogAssetServiceTest {
     @Test
     void requestUpload_whenStaffRequestsCategoryImage_allowsPurpose() {
         SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(
-                "staff", "", List.of(new SimpleGrantedAuthority("ROLE_STAFF"))));
+                "staff", "", List.of(new SimpleGrantedAuthority("permission:catalog.upload.write"))));
         CreateCatalogUploadRequest request = request("category.png", "image/png", 123);
         request.setPurpose(CatalogUploadPurpose.CATEGORY_IMAGE);
         when(storageService.presignPut(any(), eq("image/png"), any())).thenReturn(new PresignedUpload("https://signed.example", Instant.now().plusSeconds(300)));
@@ -104,7 +105,7 @@ class CatalogAssetServiceTest {
     @Test
     void requestUpload_whenStaffRequestsProductImage_forbidsPurpose() {
         SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(
-                "staff", "", List.of(new SimpleGrantedAuthority("ROLE_STAFF"))));
+                "staff", "", List.of(new SimpleGrantedAuthority("permission:catalog.upload.write"))));
 
         assertThatThrownBy(() -> service.requestUpload(request("product.png", "image/png", 123)))
                 .isInstanceOf(AppException.class).extracting(e -> ((AppException) e).getErrorCode())
@@ -167,7 +168,8 @@ class CatalogAssetServiceTest {
     void completeUpload_whenActorDoesNotOwnIntent_forbidsVerification() {
         CatalogUpload upload = upload(CatalogAssetStatus.REQUESTED);
         SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(
-                "another-admin", "", List.of(new SimpleGrantedAuthority("ROLE_ADMIN"))));
+                "another-admin", "", List.of(new SimpleGrantedAuthority("permission:catalog.upload.write"),
+                        new SimpleGrantedAuthority("permission:catalog.upload.product"))));
         when(uploadRepository.findByStorageKey(upload.getStorageKey())).thenReturn(Optional.of(upload));
 
         assertThatThrownBy(() -> service.completeUpload(upload.getStorageKey()))

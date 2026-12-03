@@ -23,10 +23,10 @@ Shared response, error, auth, enum, and pagination rules are defined in [api-com
 - The shared auth backend returns only the access token in the JSON response body for all user types.
 - The shared auth backend stores the refresh token in an HttpOnly cookie for all user types.
 - There is no separate admin login controller or separate admin refresh-token mechanism.
-- URL-level access for `/api/v1/admin/**`: `STAFF`, `ADMIN`, or `SUPER_ADMIN`
-- Some endpoints are stricter via `@PreAuthorize`.
+- URL-level access for `/api/v1/admin/**` requires an active staff session.
+- Endpoint permissions are resolved on the server. See [Staff effective permissions](staff-permissions.md) for the catalog, overrides, delegation and API.
 
-Role summary by module:
+Default role grants by module:
 
 - `ADMIN`, `SUPER_ADMIN` only:
   - admin products and variants
@@ -1742,6 +1742,7 @@ endpoints all reject CUSTOMER-only accounts:
   - `status`: `UserStatus`
   - `roles`: replace assigned roles. Must be non-empty when provided. `CUSTOMER` is rejected.
   - `reason`: required when the request changes the role set or status
+  - `permissionVersion`: optional version from the role preview. A stale version returns `409 CONCURRENT_MODIFICATION`.
   - **Not updatable** here: `email`, `password`. Update these via dedicated flows.
 - `UserResponse`
   - `id`, `email`, `firstName`, `lastName`, `phoneNumber`
@@ -1791,8 +1792,9 @@ the account and the access token.
 ### Soft-delete behaviour
 
 - `DELETE` performs a soft delete and sets status to `INACTIVE`.
-- Deleted users cannot log in or refresh their session. Staff write operations also
-  validate the caller's current account state when an existing access token is presented.
+- Deleted users cannot log in or refresh their session. Each authenticated request checks
+  the current account state and assigned roles. Locked or deleted callers receive
+  `401 UNAUTHORIZED` on protected routes.
 
 ### Error codes
 

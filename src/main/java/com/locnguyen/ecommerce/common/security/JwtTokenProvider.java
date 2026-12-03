@@ -65,6 +65,7 @@ public class JwtTokenProvider {
 
         return Jwts.builder()
                 .subject(username)
+                .id(UUID.randomUUID().toString())
                 .claim(ROLES_CLAIM, roles)
                 .claim(FAMILY_ID_CLAIM, familyId)
                 .claim(TOKEN_TYPE_CLAIM, ACCESS_TOKEN_TYPE)

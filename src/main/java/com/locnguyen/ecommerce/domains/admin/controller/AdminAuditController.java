@@ -31,13 +31,14 @@ import java.util.UUID;
 @RequestMapping(AppConstants.API_V1 + "/admin/audit-logs")
 @RequiredArgsConstructor
 @SecurityRequirement(name = "bearerAuth")
-@PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN')")
+@PreAuthorize("denyAll()")
 public class AdminAuditController {
 
     private final AuditLogService auditLogService;
 
     @Operation(summary = "List audit logs (paginated, filterable)")
     @GetMapping
+    @PreAuthorize("hasAuthority('permission:audit.read')")
     public ApiResponse<PagedResponse<AuditLogResponse>> getAuditLogs(
             AuditLogFilter filter,
             @PageableDefault(
@@ -50,6 +51,7 @@ public class AdminAuditController {
 
     @Operation(summary = "Get audit log entry by ID")
     @GetMapping("/{id}")
+    @PreAuthorize("hasAuthority('permission:audit.read')")
     public ApiResponse<AuditLogResponse> getAuditLog(@PathVariable UUID id) {
         return ApiResponse.success(auditLogService.getAuditLogById(id));
     }
