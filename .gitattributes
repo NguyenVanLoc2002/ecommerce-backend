@@ -1,5 +1,6 @@
 /mvnw text eol=lf
 *.cmd text eol=crlf
 
-# Keep Java blobs normalized while matching Spotless in checkouts.
+# Match Spotless line endings in checkouts while keeping Git blobs normalized.
+/pom.xml text eol=crlf
 src/*/java/**/*.java text eol=crlf

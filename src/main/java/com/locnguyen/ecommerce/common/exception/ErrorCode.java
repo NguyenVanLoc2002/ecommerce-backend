@@ -97,6 +97,8 @@ public enum ErrorCode {
             "Attribute value is currently used by one or more variants"),
 
     // ─── Inventory ──────────────────────────────────────────────────────────
+    INVENTORY_EXPORT_LIMIT_EXCEEDED(HttpStatus.UNPROCESSABLE_ENTITY, "INVENTORY_EXPORT_LIMIT_EXCEEDED",
+            "Inventory export exceeds the synchronous row limit. Narrow the scope and retry."),
     INVENTORY_NOT_FOUND(HttpStatus.NOT_FOUND, "INVENTORY_NOT_FOUND",
             "Inventory record not found"),
     INVENTORY_NOT_ENOUGH(HttpStatus.UNPROCESSABLE_ENTITY, "INVENTORY_NOT_ENOUGH",

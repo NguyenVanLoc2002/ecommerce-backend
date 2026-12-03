@@ -846,6 +846,49 @@ Order detail may include the optional checkout delivery estimate captured at ord
 - Response:
   - `ApiResponse<PagedResponse<InventoryListItemResponse>>`
 
+### POST `/api/v1/admin/inventories/export`
+
+Downloads the physical count workbook. Send JSON and request the response as a binary blob. The route uses the same global warehouse roles as Reservations: `ADMIN` and `SUPER_ADMIN` can export every non-deleted warehouse. `STAFF` receives 403 because the backend has no authoritative per-staff warehouse assignment. A warehouse filter does not grant access.
+
+| Mode | Body | Rows |
+| --- | --- | --- |
+| `TEMPLATE` | `{"mode":"TEMPLATE"}` | Empty workbook with instructions and column headers |
+| `ALL` | `{"mode":"ALL"}` | All visible stock records |
+| `FILTERED` | `{"mode":"FILTERED","filter":{"warehouseId":"<warehouse UUID>","lowStock":true}}` | Every matching stock record, using the list filters above, including matches beyond the current page |
+| `SELECTED` | `{"mode":"SELECTED","inventoryIds":["<inventory UUID>"]}` | Exactly the distinct inventory row IDs from `InventoryListItemResponse.id` |
+
+`filter` and `inventoryIds` are mutually exclusive and only accepted for the indicated modes. The list endpoint still accepts its existing paging and sort parameters. Export has no paging input and orders by inventory ID ascending. A missing, deleted or otherwise invisible selected row fails the entire download. Roles, IDs, and visibility are checked at the server. An empty filter result returns a workbook with headers and zero rows.
+
+HTTP 200 returns `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet` with `Cache-Control: no-store`. The following response headers are exposed to allowed browser origins:
+
+- `Content-Disposition` supplies the filename `inventory-count-<count_batch_code>.xlsx`.
+- `X-Inventory-Row-Count` is the number of data rows.
+- `X-Inventory-Warehouse-Count` is the number of distinct warehouse IDs in those rows. Each warehouse code/name is in the sheet.
+
+| HTTP | Error |
+| --- | --- |
+| 400 | `BAD_REQUEST` for malformed JSON, UUID or mode |
+| 401 / 403 | Authentication missing or actor lacks export access |
+| 404 | `INVENTORY_NOT_FOUND` when any selected row is unavailable |
+| 422 | `VALIDATION_ERROR` for incompatible or missing mode inputs, unknown variant status, or more than 10,000 supplied IDs |
+| 422 | `INVENTORY_EXPORT_LIMIT_EXCEEDED` when the result exceeds 10,000 rows. Narrow the filter or select a smaller set. No partial workbook is returned. |
+
+#### Workbook v1 contract for BE #118 and AW #67
+
+- Sheet `Instructions`: cell A1 is `template_version` and B1 is text `1`. A2 is `count_batch_code` and B2 is a server-generated text UUID unique to each download. Keep this code when editing or retrying the same workbook. A3 is `exported_at_utc` and B3 is an ISO-8601 UTC timestamp for workbook generation. The download does not create an import batch in the database.
+- Sheet `Inventory`, row 1 exact headers: `warehouse_code`, `warehouse_name`, `sku`, `inventory_id`, `variant_id`, `warehouse_id`, `on_hand`, `reserved`, `available`, `stock_version`, `counted_on_hand`, `reason`. Data starts at row 2. Codes, names, SKU, UUIDs and the decimal stock version are text cells to preserve zeros and precision. On-hand, reserved and available are numeric snapshots, with available computed as on-hand minus reserved.
+- The operator fills `counted_on_hand` (absolute non-negative integer) and `reason` (text). Both start blank. A blank count is unfilled, while numeric `0` is a completed count of zero. The workbook does not prescribe import validation or reason requirements.
+- For #118, resolve each row by warehouse code and SKU and cross-check its three IDs. `stock_version` comes from the inventory row at export. Use current database authorization, balances and versions in preview and confirmation. The worksheet snapshot is informational and can be edited by the file holder.
+- Above the synchronous limit, a background export job would require a separate contract for queuing, result storage and download authorization.
+
+#### Synchronous limit measurement
+
+On 2026-12-03 in Codex Cloud (Temurin 17, MariaDB 11.4, Redis 7.2, 4 CPU quota), the HTTP integration fixture exported 5,000 variants across two warehouses, 10,000 rows total. Three complete downloads took 4,375 ms, 3,777 ms and 2,411 ms, with files of 525,068, 525,064 and 525,067 bytes. Each export used one data query and zero lazy entity fetches. At 10,001 matched rows, the API returned the limit error before generating a file.
+
+The synchronous endpoint holds a bounded row projection, writes the sheet with a 100-row SXSSF window and buffers the compressed response before returning it. Keep the current limit at 10,000 rows based on this fixture. Larger exports are candidates for a background job. This test measures single downloads on synthetic data in the dev/test environment.
+
+Reproduce with `bash ./mvnw -Dapi.version=1.44 -Dtest=InventoryExportIntegrationTest test` on a clean test environment with Docker.
+
 ### GET `/api/v1/admin/inventories/variant/{variantId}`
 
 - Access: `STAFF`, `ADMIN`, `SUPER_ADMIN`
