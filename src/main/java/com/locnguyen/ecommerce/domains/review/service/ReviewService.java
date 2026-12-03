@@ -6,9 +6,12 @@ import com.locnguyen.ecommerce.domains.review.dto.CreateReviewRequest;
 import com.locnguyen.ecommerce.domains.review.dto.ModerateReviewRequest;
 import com.locnguyen.ecommerce.domains.review.dto.RatingCount;
 import com.locnguyen.ecommerce.domains.review.dto.ReviewFilter;
+import com.locnguyen.ecommerce.domains.review.dto.ReviewImageContent;
+import com.locnguyen.ecommerce.domains.review.dto.ReviewMediaResponse;
 import com.locnguyen.ecommerce.domains.review.dto.ReviewResponse;
 import com.locnguyen.ecommerce.domains.review.dto.UpdateReviewStatusRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.util.List;
 import java.util.UUID;
@@ -16,6 +19,18 @@ import java.util.UUID;
 public interface ReviewService {
 
     ReviewResponse createReview(Customer customer, CreateReviewRequest request);
+
+    ReviewMediaResponse.Upload uploadImage(Customer customer, UUID orderItemId, MultipartFile file);
+
+    ReviewResponse getMyReview(Customer customer, UUID reviewId);
+
+    ReviewResponse getProductReview(UUID productId, UUID reviewId);
+
+    ReviewImageContent readOwnImage(Customer customer, UUID reviewId, UUID assetId, boolean thumbnail);
+
+    ReviewImageContent readProductImage(UUID productId, UUID reviewId, UUID assetId, boolean thumbnail);
+
+    ReviewImageContent readModerationImage(UUID reviewId, UUID assetId, boolean thumbnail);
 
     ReviewResponse getReviewById(UUID id);
 

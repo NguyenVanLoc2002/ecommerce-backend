@@ -11,6 +11,7 @@ import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.s3.S3ClientBuilder;
 import software.amazon.awssdk.services.s3.presigner.S3Presigner;
 
 @Configuration
@@ -20,12 +21,17 @@ public class R2StorageConfig {
 
     @Bean
     S3Client r2S3Client(R2StorageProperties properties) {
+        return clientBuilder(required(properties.getEndpoint(), "endpoint"),
+                required(properties.getRegion(), "region"), required(properties.getAccessKeyId(), "access-key-id"),
+                required(properties.getSecretAccessKey(), "secret-access-key")).build();
+    }
+
+    static S3ClientBuilder clientBuilder(String endpoint, String region, String accessKeyId, String secretAccessKey) {
         return S3Client.builder()
-                .endpointOverride(URI.create(required(properties.getEndpoint(), "endpoint")))
-                .region(Region.of(required(properties.getRegion(), "region")))
-                .credentialsProvider(credentials(properties))
-                .forcePathStyle(true)
-                .build();
+                .endpointOverride(URI.create(endpoint))
+                .region(Region.of(region))
+                .credentialsProvider(StaticCredentialsProvider.create(AwsBasicCredentials.create(accessKeyId, secretAccessKey)))
+                .forcePathStyle(true);
     }
 
     @Bean

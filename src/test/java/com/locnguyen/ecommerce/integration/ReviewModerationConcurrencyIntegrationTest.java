@@ -2,6 +2,15 @@ package com.locnguyen.ecommerce.integration;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
+import java.util.List;
+import javax.imageio.ImageIO;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -16,6 +25,12 @@ import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.MariaDBContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.containers.wait.strategy.Wait;
+import org.testcontainers.images.builder.Transferable;
+import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
+import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
+import software.amazon.awssdk.regions.Region;
+import software.amazon.awssdk.services.s3.S3Client;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -37,11 +52,24 @@ class ReviewModerationConcurrencyIntegrationTest {
 
     private static final String PASSWORD = "ReviewFixture123";
     private static final Duration TIMEOUT = Duration.ofSeconds(20);
+    private static final String REVIEW_BUCKET = "test-review-images";
+    private static final String STORAGE_USER = "review-test-user";
+    private static final String STORAGE_PASSWORD = "review-test-password";
 
     @Container
     static final MariaDBContainer<?> DATABASE = new MariaDBContainer<>("mariadb:11.4");
     @Container
     static final GenericContainer<?> REDIS = new GenericContainer<>("redis:7.2-alpine").withExposedPorts(6379);
+    @Container
+    static final GenericContainer<?> STORAGE = new GenericContainer<>("chrislusf/seaweedfs:3.89")
+            .withCopyToContainer(Transferable.of("""
+                    {"identities":[{"name":"review-tests","credentials":[{"accessKey":"%s","secretKey":"%s"}],
+                    "actions":["Admin","Read","Write","List"]}]}
+                    """.formatted(STORAGE_USER, STORAGE_PASSWORD)), "/etc/seaweedfs/s3-review.json")
+            .withCommand("server", "-ip=127.0.0.1", "-ip.bind=0.0.0.0", "-s3",
+                    "-s3.config=/etc/seaweedfs/s3-review.json", "-dir=/data")
+            .withExposedPorts(8333)
+            .waitingFor(Wait.forHttp("/").forStatusCode(403));
 
     @DynamicPropertySource
     static void configure(DynamicPropertyRegistry registry) {
@@ -51,6 +79,30 @@ class ReviewModerationConcurrencyIntegrationTest {
         registry.add("spring.data.redis.host", REDIS::getHost);
         registry.add("spring.data.redis.port", () -> REDIS.getMappedPort(6379));
         registry.add("app.jwt.secret", () -> "isolated-review-integration-signing-key".repeat(2));
+        registry.add("app.storage.review-images.enabled", () -> true);
+        registry.add("app.storage.review-images.endpoint", ReviewModerationConcurrencyIntegrationTest::storageEndpoint);
+        registry.add("app.storage.review-images.region", () -> "us-east-1");
+        registry.add("app.storage.review-images.access-key-id", () -> STORAGE_USER);
+        registry.add("app.storage.review-images.secret-access-key", () -> STORAGE_PASSWORD);
+        registry.add("app.storage.review-images.bucket", () -> REVIEW_BUCKET);
+        registry.add("app.storage.review-images.cleanup-fixed-delay-ms", () -> 500);
+    }
+
+    @BeforeAll
+    static void createReviewBucket() {
+        try (var client = storageClient()) {
+            client.createBucket(request -> request.bucket(REVIEW_BUCKET));
+        }
+    }
+
+    private static String storageEndpoint() {
+        return "http://" + STORAGE.getHost() + ":" + STORAGE.getMappedPort(8333);
+    }
+
+    private static S3Client storageClient() {
+        return S3Client.builder().endpointOverride(URI.create(storageEndpoint())).region(Region.US_EAST_1)
+                .forcePathStyle(true).credentialsProvider(StaticCredentialsProvider.create(
+                        AwsBasicCredentials.create(STORAGE_USER, STORAGE_PASSWORD))).build();
     }
 
     @LocalServerPort int port;
@@ -133,6 +185,9 @@ class ReviewModerationConcurrencyIntegrationTest {
         assertThat(review.path("status").asText()).isEqualTo("PENDING");
         assertThat(review.path("productImageUrl").asText()).isEqualTo("https://example.test/catalog.jpg");
         assertThat(review.path("comment").asText()).isEqualTo("Review text only");
+        assertThat(review.path("mediaCount").asInt(-1)).isZero();
+        assertThat(review.path("media").isArray()).isTrue();
+        assertThat(review.path("media")).isEmpty();
         assertThat(getPageItems(productPath, viewer)).isEmpty();
         var duplicate = post(customerPath, owner, body);
         assertThat(duplicate.statusCode()).isEqualTo(409);
@@ -163,6 +218,177 @@ class ReviewModerationConcurrencyIntegrationTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"APPROVED", "REJECTED"})
+    void privateImageBytesFollowReviewVisibility(String decision) throws Exception {
+        ReviewFixture fixture = fixture();
+        String owner = login(fixture.customerEmail());
+        String viewer = login(customer().email());
+        String staff = login(user("STAFF"));
+        String first = uploadedId(owner, fixture.orderItemId(), png());
+        List<String> assetIds = decision.equals("APPROVED")
+                ? List.of(uploadedId(owner, fixture.orderItemId(), png()), first) : List.of(first);
+        var direct = HttpRequest.newBuilder(URI.create(storageEndpoint() + "/" + REVIEW_BUCKET
+                + "/review-images/" + first + "/image")).timeout(TIMEOUT).GET().build();
+        assertThat(http.send(direct, HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(403);
+
+        JsonNode created = responseData(post("/api/v1/reviews", owner,
+                Map.of("orderItemId", fixture.orderItemId(), "rating", 4, "mediaAssetIds", assetIds)), 200);
+        String id = created.path("id").asText();
+        String adminPath = "/api/v1/admin/reviews/" + id;
+        String ownerPath = "/api/v1/reviews/my/" + id;
+        String storefront = "/api/v1/reviews/product/" + fixture.productId() + "/" + id;
+        String storefrontImage = storefront + "/media/" + first;
+        assertThat(created.path("productImageUrl").asText()).isEqualTo("https://example.test/catalog.jpg");
+        assertThat(created.path("mediaCount").asInt()).isEqualTo(assetIds.size());
+        assertThat(get(ownerPath, viewer).statusCode()).isEqualTo(404);
+        assertThat(get(ownerPath + "/media/" + first, viewer).statusCode()).isEqualTo(404);
+        assertThat(get(adminPath + "/media/" + first, owner).statusCode()).isEqualTo(403);
+        assertThat(get(storefront, viewer).statusCode()).isEqualTo(404);
+        assertThat(get(storefrontImage, viewer).statusCode()).isEqualTo(404);
+        assertThat(get(storefrontImage, null).statusCode()).isEqualTo(401);
+
+        JsonNode detail = responseData(get(adminPath, staff), 200);
+        assertThat(detail.path("media")).extracting(image -> image.path("assetId").asText()).containsExactlyElementsOf(assetIds);
+        JsonNode item = detail.path("media").get(0);
+        assertThat(item.path("width").asInt()).isEqualTo(480);
+        assertThat(item.path("height").asInt()).isEqualTo(240);
+        assertThat(item.path("type").asText()).isEqualTo("IMAGE");
+        assertThat(item.path("sizeBytes").asInt()).isPositive();
+        assertThat(item.path("position").asInt(-1)).isZero();
+        assertImage(item.path("url").asText(), staff, 480, 240);
+        assertImage(ownerPath + "/media/" + first, owner, 480, 240);
+        JsonNode list = getPageItems("/api/v1/admin/reviews?productId=" + fixture.productId(), staff);
+        assertThat(list).anySatisfy(row -> {
+            assertThat(row.path("id").asText()).isEqualTo(id);
+            assertThat(row.path("mediaCount").asInt()).isEqualTo(assetIds.size());
+            assertThat(row.has("media")).isFalse();
+            assertThat(row.path("mediaPreview").path("thumbnailUrl").asText()).isEqualTo(item.path("thumbnailUrl").asText());
+        });
+        assertImage(item.path("thumbnailUrl").asText(), staff, 240, 120);
+
+        assertThat(patch(adminPath + "/status", staff, Map.of("status", decision)).join().statusCode()).isEqualTo(200);
+        if (decision.equals("APPROVED")) {
+            assertImage(storefrontImage, viewer, 480, 240);
+            assertThat(responseData(get(storefront, viewer), 200).path("mediaCount").asInt()).isEqualTo(2);
+            String admin = login(user("ADMIN"));
+            assertThat(http.send(request("/api/v1/reviews/" + id).header("Authorization", "Bearer " + admin)
+                    .DELETE().build(), HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(200);
+            assertThat(get(storefrontImage, viewer).statusCode()).isEqualTo(404);
+            assertThat(get(ownerPath + "/media/" + first, owner).statusCode()).isEqualTo(404);
+            assertThat(get(adminPath + "/media/" + first, staff).statusCode()).isEqualTo(404);
+        } else {
+            assertThat(get(storefrontImage, viewer).statusCode()).isEqualTo(404);
+            assertImage(ownerPath + "/media/" + first, owner, 480, 240);
+            try (var client = storageClient()) {
+                client.deleteObject(request -> request.bucket(REVIEW_BUCKET).key("review-images/" + first + "/image"));
+            }
+            assertThat(get(ownerPath + "/media/" + first, owner).statusCode()).isEqualTo(404);
+        }
+    }
+
+    @Test
+    void rejectsWrongOrderAndUnreadyImagesAtomicallyAndCleansExpiredUpload() throws Exception {
+        CustomerFixture customer = customer();
+        ReviewFixture fixture = fixture(customer);
+        ReviewFixture otherItem = fixture(customer);
+        String owner = login(customer.email());
+        String other = login(customer().email());
+        byte[] bytes = png();
+        assertThat(upload(other, fixture.orderItemId(), bytes).statusCode()).isEqualTo(404);
+        assertThat(upload(owner, fixture.orderItemId(), "interrupted".getBytes(StandardCharsets.UTF_8)).statusCode())
+                .isEqualTo(422);
+        String valid = uploadedId(owner, fixture.orderItemId(), bytes);
+        String staged = uploadedId(owner, fixture.orderItemId(), bytes);
+        jdbc.update("UPDATE review_images SET ready = false WHERE id = ?", staged);
+        assertThat(post("/api/v1/reviews", owner, Map.of("orderItemId", otherItem.orderItemId(), "rating", 4,
+                "mediaAssetIds", List.of(valid))).statusCode()).isEqualTo(422);
+        assertThat(post("/api/v1/reviews", owner, Map.of("orderItemId", fixture.orderItemId(), "rating", 4,
+                "mediaAssetIds", List.of(valid, staged))).statusCode()).isEqualTo(422);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM reviews WHERE order_item_id = ?",
+                Integer.class, fixture.orderItemId())).isZero();
+        jdbc.update("UPDATE review_images SET expires_at = DATE_SUB(UTC_TIMESTAMP(), INTERVAL 1 HOUR) WHERE id = ?", staged);
+        long deadline = System.nanoTime() + Duration.ofSeconds(8).toNanos();
+        while (System.nanoTime() < deadline && jdbc.queryForObject("SELECT COUNT(*) FROM review_images WHERE id = ?",
+                Integer.class, staged) != 0) {
+            Thread.sleep(100);
+        }
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM review_images WHERE id = ?", Integer.class, staged)).isZero();
+        try (var client = storageClient()) {
+            assertThat(client.listObjectsV2(request -> request.bucket(REVIEW_BUCKET).prefix("review-images/" + staged))
+                    .contents()).isEmpty();
+        }
+        Map<String, Object> body = Map.of("orderItemId", fixture.orderItemId(), "rating", 4, "mediaAssetIds", List.of(valid));
+        var first = http.sendAsync(postRequest("/api/v1/reviews", owner, body), HttpResponse.BodyHandlers.ofString());
+        var second = http.sendAsync(postRequest("/api/v1/reviews", owner, body), HttpResponse.BodyHandlers.ofString());
+        CompletableFuture.allOf(first, second).get(25, TimeUnit.SECONDS);
+        assertThat(List.of(first.join().statusCode(), second.join().statusCode())).containsExactlyInAnyOrder(200, 409);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM review_images WHERE id = ? AND review_id IS NOT NULL",
+                Integer.class, valid)).isEqualTo(1);
+    }
+
+    @Test
+    void decodesJpegAndWebpAndRejectsIncorrectDeclaredType() throws Exception {
+        ReviewFixture fixture = fixture();
+        String owner = login(fixture.customerEmail());
+        var jpeg = new ByteArrayOutputStream();
+        ImageIO.write(new BufferedImage(4, 2, BufferedImage.TYPE_INT_RGB), "jpeg", jpeg);
+        byte[] webp = Base64.getDecoder().decode(
+                "UklGRjgAAABXRUJQVlA4ICwAAACQAQCdASoCAAIAAgA0JaACdLoAA5gA/vmTb/+QH/+QH/+QH/8gP+IXeyAwAA==");
+
+        assertThat(upload(owner, fixture.orderItemId(), webp).statusCode()).isEqualTo(422);
+        String jpegId = responseData(upload(owner, fixture.orderItemId(), jpeg.toByteArray(), "image/jpeg"), 200)
+                .path("assetId").asText();
+        String webpId = responseData(upload(owner, fixture.orderItemId(), webp, "image/webp"), 200)
+                .path("assetId").asText();
+        JsonNode review = responseData(post("/api/v1/reviews", owner, Map.of("orderItemId", fixture.orderItemId(),
+                "rating", 4, "mediaAssetIds", List.of(jpegId, webpId))), 200);
+        assertThat(review.path("media")).extracting(image -> image.path("contentType").asText())
+                .containsExactly("image/jpeg", "image/jpeg");
+        assertThat(review.path("media").get(1).path("width").asInt()).isEqualTo(2);
+    }
+
+    private static byte[] png() throws Exception {
+        var buffer = new ByteArrayOutputStream();
+        ImageIO.write(new BufferedImage(480, 240, BufferedImage.TYPE_INT_RGB), "png", buffer);
+        return buffer.toByteArray();
+    }
+
+    private String uploadedId(String token, String itemId, byte[] bytes) throws Exception {
+        JsonNode data = responseData(upload(token, itemId, bytes), 200);
+        assertThat(data.path("assetId").asText()).isNotBlank();
+        assertThat(data.path("expiresAt").asText()).isNotBlank();
+        return data.path("assetId").asText();
+    }
+
+    private HttpResponse<String> upload(String token, String itemId, byte[] bytes) throws Exception {
+        return upload(token, itemId, bytes, "image/png");
+    }
+
+    private HttpResponse<String> upload(String token, String itemId, byte[] bytes, String contentType) throws Exception {
+        String boundary = UUID.randomUUID().toString();
+        var body = new ByteArrayOutputStream();
+        body.write(("--" + boundary + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"review-image\"\r\n"
+                + "Content-Type: " + contentType + "\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+        body.write(bytes);
+        body.write(("\r\n--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8));
+        return http.send(request("/api/v1/reviews/media/uploads?orderItemId=" + itemId)
+                .setHeader("Content-Type", "multipart/form-data; boundary=" + boundary)
+                .header("Authorization", "Bearer " + token)
+                .POST(HttpRequest.BodyPublishers.ofByteArray(body.toByteArray())).build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private void assertImage(String path, String token, int width, int height) throws Exception {
+        var response = http.send(request(path).header("Authorization", "Bearer " + token).GET().build(),
+                HttpResponse.BodyHandlers.ofByteArray());
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(response.headers().firstValue("Content-Type")).contains("image/png");
+        assertThat(response.headers().firstValue("Cache-Control")).contains("no-store");
+        BufferedImage image = ImageIO.read(new ByteArrayInputStream(response.body()));
+        assertThat(image.getWidth()).isEqualTo(width);
+        assertThat(image.getHeight()).isEqualTo(height);
+    }
+
     private JsonNode getPageItems(String path, String token) throws Exception {
         JsonNode items = responseData(get(path, token), 200).path("items");
         assertThat(items.isArray()).as("items for %s", path).isTrue();
@@ -183,9 +409,12 @@ class ReviewModerationConcurrencyIntegrationTest {
     }
 
     private HttpResponse<String> post(String path, String token, Map<String, Object> body) throws Exception {
-        return http.send(request(path).header("Authorization", "Bearer " + token)
-                .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body)))
-                .build(), HttpResponse.BodyHandlers.ofString());
+        return http.send(postRequest(path, token, body), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private HttpRequest postRequest(String path, String token, Map<String, Object> body) throws Exception {
+        return request(path).header("Authorization", "Bearer " + token)
+                .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body))).build();
     }
 
     private CompletableFuture<HttpResponse<String>> patch(String path, String token, Map<String, String> body)
@@ -235,7 +464,10 @@ class ReviewModerationConcurrencyIntegrationTest {
     }
 
     private ReviewFixture fixture() {
-        CustomerFixture customer = customer();
+        return fixture(customer());
+    }
+
+    private ReviewFixture fixture(CustomerFixture customer) {
         String product = UUID.randomUUID().toString();
         String variant = UUID.randomUUID().toString();
         String order = UUID.randomUUID().toString();
