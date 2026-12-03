@@ -453,6 +453,47 @@ class AdminUserSecurityIntegrationTest {
     }
 
     @Test
+    void administrativeSessionKeepsItsDelegationCeilingUntilRenewedAfterPromotion() throws Exception {
+        User actor = fixture(RoleName.ADMIN);
+        String oldSession = login(actor);
+        String manager = login(fixture(RoleName.SUPER_ADMIN));
+        User peer = fixture(RoleName.ADMIN);
+        String peerAccount = USERS + "/" + peer.getId();
+        String peerPermissions = peerAccount + "/permissions";
+        String staffPermissions = USERS + "/" + fixture(RoleName.STAFF).getId() + "/permissions";
+        String rolePermissions = "/api/v1/admin/roles/STAFF/permissions";
+
+        expect(call("PATCH", USERS + "/" + actor.getId(), manager,
+                Map.of("roles", List.of("ADMIN", "SUPER_ADMIN"), "reason", REASON)), 200, null);
+
+        Result peerSnapshot = call("GET", peerPermissions, manager, null);
+        Result staffSnapshot = call("GET", staffPermissions, oldSession, null);
+        Result roleSnapshot = call("GET", rolePermissions, manager, null);
+        expect(peerSnapshot, 200, null);
+        expect(staffSnapshot, 200, null);
+        expect(roleSnapshot, 200, null);
+
+        var proposed = Map.<String, Object>of("roles", List.of("ADMIN", "STAFF"));
+        expect(call("GET", peerPermissions, oldSession, null), 403, "FORBIDDEN");
+        expect(call("POST", peerPermissions + "/preview", oldSession, proposed), 403, "FORBIDDEN");
+        expect(override(peerPermissions, "brand.read", oldSession, "DENY", peerSnapshot), 403, "FORBIDDEN");
+        expect(override(staffPermissions, "product.read", oldSession, "ALLOW", staffSnapshot), 403, "FORBIDDEN");
+        expect(call("GET", rolePermissions, oldSession, null), 403, "FORBIDDEN");
+        expect(changeGrant(rolePermissions, "brand.read", oldSession, false, roleSnapshot), 403, "FORBIDDEN");
+        expect(call("PATCH", peerAccount, oldSession, Map.of("firstName", "Forbidden")), 403, "FORBIDDEN");
+
+        assertThat(version(call("GET", peerPermissions, manager, null))).isEqualTo(version(peerSnapshot));
+        assertThat(userAudits(peer.getId())).doesNotContain("USER_UPDATED", "STAFF_PERMISSION_OVERRIDE_CHANGED");
+
+        String newSession = login(actor);
+        expect(call("GET", peerPermissions, newSession, null), 200, null);
+        expect(call("POST", peerPermissions + "/preview", newSession, proposed), 200, null);
+        expect(override(peerPermissions, "brand.read", newSession, "DENY", peerSnapshot), 200, null);
+        expect(call("GET", rolePermissions, newSession, null), 200, null);
+        expect(call("PATCH", peerAccount, newSession, Map.of("firstName", "Approved")), 200, null);
+    }
+
+    @Test
     void roleGrantChangesInvalidateWarmSessionsAndUnionsOtherRoleGrants() throws Exception {
         String manager = login(fixture(RoleName.SUPER_ADMIN));
         String admin = login(fixture(RoleName.ADMIN));

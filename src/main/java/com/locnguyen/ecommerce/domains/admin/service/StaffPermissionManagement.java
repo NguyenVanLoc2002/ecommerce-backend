@@ -35,9 +35,10 @@ public class StaffPermissionManagement {
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public View get(UUID userId) {
         Account actor = activeActor();
+        RoleName actorRole = StaffDelegation.explicitAdministrativeRole(actor.roles());
         Account target = permissions.requireStaffAccount(userId);
         if (!actor.id().equals(userId)) {
-            StaffDelegation.requireTargetRoles(StaffDelegation.explicitAdministrativeRole(actor.roles()), target.roles());
+            StaffDelegation.requireTargetRoles(actorRole, target.roles());
         }
         return view(target, permissions.currentPolicy(), permissions.loadOverrides(userId));
     }
