@@ -118,11 +118,13 @@ public class ReviewServiceImpl implements ReviewService {
         return reviewMapper.toResponse(findOrThrow(id));
     }
 
-    /** Returns APPROVED reviews for a product — public endpoint. Supports rating filter. */
+    /** Returns active APPROVED reviews for a product. Supports rating filters. */
     @Transactional(readOnly = true)
     public PagedResponse<ReviewResponse> getProductReviews(UUID productId, ReviewFilter filter, Pageable pageable) {
         filter.setProductId(productId);
         filter.setStatus(ReviewStatus.APPROVED);
+        filter.setIncludeDeleted(false);
+        filter.setIsDeleted(false);
         Page<Review> page = reviewRepository.findAll(ReviewSpecification.withFilter(filter), pageable);
         return PagedResponse.of(page.map(reviewMapper::toResponse));
     }
