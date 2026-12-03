@@ -26,6 +26,12 @@ public interface WarehouseRepository extends JpaRepository<Warehouse, UUID>,
     @Query("select w from Warehouse w where w.id = :id and w.deleted = false")
     Optional<Warehouse> findByIdForUpdate(@Param("id") UUID id);
 
+    @Query(value = """
+            SELECT id FROM warehouses FORCE INDEX (PRIMARY)
+            WHERE id IN (:ids) AND is_deleted = FALSE ORDER BY id LOCK IN SHARE MODE
+            """, nativeQuery = true)
+    List<String> lockVisibleCountWarehouses(@Param("ids") List<String> ids);
+
     boolean existsByIdAndDeletedFalse(UUID id);
 
     List<Warehouse> findByStatusOrderByCreatedAtAsc(WarehouseStatus status);

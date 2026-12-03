@@ -48,6 +48,7 @@ customer -> address
 customer -> user
 inventory -> product
 inventory -> productvariant
+inventory -> user
 invoice -> customer
 invoice -> order
 invoice -> productvariant

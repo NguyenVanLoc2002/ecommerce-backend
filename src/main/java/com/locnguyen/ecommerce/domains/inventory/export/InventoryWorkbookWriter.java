@@ -1,5 +1,6 @@
 package com.locnguyen.ecommerce.domains.inventory.export;
 
+import com.locnguyen.ecommerce.domains.inventory.count.CountWorkbook;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.xssf.streaming.SXSSFWorkbook;
 import org.springframework.stereotype.Component;
@@ -15,18 +16,13 @@ import java.util.UUID;
 public class InventoryWorkbookWriter {
 
     private static final int[] TEXT_COLUMNS = {0, 1, 2, 3, 4, 5, 9, 11};
-    private static final String[] HEADERS = {
-        "warehouse_code", "warehouse_name", "sku", "inventory_id", "variant_id", "warehouse_id",
-        "on_hand", "reserved", "available", "stock_version", "counted_on_hand", "reason"
-    };
-
     public byte[] write(UUID countBatchCode, List<InventoryExportRow> rows) {
         try (var workbook = new SXSSFWorkbook(100); var bytes = new ByteArrayOutputStream()) {
             workbook.setCompressTempFiles(true);
-            var instructions = workbook.createSheet("Instructions");
+            var instructions = workbook.createSheet(CountWorkbook.INSTRUCTIONS);
             instructions.setColumnWidth(0, 27 * 256);
             instructions.setColumnWidth(1, 105 * 256);
-            writeTextRow(instructions.createRow(0), "template_version", "1");
+            writeTextRow(instructions.createRow(0), "template_version", CountWorkbook.VERSION);
             writeTextRow(instructions.createRow(1), "count_batch_code", countBatchCode.toString());
             writeTextRow(instructions.createRow(2), "exported_at_utc", Instant.now().toString());
             writeTextRow(instructions.createRow(4), "Nhập số kiểm kê", "Điền counted_on_hand bằng số nguyên không âm, và ghi lý do trong reason.");
@@ -34,12 +30,12 @@ public class InventoryWorkbookWriter {
             writeTextRow(instructions.createRow(6), "Đối chiếu theo kho", "Đối chiếu warehouse_code, SKU và ID. Cùng SKU có thể xuất hiện ở nhiều kho.");
             writeTextRow(instructions.createRow(7), "Dữ liệu hệ thống", "Giữ nguyên mã đợt, phiên bản mẫu, tiêu đề, ID, stock_version và các lượng tồn đã xuất.");
 
-            var data = workbook.createSheet("Inventory");
+            var data = workbook.createSheet(CountWorkbook.INVENTORY);
             data.createFreezePane(0, 1);
-            writeTextRow(data.createRow(0), HEADERS);
+            writeTextRow(data.createRow(0), CountWorkbook.HEADERS.toArray(String[]::new));
             var textStyle = workbook.createCellStyle();
             textStyle.setDataFormat(workbook.createDataFormat().getFormat("@"));
-            for (int i = 0; i < HEADERS.length; i++) {
+            for (int i = 0; i < CountWorkbook.HEADERS.size(); i++) {
                 data.setColumnWidth(i, (i == 1 || (i >= 3 && i <= 5) ? 38 : 22) * 256);
             }
             for (int i : TEXT_COLUMNS) {
