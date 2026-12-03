@@ -1,6 +1,6 @@
-# BE #117 — Đề xuất đổi quà Loyalty cho Đợt 2
+# BE #117 — Thiết kế đổi quà Loyalty Đợt 2
 
-**Trạng thái đề xuất.** Cần nghiệp vụ phê duyệt chính sách và các ví dụ bên dưới. Thiết kế độc lập. Triển khai và nghiệm thu trên dev/test sau khi duyệt và khi các hợp đồng ledger cần dùng của BE #85 đã sẵn sàng.
+**Nghiệp vụ đã duyệt** chính sách, ví dụ và ma trận QC cho Đợt 2. Triển khai trên dev/test sau khi thống nhất hợp đồng ledger với BE #85 và hợp đồng đọc lịch sử với Admin #71.
 
 [BE #117](https://github.com/NguyenVanLoc2002/ecommerce-backend/issues/117) · [BE #85](https://github.com/NguyenVanLoc2002/ecommerce-backend/issues/85) · [Admin #60](https://github.com/NguyenVanLoc2002/ecommerce-admin-web/issues/60) · [Đợt 2](https://chatgpt.com/g/g-p-6b09525730d48191b44d977fef044154-ecommerce/c/6b101744-8a44-83ec-838b-6e83099bccf5)
 
@@ -19,19 +19,21 @@ BE #85 quy định `floor(max(0, eligibleNetAmount) / 10000)` điểm tích lũy
 
 Trên `dev` tại `e62a08e35eda3dcdc25c73db17aba7a7418cd864`, PR #109 đã merge với Flyway V67, API đọc membership, snapshot đơn, tích điểm, thu hồi và cờ đối soát. Cấu hình `app.membership.effective-at` cần mốc kích hoạt chính thức. Sổ hiện có khóa duy nhất `(source_type, source_ref)` và bắt buộc `order_id`, `retained_net_amount`. Hàm ghi hiện dùng một biến điểm kiếm được/thu hồi cho cả số dư và điểm xét hạng. Dùng hàm này để trừ tiền điểm đổi quà sẽ giảm hạng hoặc phát sinh khoản thu hồi sai. Quà ngoài đơn cũng thiếu chứng từ mà schema hiện chấp nhận. API đọc lịch sử phân trang, điều chỉnh có phân quyền và xử lý khoản thiếu căn cứ đối soát vẫn cần phối hợp với #85. [PR #109](https://github.com/NguyenVanLoc2002/ecommerce-backend/pull/109) · [Membership hiện hành](customer-membership.md)
 
-## Chính sách đề nghị duyệt
+## Chính sách đã duyệt
 
-| Quyết định | Phương án đề xuất để duyệt |
+| Nội dung | Chính sách |
 | --- | --- |
-| Quà và điều kiện | Thí điểm một quà vật lý mỗi lượt, từ danh mục riêng có hiệu lực và hạn mức do nghiệp vụ duyệt. Tài khoản Customer đang hoạt động, đủ điểm khả dụng, danh mục còn hiệu lực, còn suất và còn trong hạn mức áp dụng. Nghiệp vụ chọn danh sách quà, số suất, hạn mức từng khách, cách nhận và chi phí nhận quà nếu có. Voucher, dùng điểm tại checkout, quy đổi ra tiền và quyền lợi riêng theo hạng cần quyết định riêng. |
-| Chi phí điểm | Giá nguyên dương theo từng quà và phiên bản do Backend quản lý, lấy từ danh mục đã duyệt. Khách xác nhận phiên bản đã thấy. Giá đổi sau đó yêu cầu xác nhận lại. Khi chấp nhận, lưu snapshot chi phí, phiên bản và điều kiện áp dụng. Giá mới chỉ áp cho lượt mới. |
-| Hủy trước bàn giao | Chủ lượt đổi được yêu cầu hủy trước khi bàn giao. Nếu xác nhận chưa bàn giao, hủy và hoàn đủ số điểm theo snapshot, đồng thời nhả suất khi có xác nhận quà vẫn khả dụng. Nếu đang đối soát bàn giao, giữ nguyên trạng thái và số dư đến khi có kết quả xác minh. |
-| Hoàn sau bàn giao | Nhân viên được cấp quyền chỉ xác nhận hoàn sau khi có chứng từ quà đã trả hợp lệ hoặc lỗi thực hiện từ hệ thống đã được xác minh. Hoàn đủ điểm theo snapshot cho một quà. Việc nhập lại suất cần xác nhận tình trạng quà. Lý do đủ điều kiện, thời hạn trả, loại chứng từ và ngoại lệ do nghiệp vụ duyệt. |
-| Hết hạn | Đề nghị chưa áp hạn điểm khả dụng. Thời hạn mở danh mục kiểm tra khi chấp nhận lượt mới. Nếu áp hạn nhận quà, nghiệp vụ duyệt thời điểm và hậu quả. Đề nghị yêu cầu đã hết hạn và xác minh chưa bàn giao đi qua cùng cơ chế hủy/hoàn một lần. Hạn điểm theo lô hoặc hạn voucher cần thiết kế riêng. |
-| Khoản chờ thu hồi của #85 | Đề nghị tạm chặn lượt đổi mới khi còn `recoveryPoints`. Hoàn đổi quà khôi phục số điểm đã trừ vào `availablePoints`, giữ riêng khoản chờ thu hồi. Điểm tích lũy về sau xử lý khoản chờ thu hồi theo #85. Nghiệp vụ cần duyệt cách xử lý khi hai số dư cùng dương. |
-| Thẩm quyền | Khách đọc và yêu cầu hủy lượt của mình. Quyền công bố danh mục, xử lý fulfill/hủy/hoàn và điều chỉnh thủ công cần được cấp riêng ở server. Hoàn ngoại lệ hoặc điều chỉnh thủ công cần lý do, chứng từ, actor, thời điểm và số dư trước/sau. Nghiệp vụ duyệt vai trò, hạn mức và khi nào cần người duyệt thứ hai. Điều chỉnh thủ công đi theo hợp đồng riêng của #85. |
+| Phạm vi | Đợt 2 đổi một quà vật lý mỗi lượt bằng danh mục Loyalty riêng. Quy đổi điểm thành tiền, voucher bằng điểm, dùng điểm tại checkout và chuyển điểm giữa khách thuộc phạm vi ngoài Đợt 2. Chính sách tích điểm và xếp hạng #85 tiếp tục áp dụng. |
+| Danh mục và chi phí | Admin quản lý tên, ảnh, mô tả, điểm nguyên dương, phiên bản, tồn quà, thời gian hiệu lực, hạn mức và trạng thái công bố. Giá được cấu hình và duyệt theo từng quà. Nếu phiên bản thay đổi trước khi chấp nhận, khách phải xác nhận lại. Lưu snapshot chi phí và phiên bản chính sách khi chấp nhận. |
+| Điều kiện | Tài khoản Customer đang hoạt động, đủ điểm khả dụng, `recoveryPoints = 0`, chương trình đã công bố và còn hiệu lực, còn suất và còn hạn mức. Mặc định tất cả hạng đủ điều kiện. Hạn mức mặc định là một lượt mỗi khách cho từng quà trong từng chương trình và có thể cấu hình. |
+| Ngân sách và giao nhận | Mục tiêu tham khảo là 3% giá trị tiền hàng đủ điều kiện tích điểm, gồm giá vốn quà, đóng gói và giao nhận. Đây là mức tham chiếu lập ngân sách. Shop chịu phí giao trong phạm vi thí điểm được cấu hình. |
+| Hủy và lỗi thực hiện | Hoàn 100% debit gốc khi hủy hợp lệ trước bàn giao hoặc shop xác minh không thể thực hiện giao quà. Hủy hợp lệ trước bàn giao khôi phục hạn mức. Chỉ hoàn lại tồn quà khi đã xác minh tình trạng quà. |
+| Sau bàn giao | Khách có 14 ngày kể từ khi nhận quà để yêu cầu xử lý quà lỗi, hư hỏng, giao sai hoặc lỗi thực hiện đã xác minh. Hỗ trợ đổi quà hoặc hoàn đủ điểm gốc. Khách đổi ý sau khi nhận quà không thuộc diện hoàn mặc định, trừ trường hợp chính sách hoặc pháp luật áp dụng yêu cầu khác. Hoàn sau bàn giao không tự động khôi phục hạn mức. Nhập lại tồn cần xác minh tình trạng quà. |
+| Hiệu lực và theo dõi | Đợt 2 chưa áp dụng hết hạn điểm khả dụng. Chương trình kết thúc vẫn tiếp tục xử lý các lượt đã `ACCEPTED`. Mục tiêu xử lý là 3 ngày làm việc. Sau 7 ngày chưa xử lý xong, đánh dấu để Admin kiểm tra và chỉ hoàn khi đã xác minh giao nhận hoặc lỗi thực hiện. |
+| Số dư và thu hồi | Một debit và tối đa một bút toán đảo trên mỗi lượt. Chỉ thay đổi `availablePoints`. Nếu phát sinh khoản chờ thu hồi giữa debit và hoàn, vẫn hoàn theo debit gốc và giữ nguyên `recoveryPoints`. Chặn lượt mới đến khi cơ chế thu hồi #85 xử lý xong. Quà đổi không tạo điểm tích lũy hay đơn hàng mua sắm. |
+| Thẩm quyền | Tách quyền quản lý danh mục, công bố chương trình, xử lý giao quà, hủy/hoàn và điều chỉnh điểm thủ công. Hoàn ngoại lệ và điều chỉnh thủ công cần quyền phê duyệt riêng. Audit gồm actor, lý do, chứng từ, thời điểm, số dư trước/sau và `redemptionId` đối với thao tác liên quan lượt đổi. |
 
-## Hợp đồng giao dịch đề xuất
+## Hợp đồng giao dịch
 
 **Trạng thái và thời điểm ghi điểm**
 
@@ -39,17 +41,19 @@ Trên `dev` tại `e62a08e35eda3dcdc25c73db17aba7a7418cd864`, PR #109 đã merge
 | --- | --- |
 | Tạo → `ACCEPTED` | Backend xác thực và kiểm tra điều kiện. Ghi lượt đổi, giữ suất và ghi debit trong cùng transaction MariaDB. Lỗi kiểm tra hoặc rollback giữ nguyên điểm và suất. |
 | `ACCEPTED` → `FULFILLED` | Xác nhận bàn giao bằng chứng từ, chốt suất. Debit đã được ghi khi chấp nhận. |
-| `ACCEPTED` → `CANCELLED` | Xác minh chưa bàn giao. Hủy, ghi bút toán hoàn theo debit gốc và nhả suất khả dụng trong cùng transaction. |
-| `FULFILLED` → `REFUNDED` | Duyệt chứng từ hoàn sau bàn giao. Ghi bút toán hoàn theo debit gốc và cập nhật trạng thái trong cùng transaction. |
+| `ACCEPTED` → `CANCELLED` | Xác minh chưa bàn giao hoặc shop không thể giao. Hủy, ghi bút toán hoàn, khôi phục hạn mức của hủy hợp lệ trước bàn giao và nhả suất đã xác minh còn khả dụng trong cùng transaction. |
+| `FULFILLED` → `REFUNDED` | Xử lý yêu cầu đủ điều kiện và đúng hạn theo chứng từ. Ghi hoàn 100% debit gốc và cập nhật trạng thái trong cùng transaction. Hạn mức giữ nguyên. |
 
-`CANCELLED` và `REFUNDED` là trạng thái kết thúc. Bàn giao chưa rõ kết quả cần đối soát theo chứng từ nguồn trước khi quyết định tiếp. Nếu khâu giao nhận ở ngoài transaction, ghi sự kiện phát việc bền vững cùng trạng thái, xử lý bên ngoài bằng khóa theo lượt đổi và đối soát kết quả không rõ trước khi lặp hoặc hoàn điểm. Trạng thái nội bộ đang bàn giao phải ngăn hủy tự động cho đến khi có kết quả cuối.
+Nếu xử lý bằng đổi quà, theo dõi chứng từ và lần giao thay thế dưới cùng `redemptionId`. Chi tiết trạng thái nghiệp vụ, xử lý tồn đổi quà và khóa chống xử lý đồng thời với hoàn điểm phải được chốt trong hợp đồng Backend. Đổi quà không tạo debit mới, không cộng điểm tích lũy và không tạo Order mua sắm. Mốc tính 14 ngày dựa trên thời điểm nhận quà đã xác minh. Backend cần công bố quy ước biên thời gian và lịch ngày làm việc cho kiểm thử thống nhất.
+
+`CANCELLED` và `REFUNDED` là trạng thái kết thúc. Bàn giao chưa rõ kết quả cần đối soát theo chứng từ nguồn trước khi quyết định tiếp. Nếu khâu giao nhận ở ngoài transaction, ghi sự kiện phát việc bền vững cùng trạng thái, xử lý bên ngoài bằng khóa theo lượt đổi và đối soát kết quả không rõ trước khi lặp hoặc hoàn điểm. Trạng thái nội bộ đang bàn giao phải ngăn hủy tự động cho đến khi có kết quả cuối. Mốc 7 ngày chỉ tạo dấu hiệu cần kiểm tra.
 
 **Định danh, sổ điểm và chứng từ**
 
-- Backend sinh `redemptionId` bất biến, đề xuất UUID. Bản ghi giữ `customerId`, `rewardId`, phiên bản, chi phí snapshot, trạng thái và thời điểm UTC. Chứng từ bàn giao, hủy hoặc trả có loại, định danh nguồn, actor, lý do và thời điểm xác minh. Liên kết đơn thật khi có.
-- Dùng cùng sổ và tài khoản #85. Đề xuất bổ sung liên kết `redemptionId` và ràng buộc nguồn theo loại. Dòng nghiệp vụ đơn giữ FK `order_id` và dữ kiện tiền hàng. Dòng đổi quà bắt buộc có FK lượt đổi và có thể bỏ trống hai trường thuộc riêng đơn hàng. Chốt migration sau khi owner #85 duyệt, dùng migration mới và giữ lịch sử V67. Khi bổ sung đọc số dư sau giao dịch, các dòng cũ thiếu snapshot cần hiển thị theo khả năng đối soát, không gán số dư hiện tại cho dòng lịch sử.
-- `REDEMPTION_DEBIT` dùng `redemptionId` làm khóa nguồn. `REDEMPTION_REVERSAL` dùng cùng ID với loại nguồn khác cho cả hủy và hoàn, đồng thời liên kết bút toán debit gốc và chứng từ đã xác minh. Ràng buộc duy nhất theo cặp loại/ID bảo đảm một debit và tối đa một lần đảo, kể cả khi hai yêu cầu có khóa HTTP hoặc chứng từ khác nhau. Số hoàn lấy từ debit gốc. Debit và bút toán đảo chỉ đổi `availablePoints`. Phương án đề xuất giữ nguyên `qualifyingPoints`, hạng và khoản chờ thu hồi.
-- Ghi delta, số dư sau ghi, phiên bản, nguồn, actor và thời điểm. Đối soát bằng số dư đầu kỳ đã xác minh cộng các delta theo tài khoản. Tài khoản số dư legacy cần có mốc mở sổ; thiếu căn cứ thì đánh dấu để đối soát. Số dư hiện tại và ledger thay đổi cùng transaction.
+- Backend sinh `redemptionId` bất biến, đề xuất UUID. Bản ghi giữ `customerId`, `rewardId`, phiên bản, chi phí snapshot, trạng thái và thời điểm UTC. Chứng từ bàn giao, hủy hoặc trả có loại, định danh nguồn, actor, lý do và thời điểm xác minh. Lượt đổi vật lý Đợt 2 sử dụng chứng từ Loyalty và giao nhận riêng.
+- Dùng cùng sổ và tài khoản #85. Mở rộng liên kết `redemptionId` và ràng buộc nguồn theo loại. Dòng nghiệp vụ đơn giữ FK `order_id` và dữ kiện tiền hàng. Dòng đổi quà bắt buộc có FK lượt đổi và có thể bỏ trống hai trường thuộc riêng đơn hàng. Chốt migration cùng owner #85, dùng migration mới và giữ lịch sử V67. Khi bổ sung đọc số dư sau giao dịch, các dòng cũ thiếu snapshot cần hiển thị theo khả năng đối soát, không gán số dư hiện tại cho dòng lịch sử.
+- `REDEMPTION_DEBIT` dùng `redemptionId` làm khóa nguồn. `REDEMPTION_REVERSAL` dùng cùng ID với loại nguồn khác cho cả hủy và hoàn, đồng thời liên kết bút toán debit gốc và chứng từ đã xác minh. Ràng buộc duy nhất theo cặp loại/ID bảo đảm một debit và tối đa một lần đảo, kể cả khi hai yêu cầu có khóa HTTP hoặc chứng từ khác nhau. Số hoàn lấy từ debit gốc. Debit và bút toán đảo chỉ đổi `availablePoints`. Các bút toán này giữ nguyên `qualifyingPoints`, hạng và khoản chờ thu hồi.
+- Ghi delta, số dư sau ghi, phiên bản, nguồn, actor, lý do, chứng từ, thời điểm và số dư trước ghi. Đối soát bằng số dư đầu kỳ đã xác minh cộng các delta theo tài khoản. Tài khoản số dư legacy cần có mốc mở sổ. Thiếu căn cứ thì đánh dấu để đối soát. Số dư hiện tại và ledger thay đổi cùng transaction.
 
 **Retry, concurrency và phân quyền**
 
@@ -59,11 +63,11 @@ Trên `dev` tại `e62a08e35eda3dcdc25c73db17aba7a7418cd864`, PR #109 đã merge
 
 **Tác động và module**
 
-Đề xuất API bổ sung trên `/api/v1` với `ApiResponse`/`ErrorResponse`. Lệnh tạo nhận `rewardId` và phiên bản đã xác nhận, trả `redemptionId`, trạng thái, chi phí và số dư tại thời điểm ghi. Giá/hạn mức/số dư thay đổi trả mã lỗi miền theo quy ước chung. Giữ các hợp đồng đọc membership và trường/bộ lọc `loyaltyPoints` với nghĩa điểm khả dụng. Chi tiết API và phân quyền cụ thể cần thống nhất với owner khi có quyết định nghiệp vụ.
+Đề xuất API bổ sung trên `/api/v1` với `ApiResponse`/`ErrorResponse`. Lệnh tạo nhận `rewardId` và phiên bản đã xác nhận, trả `redemptionId`, trạng thái, chi phí và số dư tại thời điểm ghi. Giá/hạn mức/số dư thay đổi trả mã lỗi miền theo quy ước chung. Giữ các hợp đồng đọc membership và trường/bộ lọc `loyaltyPoints` với nghĩa điểm khả dụng. Chốt route, DTO, mã lỗi và ma trận quyền trước khi tích hợp frontend. RBAC trên dev có phân cấp `SUPER_ADMIN > ADMIN > STAFF > CUSTOMER` và chốt quyền tại endpoint/use case. Cần đối chiếu quyền hiệu lực của CSKH, kho và quản lý. Mỗi thao tác Loyalty cần kiểm tra quyền riêng ở server, kể cả duyệt ngoại lệ và replay. Phân công quyền cụ thể thuộc hợp đồng triển khai.
 
-Customer sở hữu số dư, ledger và use case đổi. Luồng điều phối sử dụng hợp đồng của module quản lý suất hoặc chứng từ nếu cần, theo chiều phụ thuộc đã kiểm tra. Repository chịu trách nhiệm câu SQL, khóa và truy vấn. Dùng projection phân trang và chỉ mục theo khách, thời gian, ID và nguồn để tránh N+1. Giữ transaction ngắn. Admin #71 cần thống nhất DTO lịch sử gồm delta, số dư sau, `redemptionId`, loại/mã chứng từ và liên kết đơn/quà nếu có. Customer Web lấy chi phí, trạng thái và số dư từ server. [Kiến trúc module](modular-architecture.md) · [API hiện hành](api-common.md) · [Admin #71](https://github.com/NguyenVanLoc2002/ecommerce-admin-web/issues/71)
+Customer sở hữu số dư, ledger và use case đổi. Luồng điều phối sử dụng hợp đồng của module quản lý suất hoặc chứng từ nếu cần, theo chiều phụ thuộc đã kiểm tra. Repository chịu trách nhiệm câu SQL, khóa và truy vấn. Dùng projection phân trang và chỉ mục theo khách, thời gian, ID và nguồn để tránh N+1. Giữ transaction ngắn. Mở rộng bằng migration Flyway mới, giữ nguyên V67. Bảo toàn KPI #114 và các hợp đồng thanh toán, voucher, checkout, đổi trả đơn hàng. Admin #71 cần thống nhất DTO lịch sử gồm delta, số dư sau, `redemptionId`, loại/mã chứng từ và liên kết đơn/quà nếu có. Customer Web lấy chi phí, trạng thái và số dư từ server. [Kiến trúc module](modular-architecture.md) · [API hiện hành](api-common.md) · [Admin #71](https://github.com/NguyenVanLoc2002/ecommerce-admin-web/issues/71)
 
-## Ví dụ để duyệt và ma trận QC triển khai
+## Ví dụ đã duyệt và ma trận QC triển khai
 
 Dữ liệu giả định: khách có 120 điểm khả dụng, 600 điểm xét hạng, khoản chờ thu hồi bằng 0 và một quà mẫu giá 80 điểm. Mỗi dòng thử độc lập trừ khi ghi rõ giao dịch trước đó. Con số 80 chỉ phục vụ kiểm tra.
 
@@ -72,17 +76,26 @@ Dữ liệu giả định: khách có 120 điểm khả dụng, 600 điểm xét
 | Đổi thành công | Sinh một ID, giữ một suất, ghi một debit −80. Số dư 40, vẫn 600 điểm xét hạng và SILVER. Bàn giao không ghi thêm debit. |
 | Thiếu điểm | Bắt đầu với 79 điểm. Yêu cầu 80 điểm bị từ chối, còn 79, số suất giữ nguyên và không có debit. |
 | Gửi lại sau timeout | Retry cùng khóa và payload sau commit trả ID và kết quả gốc. Cùng khóa khác quà/phiên bản trả 409. Chỉ còn một debit và một suất đã giữ. |
-| Hủy trước bàn giao | Sau debit, xác minh quà chưa bàn giao. Trạng thái `CANCELLED`, ghi +80 và nhả suất khả dụng. Số dư về 120. Lặp hủy hoặc gửi hoàn lần nữa không cộng thêm. |
-| Hoàn sau bàn giao | Sau debit và bàn giao, có chứng từ trả đủ điều kiện. Nếu giá quà đã đổi thành 100, vẫn hoàn +80. Trạng thái `REFUNDED`, số dư 120. Không có chứng từ thì giữ trạng thái và số dư 40. |
-| Hai lượt đồng thời | Dùng hai khóa khác nhau, còn hai suất và 120 điểm. Một lượt thành công, lượt còn lại thiếu điểm. Số dư 40, một debit. Với hai khách đủ điểm tranh suất cuối, một lượt thành công và khách còn lại giữ đủ điểm. |
+| Hủy trước bàn giao | Sau debit, xác minh quà chưa bàn giao. Trạng thái `CANCELLED`, ghi +80 và nhả suất sau khi xác minh quà khả dụng. Khôi phục hạn mức. Số dư về 120. Lặp hủy hoặc gửi hoàn lần nữa không cộng thêm. |
+| Hoàn sau bàn giao | Sau debit và bàn giao, có chứng từ trả đủ điều kiện. Nếu giá quà đã đổi thành 100, vẫn hoàn +80. Trạng thái `REFUNDED`, số dư 120. Hạn mức giữ nguyên. Thiếu căn cứ, quá hạn hoặc khách đổi ý không thuộc ngoại lệ thì giữ trạng thái và số dư 40. |
+| Hai lượt đồng thời | Dùng hai khóa khác nhau, còn hai suất và 120 điểm. Dùng hai quà cùng giá hoặc cấu hình hạn mức tối thiểu hai lượt để ca này chỉ kiểm tra số dư. Một lượt thành công, lượt còn lại thiếu điểm. Số dư 40, một debit. Với hai khách đủ điểm tranh suất cuối, một lượt thành công và khách còn lại giữ đủ điểm. |
 | Hủy tranh với bàn giao hoặc hoàn lặp | Chỉ một transition hợp lệ thắng. Nếu bàn giao thắng, hủy bị từ chối, hoàn tiếp theo cần chứng từ. Hai khóa hoặc hai chứng từ gửi hoàn cho cùng lượt chỉ ghi một bút toán đảo. |
-| Khoản thu hồi phát sinh xen giữa | Ví dụ còn 40 sau debit, quyết toán đơn thu hồi 70 điểm, tiêu hết 40 và tạo khoản chờ thu hồi 30. Hoàn đổi quà hợp lệ khôi phục 80 khả dụng, khoản chờ thu hồi vẫn là 30. Lượt đổi mới bị chặn theo phương án đề nghị. |
+| Khoản thu hồi phát sinh xen giữa | Ví dụ còn 40 sau debit, quyết toán đơn thu hồi 70 điểm, tiêu hết 40 và tạo khoản chờ thu hồi 30. Hoàn đổi quà hợp lệ khôi phục 80 khả dụng, khoản chờ thu hồi vẫn là 30. Lượt đổi mới bị chặn. |
 | Rollback và phân quyền | Lỗi trước commit sau khi thử giữ suất giữ nguyên cả suất, ledger, điểm và trạng thái. Khách khác không đọc/hủy/replay được. Nhân viên thiếu quyền không thể hoàn hoặc điều chỉnh. |
+| Shop không thể giao hoặc trạng thái chưa rõ | Đã xác minh shop không thể giao thì hoàn toàn bộ debit gốc một lần. Sau 7 ngày chưa xử lý xong, lượt cần Admin kiểm tra. Trạng thái giao chưa rõ giữ nguyên số dư. |
+| Yêu cầu đổi quà sau bàn giao | Quà hư hỏng có chứng từ, yêu cầu trong 14 ngày. Nếu được duyệt đổi, theo dõi lần giao thay thế cùng lượt, giữ số dư 40 và giữ hạn mức đã dùng. |
+| Kết thúc chương trình và vùng giao | Chặn lượt mới khi hết hiệu lực hoặc ngoài vùng thí điểm. Lượt đã `ACCEPTED` tiếp tục xử lý. Khách trong vùng thí điểm được shop chịu phí giao quà. |
 
 Nghiệm thu triển khai bằng API thật với MariaDB và giao dịch riêng chạy đồng thời. Kiểm thêm mốc hiệu lực/giá mới, lỗi kết nối sau commit, phục hồi sau khi dừng tiến trình, race với tích/thu hồi điểm, migration dữ liệu cũ, query count của lịch sử và tương thích API hồ sơ. Không dùng kết quả CI nền để suy ra các ca này đã chạy.
 
-| Acceptance Criterion | Trạng thái |
+| Acceptance Criterion thiết kế | Trạng thái |
 | --- | --- |
-| Chốt phạm vi, chi phí, điều kiện, hủy/hoàn, hạn và thẩm quyền | Có đề xuất và căn cứ #85. Chưa đạt điều kiện chốt vì chờ duyệt các quyết định trong bảng chính sách. |
-| Bàn giao liên kết ID, ledger, nguồn, số dư, trạng thái và xử lý retry/concurrency | Đã mô tả hợp đồng thiết kế để review. Triển khai cần có hợp đồng ledger mở rộng của #85 và kiểm thử MariaDB. |
-| Nghiệp vụ duyệt ví dụ thành công, thiếu điểm, gửi lại, hủy và hoàn | Đã có ví dụ và kết quả kỳ vọng. Chưa đạt điều kiện phê duyệt. |
+| Phạm vi, chi phí, điều kiện, hủy/hoàn, hạn và thẩm quyền | Đã được nghiệp vụ duyệt cho Đợt 2. |
+| Hợp đồng ID, ledger, chứng từ, số dư, trạng thái, retry và concurrency | Đã bàn giao thiết kế. Thống nhất chi tiết schema và hợp đồng API trong các ticket triển khai. |
+| Ví dụ thành công, thiếu điểm, gửi lại, hủy và hoàn | Đã được nghiệp vụ duyệt cùng ma trận QC. Chờ nghiệm thu triển khai bằng API thật. |
+
+## Trình tự triển khai
+
+1. [Backend #132](https://github.com/NguyenVanLoc2002/ecommerce-backend/issues/132) phối hợp #85 về ledger ngoài đơn và Admin #71 về DTO lịch sử. Công bố hợp đồng API, quyền, trạng thái và quy tắc giao nhận cho frontend.
+2. [Admin Web #81](https://github.com/NguyenVanLoc2002/ecommerce-admin-web/issues/81) và [Customer Web #85](https://github.com/NguyenVanLoc2002/ecommerce-customer-web/issues/85) triển khai song song sau khi có hợp đồng. Tích hợp trên dev/test khi Backend có API thật.
+3. [Integration Testing #133](https://github.com/NguyenVanLoc2002/ecommerce-backend/issues/133) chuẩn bị fixture song song và nghiệm thu sau khi cả ba bản trên dev/test sẵn sàng. Ghi SHA, bằng chứng MariaDB, giao dịch đồng thời, audit và hồi quy. Theo dõi kết quả tại Admin #60.
