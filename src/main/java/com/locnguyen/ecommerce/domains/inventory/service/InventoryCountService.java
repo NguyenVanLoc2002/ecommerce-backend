@@ -24,6 +24,7 @@ import com.locnguyen.ecommerce.domains.inventory.repository.InventoryCountReposi
 import com.locnguyen.ecommerce.domains.inventory.repository.InventoryRepository;
 import com.locnguyen.ecommerce.domains.inventory.repository.StockMovementRepository;
 import com.locnguyen.ecommerce.domains.inventory.repository.WarehouseRepository;
+import com.locnguyen.ecommerce.domains.user.permission.service.EffectivePermissions;
 import com.locnguyen.ecommerce.domains.user.service.AdminActorLookup;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -48,6 +49,7 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class InventoryCountService {
 
+    private static final String COUNT_PERMISSION = "inventory.write";
     private static final String REFERENCE_TYPE = "INVENTORY_COUNT";
     private static final TypeReference<List<Input>> INPUT = new TypeReference<>() { };
     private static final TypeReference<Preview> RESULT = new TypeReference<>() { };
@@ -59,6 +61,7 @@ public class InventoryCountService {
     private final StockMovementRepository movements;
     private final CountPreviewValidator validator;
     private final AdminActorLookup actors;
+    private final EffectivePermissions permissions;
     private final ObjectMapper json;
 
     @Transactional(readOnly = true)
@@ -113,7 +116,7 @@ public class InventoryCountService {
         if (batch.getStatus() != Status.QUEUED) {
             return;
         }
-        if (!actors.isActiveAdmin(batch.getOwnerId())) {
+        if (!permissions.hasCurrentGlobalPermission(batch.getOwnerId(), COUNT_PERMISSION)) {
             batch.finish(Status.FAILED, null, null);
             return;
         }
@@ -148,7 +151,7 @@ public class InventoryCountService {
         for (var chunk : CountPreviewValidator.chunks(ids)) {
             inventories.lockCountRows(chunk).forEach(inventory -> locked.put(inventory.getId(), inventory));
         }
-        if (!actors.isActiveAdmin(actor)) {
+        if (!permissions.hasCurrentGlobalPermission(actor, COUNT_PERMISSION)) {
             throw new AppException(ErrorCode.FORBIDDEN);
         }
         var current = validator.validate(lines.stream().map(Line::source).toList());

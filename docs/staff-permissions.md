@@ -10,7 +10,7 @@ The resolver checks account status and the operation's scope and minimum role be
 
 The request path reads one indexed account query. An in-process bounded cache keys the resolved authority set by account ID, explicit role set, account revision and policy revision. An override or account role/status change increments the account revision. A role mapping change increments the policy revision. Writers update data, revision and audit in one transaction, using the staff-write lock from BE #113 across application instances. A cache miss after a committed change reads the authoritative primary database. There is no TTL window that extends revoked access.
 
-Admin bulk requests such as inventory export, notification broadcast and product reindex check the relevant function permission. The current scheduled jobs for reservation expiration and asset cleanup run as the system and do not accept user-submitted work. A future queued job operating for a staff user must resolve the original actor's current permissions and resource scope at execution time before writing.
+Admin bulk requests such as inventory export, notification broadcast and product reindex check the relevant function permission. Inventory count imports require `inventory.write` on all five routes. The preview worker resolves the submitting owner's current permission before processing a queued batch. Commit rechecks the owner after acquiring stock locks. Revoked permission marks a queued preview `FAILED` and prevents a stock write. Existing batch ownership and warehouse visibility checks also apply. Reservation expiration and asset cleanup run as the system.
 
 ## Admin API
 

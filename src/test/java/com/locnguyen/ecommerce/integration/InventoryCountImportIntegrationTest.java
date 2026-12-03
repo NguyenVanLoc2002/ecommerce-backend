@@ -35,11 +35,15 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.LinkedMultiValueMap;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.MariaDBContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
+
+import java.nio.charset.StandardCharsets;
+import java.util.zip.GZIPOutputStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -74,6 +78,7 @@ class InventoryCountImportIntegrationTest {
     @Autowired private JwtTokenProvider tokens;
     @Autowired private JdbcTemplate jdbc;
     @Autowired private InventoryService inventoryService;
+    @Autowired private TransactionTemplate transactions;
 
     private Actor admin;
     private Actor other;
@@ -355,13 +360,54 @@ class InventoryCountImportIntegrationTest {
         assertThat(upload(admin, wrongVersion).getStatusCode()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
         var job = awaitPreview(upload(admin, workbook), admin, "READY");
         jdbc.update("DELETE FROM user_roles WHERE user_id = ?", admin.id());
-        assertThat(commit(admin, job).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
-        assertThat(download(admin, route(job) + "/result").getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(commit(admin, job).getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        assertThat(download(admin, route(job) + "/result").getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
         assertThat(balance(stock)).containsExactly(8, 0, 0);
         assertThat(movementCount(job)).isZero();
     }
 
-    private record Actor(String id, String email, String role) {
+    @Test
+    void permissionRevocationStopsExistingSessionAndQueuedPreviewWorker() throws Exception {
+        String stock = stock(variant(), 8, 0);
+        byte[] workbook = workbook(admin, List.of(stock), book -> edit(row(book, stock), 9, "Recount"));
+        var ready = awaitPreview(upload(admin, workbook), admin, "READY");
+        String permissions = "/api/v1/admin/users/" + admin.id() + "/permissions";
+        String version = data(get(other, permissions), HttpStatus.OK).path("version").asText();
+
+        String queuedId = UUID.randomUUID().toString();
+        var staging = new ByteArrayOutputStream();
+        try (var compressed = new GZIPOutputStream(staging)) {
+            compressed.write("[]".getBytes(StandardCharsets.UTF_8));
+        }
+        transactions.executeWithoutResult(transaction -> {
+            jdbc.update("""
+                    INSERT INTO inventory_count_batches (id, owner_id, preview_token, upload_hash,
+                        status, staging, updated_at)
+                    VALUES (?, ?, ?, ?, 'QUEUED', ?, NOW())
+                    """, queuedId, admin.id(), UUID.randomUUID().toString(), "0".repeat(64), staging.toByteArray());
+            var override = new HttpEntity<>(Map.of("scope", Map.of("type", "GLOBAL", "key", ""),
+                    "mode", "DENY", "version", version, "reason", "Change inventory assignment"), headers(other));
+            data(http.exchange(permissions + "/inventory.write/override", HttpMethod.PUT, override, JsonNode.class),
+                    HttpStatus.OK);
+        });
+
+        assertThat(get(admin, route(ready)).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(commit(admin, ready).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(download(admin, route(ready) + "/result").getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        String status = null;
+        for (int attempt = 0; attempt < 100; attempt++) {
+            status = jdbc.queryForObject("SELECT status FROM inventory_count_batches WHERE id = ?", String.class, queuedId);
+            if (!"QUEUED".equals(status)) {
+                break;
+            }
+            Thread.sleep(100);
+        }
+        assertThat(status).isEqualTo("FAILED");
+        assertThat(balance(stock)).containsExactly(8, 0, 0);
+        assertThat(movementCount(ready)).isZero();
+    }
+
+    private record Actor(String id, String email, String token) {
     }
 
     private Actor actor(String role) {
@@ -372,13 +418,13 @@ class InventoryCountImportIntegrationTest {
                 VALUES (?, ?, 'test-only', NOW(), NOW())
                 """, id, email);
         jdbc.update("INSERT INTO user_roles (user_id, role_id) SELECT ?, id FROM roles WHERE name = ?", id, role);
-        return new Actor(id, email, role);
+        return new Actor(id, email, tokens.generateAccessToken(email, List.of(role)));
     }
 
     private HttpHeaders headers(Actor actor) {
         var headers = new HttpHeaders();
         if (actor != null) {
-            headers.setBearerAuth(tokens.generateAccessToken(actor.email(), List.of(actor.role())));
+            headers.setBearerAuth(actor.token());
         }
         return headers;
     }

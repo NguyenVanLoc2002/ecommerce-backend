@@ -43,6 +43,12 @@ public class EffectivePermissions {
         return Optional.of(new Access(tokenRoles, true, cachedGlobalAccess.get(account)));
     }
 
+    public boolean hasCurrentGlobalPermission(UUID userId, String code) {
+        return repository.accountById(userId).filter(Account::active)
+                .map(account -> cachedGlobalAccess.get(account).contains(code))
+                .orElse(false);
+    }
+
     private Set<String> loadGlobalAccess(Account account) {
         return decisions(account, Scope.GLOBAL, policyAt(account.policyVersion()), loadOverrides(account.id())).stream()
                 .filter(Decision::allowed).map(Decision::code).collect(Collectors.toUnmodifiableSet());
