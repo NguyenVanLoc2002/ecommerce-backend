@@ -34,6 +34,18 @@ public interface ProductVariantRepository extends JpaRepository<ProductVariant, 
 
     long countByProductId(UUID productId);
 
+    @Query("""
+            SELECT v.sku AS sku, v.id AS id
+            FROM ProductVariant v JOIN v.product p
+            WHERE v.sku IN :skus AND v.deleted = FALSE AND p.deleted = FALSE
+            """)
+    List<SkuIdentity> findVisibleSkuIdentities(@Param("skus") Collection<String> skus);
+
+    interface SkuIdentity {
+        String getSku();
+        UUID getId();
+    }
+
     /**
      * Returns ids of variants under {@code productId} whose attribute-value set is
      * exactly {@code valueIds} (same size and contains all of them).

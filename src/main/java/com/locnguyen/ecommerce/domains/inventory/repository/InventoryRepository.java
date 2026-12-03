@@ -87,6 +87,13 @@ public interface InventoryRepository extends
             """)
     List<VariantAvailability> sumAvailableByVariantIds(@Param("variantIds") List<UUID> variantIds);
 
+    // The primary-key access path acquires overlapping batch locks in ascending inventory ID order.
+    @Query(value = """
+            SELECT * FROM inventories FORCE INDEX (PRIMARY)
+            WHERE id IN (:ids) ORDER BY id FOR UPDATE
+            """, nativeQuery = true)
+    List<Inventory> lockCountRows(@Param("ids") List<String> ids);
+
     /**
      * Pessimistic lock read for critical sections.
      */
