@@ -471,20 +471,8 @@ public class InventoryServiceImpl implements InventoryService {
         // Flush each stock change so the version advances even when a later change offsets it.
         inventoryRepository.flush();
 
-        StockMovement movement = new StockMovement();
-        movement.setVariant(inventory.getVariant());
-        movement.setWarehouse(inventory.getWarehouse());
-        movement.setMovementType(type);
-        movement.setQuantity(quantity);
-        movement.setReferenceType(referenceType);
-        movement.setReferenceId(referenceId);
-        movement.setNote(note);
-        movement.setBeforeOnHand(before.onHand());
-        movement.setBeforeReserved(before.reserved());
-        movement.setBeforeAvailable(before.onHand() - before.reserved());
-        movement.setAfterOnHand(inventory.getOnHand());
-        movement.setAfterReserved(inventory.getReserved());
-        movement.setAfterAvailable(inventory.getAvailable());
+        StockMovement movement = StockMovement.capture(inventory, type, quantity, before.onHand(),
+                before.reserved(), note, referenceType, referenceId);
         return stockMovementRepository.save(movement);
     }
 
