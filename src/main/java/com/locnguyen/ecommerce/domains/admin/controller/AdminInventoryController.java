@@ -83,7 +83,7 @@ public class AdminInventoryController {
 
     @Operation(summary = "List order reservations (filterable, paginated)")
     @GetMapping("/reservations")
-    @PreAuthorize("hasAuthority('permission:inventory.reservations')")
+    @PreAuthorize("hasAuthority('staff-session')")
     public ApiResponse<PagedResponse<AdminReservationResponse>> getReservations(
             @RequestParam(required = false) UUID orderId,
             @RequestParam(required = false) UUID warehouseId,

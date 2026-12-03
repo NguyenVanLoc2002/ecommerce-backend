@@ -19,6 +19,7 @@ import org.springframework.data.domain.Pageable;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.time.LocalDateTime;
 
@@ -28,6 +29,9 @@ public interface InventoryService {
 
     Page<OrderHoldListItem> findOrderHolds(
             String orderCode, UUID warehouseId, UUID variantId, ReservationStatus status, Pageable pageable);
+
+    Page<OrderHoldListItem> findScopedOrderHolds(
+            String orderCode, Set<UUID> warehouseIds, UUID variantId, ReservationStatus status, Pageable pageable);
 
     List<InventoryResponse> getInventoryByVariant(UUID variantId);
 

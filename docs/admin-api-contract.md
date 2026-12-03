@@ -864,7 +864,7 @@ Order detail may include the optional checkout delivery estimate captured at ord
 
 ### POST `/api/v1/admin/inventories/export`
 
-Downloads the physical count workbook. Send JSON and request the response as a binary blob. The route uses the same global warehouse roles as Reservations: `ADMIN` and `SUPER_ADMIN` can export every non-deleted warehouse. `STAFF` receives 403 because the backend has no authoritative per-staff warehouse assignment. A warehouse filter does not grant access.
+Downloads the physical count workbook. Send JSON and request the response as a binary blob. Export requires effective `inventory.export` for `ADMIN` or `SUPER_ADMIN`. STAFF receives 403. A warehouse filter does not grant access.
 
 | Mode | Body | Rows |
 | --- | --- | --- |
@@ -907,7 +907,7 @@ Reproduce with `bash ./mvnw -Dapi.version=1.44 -Dtest=InventoryExportIntegration
 
 ### Physical count import
 
-Routes are under `/api/v1/admin/inventories/count-imports`. The batch ID is the workbook v1 `count_batch_code`. The active `ADMIN` or `SUPER_ADMIN` who first uploads the code owns its job and files. Requests from other admins return 404. `STAFF` returns 403 because staff warehouse assignment is unavailable. Authorization reads the current account and roles as well as the bearer token. A deleted warehouse is outside the allowed scope.
+Routes are under `/api/v1/admin/inventories/count-imports`. The batch ID is the workbook v1 `count_batch_code`. The active `ADMIN` or `SUPER_ADMIN` who first uploads the code owns its job and files. Requests from other admins return 404. `STAFF` returns 403. Count imports require effective `inventory.write`. Authorization reads the current account and roles as well as the bearer token. A deleted warehouse is outside the allowed scope.
 
 | Route | Request and response |
 | --- | --- |
@@ -994,7 +994,10 @@ The inventory reads expose a per-pair `version`. Compare that value for the same
 
 ### GET `/api/v1/admin/inventories/reservations`
 
-- Access: `ADMIN`, `SUPER_ADMIN`. `STAFF` receives 403 until the application has an authoritative warehouse assignment for the actor. A requested `warehouseId` is a filter.
+- `ADMIN` and `SUPER_ADMIN` need effective GLOBAL `inventory.reservations`. For them, `warehouseId` is an optional filter and historical rows with a null warehouse can be returned.
+- `STAFF` can read reservations in active assigned warehouses with effective `inventory.reservations`. Omit `warehouseId` to query all eligible warehouses. With a filter, an out-of-scope, missing or inactive warehouse returns 403. Having no eligible warehouse also returns 403. A malformed UUID returns 400. Historical rows with a null warehouse are outside STAFF scope.
+- SELECT and COUNT use the same warehouse predicate and database snapshot. A valid, authorized filter with no matching reservations returns 200 with empty `items` and the matching pagination metadata.
+- `GET /api/v1/admin/permissions/me/reservation-warehouses` returns `data.global` and `data.warehouseIds`. The active warehouse IDs populate the Reservations filter. The same global or scoped permission is required. After a 403, clear the currently displayed Reservations results. Stock writes continue to require `inventory.write`.
 - Filters (all optional and combined with AND): `orderId`, `warehouseId`, `variantId` (UUIDs), and `status`.
 - Status values: `ACTIVE` corresponds to the stored `PENDING` state. `RELEASED`, `EXPIRED`, and `CANCELLED` keep their stored meanings. Fulfillment and release both write `RELEASED`, so `FULFILLED` is unsupported and returns 400.
 - Pagination: zero-based `page`, default `size=20`. Sort by `createdAt` or `id`, default `createdAt,desc` with `id,desc` as a tie-breaker.

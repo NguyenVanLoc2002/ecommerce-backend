@@ -63,15 +63,25 @@ class FlywayMigrationCheck {
                 assertThat(latest.migrate().migrationsExecuted).isPositive();
                 latest.validate();
                 try (var rows = sql.executeQuery("""
-                        SELECT p.permission_code FROM users u
+                        SELECT p.code, p.minimum_role, p.warehouse_minimum_role
+                        FROM users u
                         JOIN user_roles a ON a.user_id = u.id
-                        JOIN staff_role_permissions p ON p.role_id = a.role_id
-                        WHERE u.email = 'upgrade-staff@example.test' AND p.permission_code IN
-                              ('inventory.reservations', 'brand.read')
+                        JOIN staff_role_permissions rp ON rp.role_id = a.role_id
+                        JOIN staff_permissions p ON p.code = rp.permission_code
+                        WHERE u.email = 'upgrade-staff@example.test' AND p.code IN ('inventory.reservations', 'brand.read')
+                        ORDER BY p.code
                         """)) {
                     assertThat(rows.next()).isTrue();
                     assertThat(rows.getString(1)).isEqualTo("brand.read");
+                    assertThat(rows.next()).isTrue();
+                    assertThat(rows.getString(1)).isEqualTo("inventory.reservations");
+                    assertThat(rows.getString(2)).isEqualTo("ADMIN");
+                    assertThat(rows.getString(3)).isEqualTo("STAFF");
                     assertThat(rows.next()).isFalse();
+                }
+                try (var rows = sql.executeQuery("SELECT COUNT(*) FROM staff_warehouse_assignments")) {
+                    assertThat(rows.next()).isTrue();
+                    assertThat(rows.getLong(1)).isZero();
                 }
             }
         }

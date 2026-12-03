@@ -15,6 +15,8 @@ import com.locnguyen.ecommerce.domains.inventory.repository.WarehouseRepository;
 import com.locnguyen.ecommerce.domains.inventory.service.PickupWarehouseUsage;
 import com.locnguyen.ecommerce.domains.inventory.service.WarehouseService;
 import com.locnguyen.ecommerce.domains.inventory.specification.WarehouseSpecification;
+import com.locnguyen.ecommerce.domains.user.permission.service.EffectivePermissions;
+import com.locnguyen.ecommerce.domains.user.permission.service.WarehouseAssignments;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -24,6 +26,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 
 @Slf4j
@@ -34,6 +37,14 @@ public class WarehouseServiceImpl implements WarehouseService {
     private final WarehouseRepository warehouseRepository;
     private final WarehouseMapper warehouseMapper;
     private final PickupWarehouseUsage pickupWarehouseUsage;
+    private final EffectivePermissions permissions;
+    private final WarehouseAssignments assignments;
+
+    @Override
+    @Transactional(readOnly = true)
+    public Set<UUID> activeWarehouseIds(Set<UUID> ids) {
+        return ids.isEmpty() ? Set.of() : warehouseRepository.findIdsByStatus(ids, WarehouseStatus.ACTIVE);
+    }
 
     @Override
     @Transactional(readOnly = true)
@@ -83,9 +94,13 @@ public class WarehouseServiceImpl implements WarehouseService {
     @Override
     @Transactional
     public WarehouseResponse updateWarehouse(UUID id, UpdateWarehouseRequest request) {
+        if (request.getStatus() != null) {
+            permissions.lockStaffWrites();
+        }
         Warehouse warehouse = findForUpdate(id);
         if (request.getStatus() == WarehouseStatus.INACTIVE && warehouse.getStatus() != WarehouseStatus.INACTIVE) {
             requireUnusedPickupWarehouse(id);
+            assignments.warehouseDisabled(id, "Warehouse deactivated");
         }
         updatePickupAddressAndCoordinates(warehouse, request);
 
@@ -116,8 +131,10 @@ public class WarehouseServiceImpl implements WarehouseService {
     @Override
     @Transactional
     public void deleteWarehouse(UUID id) {
+        permissions.lockStaffWrites();
         Warehouse warehouse = findForUpdate(id);
         requireUnusedPickupWarehouse(id);
+        assignments.warehouseDisabled(id, "Warehouse deleted");
         String actor = SecurityUtils.getCurrentUsernameOrSystem();
         warehouse.softDelete(actor);
         warehouseRepository.save(warehouse);

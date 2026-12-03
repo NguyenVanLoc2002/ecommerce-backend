@@ -8,6 +8,8 @@ import com.locnguyen.ecommerce.domains.inventory.enums.WarehouseStatus;
 import com.locnguyen.ecommerce.domains.inventory.mapper.WarehouseMapper;
 import com.locnguyen.ecommerce.domains.inventory.repository.WarehouseRepository;
 import com.locnguyen.ecommerce.domains.inventory.service.impl.WarehouseServiceImpl;
+import com.locnguyen.ecommerce.domains.user.permission.service.EffectivePermissions;
+import com.locnguyen.ecommerce.domains.user.permission.service.WarehouseAssignments;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
@@ -28,6 +30,8 @@ class WarehouseServiceTest {
 
     @Mock WarehouseRepository warehouseRepository;
     @Mock WarehouseMapper warehouseMapper;
+    @Mock EffectivePermissions permissions;
+    @Mock WarehouseAssignments assignments;
     @InjectMocks WarehouseServiceImpl warehouseService;
 
     @Test

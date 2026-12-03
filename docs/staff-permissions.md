@@ -6,11 +6,17 @@ Each authenticated request reads the current account, roles and permission revis
 
 The resolver checks account status and the operation's scope and minimum role before applying a matching user DENY, a matching user ALLOW, then the union of role grants. Absence of a grant means default deny. The role hierarchy remains in use for legacy authentication and governance checks. Migration V71 seeds explicit grants that reproduce the existing admin route access matrix for users without overrides.
 
-`GLOBAL` is the scope for the function permission. Existing ownership, facility and configured actor checks still run in the domain use case. Reservations, inventory export and inventory and warehouse writes keep their ADMIN boundary. STAFF cannot be granted those operations through a GLOBAL override or role change. Warehouse assignments and resource-scoped grants are tracked in BE #135. The current API rejects every other scope and every non-empty GLOBAL key.
+Most permissions use `GLOBAL`. Existing ownership and facility checks still run in the relevant use cases. Warehouse-scoped `inventory.reservations` lets STAFF read Reservations only in active assigned warehouses. For ADMIN and SUPER_ADMIN, the same code is evaluated globally. Inventory export, inventory writes and warehouse writes still require administrative permissions. The GLOBAL scope key is an empty string.
 
 The request path reads one indexed account query. An in-process bounded cache keys the resolved authority set by account ID, explicit role set, account revision and policy revision. An override or account role/status change increments the account revision. A role mapping change increments the policy revision. Writers update data, revision and audit in one transaction, using the staff-write lock from BE #113 across application instances. A cache miss after a committed change reads the authoritative primary database. There is no TTL window that extends revoked access.
 
 Admin bulk requests such as inventory export, notification broadcast and product reindex check the relevant function permission. Inventory count imports require `inventory.write` on all five routes. The preview worker resolves the submitting owner's current permission before processing a queued batch. Commit rechecks the owner after acquiring stock locks. Revoked permission marks a queued preview `FAILED` and prevents a stock write. Existing batch ownership and warehouse visibility checks also apply. Reservation expiration and asset cleanup run as the system.
+
+## Warehouse assignments
+
+Migration V74 adds one assignment table. A STAFF assignment grants the account a warehouse scope and permits the resolver to evaluate `inventory.reservations` there. A scoped DENY overrides a scoped ALLOW and inherited STAFF permission. Assignment removal deletes a scoped ALLOW for that warehouse and preserves recorded DENY overrides. Account deactivation, a role change that makes the account ineligible, or warehouse deactivation and soft deletion revoke assignments. Reactivation requires a new assignment. No assignment is inferred for existing accounts or historical reservations.
+
+SUPER_ADMIN needs effective GLOBAL `warehouse.assignments.manage` and can assign active warehouses to other STAFF accounts. SUPER_ADMIN can also delegate management of a warehouse to an ADMIN account. ADMIN needs both effective GLOBAL `warehouse.assignments.manage` and an active administrative delegation for that warehouse. Only SUPER_ADMIN can manage ADMIN delegations. STAFF cannot manage assignments. Self-assignment and self-revocation are forbidden. Assignment, revocation, revision increments and audit entries commit together under the staff-write lock.
 
 ## Admin API
 
@@ -19,11 +25,14 @@ Use the standard response envelope. UUIDs are strings. Send the version string v
 | Method and path under `/api/v1/admin` | Request and response |
 | --- | --- |
 | `GET /permissions/me` | Current staff account's GLOBAL decisions. |
-| `GET /users/{id}/permissions` | GLOBAL decisions for the target. ADMIN may inspect itself and STAFF targets. SUPER_ADMIN may inspect all system users. |
+| `GET /users/{id}/permissions` | GLOBAL decisions for the target. Send `warehouseId` to inspect a STAFF target's assigned warehouse using the same authority as an assignment write. |
+| `GET /permissions/me/reservation-warehouses` | Effective Reservations scope for the current account. Returns `global` and active `warehouseIds`. Returns 403 when access is denied. |
+| `GET /users/{id}/warehouse-assignments` | Returns `userId`, `kind` (`STAFF_ACCESS` or `ADMIN_DELEGATION`), `warehouseIds`, and `version`. ADMIN sees assignments within its own management scope. |
+| `PUT /users/{id}/warehouse-assignments/{warehouseId}` | Send `assigned` (boolean), `version`, and `reason`. Returns the updated list and version. Use `false` to revoke. |
 | `PUT /users/{id}/permissions/{code}/override` | Body with `scope`, `mode`, `version`, `reason`. Returns the updated user decisions and version. |
 | `POST /users/{id}/permissions/preview` | Body with `roles`. Returns `version`, `changes` with `before` and `after`, and a list of permission codes under `reviewRequired`. |
 | `GET /roles/{role}/permissions` | SUPER_ADMIN reads the catalog, direct grants for the requested role and policy version. |
-| `PUT /roles/{role}/permissions/{code}` | SUPER_ADMIN changes one direct grant for STAFF or ADMIN using `granted`, `version` and `reason`. Returns the updated role grants and policy version. |
+| `PUT /roles/{role}/permissions/{code}` | SUPER_ADMIN changes a direct role grant. Send `granted`, `version` and `reason`. Set query parameter `scope=WAREHOUSE` for the STAFF grant of `inventory.reservations`. Other role grants default to GLOBAL. |
 
 Example override body:
 
@@ -35,6 +44,8 @@ Example override body:
   "reason": "Temporarily remove access during reassignment"
 }
 ```
+
+For a Reservations override on an assigned warehouse, send `"scope": {"type": "WAREHOUSE", "key": "<warehouse UUID>"}` to the existing override route for `inventory.reservations`. The caller needs authority to manage that target and warehouse. The scoped decision is visible from the permissions endpoint with the same `warehouseId`.
 
 Each effective-permission response includes `userId`, `active`, `roles`, `scope`, `version`, and `permissions`. Each permission row includes `code`, `allowed`, `source`, `inheritedFrom` (direct roles that grant it), `override` (`ALLOW`, `DENY` or null), and `reviewRequired`. Sources are `INACTIVE`, `OUTSIDE_SCOPE`, `ROLE_LIMIT`, `DENY`, `ALLOW`, `ROLE` and `DEFAULT_DENY`. Existing domain checks may further restrict the requested resource. Send `INHERIT` to remove the override row.
 

@@ -11,6 +11,7 @@ import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 import java.util.UUID;
 public interface WarehouseRepository extends JpaRepository<Warehouse, UUID>,
@@ -31,6 +32,9 @@ public interface WarehouseRepository extends JpaRepository<Warehouse, UUID>,
             WHERE id IN (:ids) AND is_deleted = FALSE ORDER BY id LOCK IN SHARE MODE
             """, nativeQuery = true)
     List<String> lockVisibleCountWarehouses(@Param("ids") List<String> ids);
+
+    @Query("select w.id from Warehouse w where w.id in :ids and w.status = :status and w.deleted = false")
+    Set<UUID> findIdsByStatus(@Param("ids") Set<UUID> ids, @Param("status") WarehouseStatus status);
 
     boolean existsByIdAndDeletedFalse(UUID id);
 
