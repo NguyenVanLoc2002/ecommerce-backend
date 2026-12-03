@@ -60,6 +60,9 @@ public class AdminReservationQuery {
     }
 
     private Pageable stablePage(Pageable pageable) {
+        if (pageable.getOffset() > Integer.MAX_VALUE) {
+            throw new AppException(ErrorCode.BAD_REQUEST, "Reservation page offset exceeds 2147483647");
+        }
         Sort sort = pageable.getSortOr(Sort.by(Sort.Direction.DESC, "createdAt"));
         if (sort.stream().anyMatch(order -> !Set.of("createdAt", "id").contains(order.getProperty()))) {
             throw new AppException(ErrorCode.BAD_REQUEST, "Reservations support sorting by createdAt and id");

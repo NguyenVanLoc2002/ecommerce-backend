@@ -920,7 +920,7 @@ The inventory reads expose a per-pair `version`. Compare that value for the same
 - Status values: `ACTIVE` corresponds to the stored `PENDING` state. `RELEASED`, `EXPIRED`, and `CANCELLED` keep their stored meanings. Fulfillment and release both write `RELEASED`, so `FULFILLED` is unsupported and returns 400.
 - Pagination: zero-based `page`, default `size=20`. Sort by `createdAt` or `id`, default `createdAt,desc` with `id,desc` as a tie-breaker.
 - Response: `ApiResponse<PagedResponse<AdminReservationResponse>>` with `id`, `orderId`, `orderCode`, `variantId`, `variantSku`, `variantName`, `warehouseId`, `warehouseName`, `quantity`, `status`, `expiresAt`, and `createdAt`.
-- The list contains `ORDER` references. Unmatched manual references have a null `orderId`. Older records may have a null warehouse. `expiresAt` is null for durable holds. Empty or out-of-range pages return 200 with an empty `items` array and pagination metadata.
+- The list contains `ORDER` references. Unmatched manual references have a null `orderId`. Older records may have a null warehouse. `expiresAt` is null for durable holds. Empty or out-of-range pages with a supported offset return 200 with an empty `items` array and pagination metadata. Offsets above 2147483647 (page × effective page size) return 400 `BAD_REQUEST`.
 
 ### POST `/api/v1/admin/inventories/reserve`
 

@@ -296,6 +296,14 @@ class InventoryStockHistoryIntegrationTest {
         assertThat(beyond.path("items")).isEmpty();
         assertThat(beyond.path("totalItems").asLong()).isEqualTo(2);
 
+        String largePage = variant + "&status=ACTIVE&size=20";
+        long lastSupportedPage = Integer.MAX_VALUE / 20;
+        JsonNode largeEmpty = success(request(HttpMethod.GET, largePage + "&page=" + lastSupportedPage, "ADMIN", null));
+        assertThat(largeEmpty.path("items")).isEmpty();
+        assertThat(largeEmpty.path("totalItems").asLong()).isEqualTo(2);
+        assertError(request(HttpMethod.GET, largePage + "&page=" + (lastSupportedPage + 1), "ADMIN", null),
+                HttpStatus.BAD_REQUEST, "BAD_REQUEST");
+
         String byWarehouse = variant + "&warehouseId=" + first.warehouseId();
         JsonNode firstPage = success(request(HttpMethod.GET, byWarehouse + "&status=ACTIVE", "ADMIN", null));
         assertThat(firstPage.path("totalItems").asLong()).isEqualTo(1);
