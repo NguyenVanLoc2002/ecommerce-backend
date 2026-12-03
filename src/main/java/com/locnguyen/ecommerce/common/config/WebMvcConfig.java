@@ -20,6 +20,7 @@ public class WebMvcConfig implements WebMvcConfigurer {
                 .allowedOrigins(appProperties.getCors().getAllowedOrigins())
                 .allowedMethods("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
                 .allowedHeaders("*")
+                .exposedHeaders("Content-Disposition", "X-Inventory-Row-Count", "X-Inventory-Warehouse-Count")
                 .allowCredentials(true)
                 .maxAge(3600);
     }

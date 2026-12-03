@@ -25,9 +25,16 @@
              officially supports MariaDB 11.3+. -->
         <flyway.version>11.10.5</flyway.version>
         <aws.sdk.version>2.27.21</aws.sdk.version>
+        <!-- POI's Commons Compress 1.28 uses APIs introduced in Commons Lang 3.18. -->
+        <commons-lang3.version>3.18.0</commons-lang3.version>
     </properties>
 
     <dependencies>
+        <dependency>
+            <groupId>org.apache.poi</groupId>
+            <artifactId>poi-ooxml</artifactId>
+            <version>5.5.1</version>
+        </dependency>
 
         <!-- ===== OBJECT STORAGE (Cloudflare R2 via S3 API) ===== -->
         <dependency>
