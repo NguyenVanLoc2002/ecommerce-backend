@@ -1032,3 +1032,7 @@ See [Cart shipping and VAT presentation](cart-free-shipping-and-vat.md) for opti
 See [Shipping policy API](shipping-policy.md#api) for versioned publication, live visibility and permissions.
 
 See also [Vietnam province/ward lookup](address-catalog.md) for the independent reference-data APIs.
+
+## Loyalty Redemption
+
+Xem [hợp đồng đổi quà và lịch sử điểm](loyalty-redemption-api.md) và [OpenAPI](loyalty-redemption-openapi.yaml).
