@@ -25,6 +25,10 @@ public interface ReviewRepository extends JpaRepository<Review, UUID>, JpaSpecif
 
     Optional<Review> findByIdAndDeletedFalse(UUID id);
 
+    Optional<Review> findByIdAndCustomerIdAndDeletedFalse(UUID id, UUID customerId);
+
+    Optional<Review> findByIdAndProductIdAndStatusAndDeletedFalse(UUID id, UUID productId, ReviewStatus status);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT r FROM Review r WHERE r.id = :id AND r.deleted = false")
     Optional<Review> findForModeration(@Param("id") UUID id);
