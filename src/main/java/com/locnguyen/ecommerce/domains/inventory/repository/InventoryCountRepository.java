@@ -29,6 +29,13 @@ public class InventoryCountRepository {
     public record Pair(PairIds ids, UUID inventoryId, long version, int onHand, int reserved) {
     }
 
+    public List<UUID> findQueuedIds(int limit) {
+        return jdbc.query("""
+                SELECT id FROM inventory_count_batches
+                WHERE status = 'QUEUED' ORDER BY updated_at, id LIMIT :limit
+                """, Map.of("limit", limit), (rs, row) -> UUID.fromString(rs.getString(1)));
+    }
+
     public List<WarehouseCode> warehouses(List<String> codes) {
         return jdbc.query("SELECT code, id, is_deleted FROM warehouses WHERE code IN (:codes)",
                 Map.of("codes", codes), (rs, row) -> new WarehouseCode(

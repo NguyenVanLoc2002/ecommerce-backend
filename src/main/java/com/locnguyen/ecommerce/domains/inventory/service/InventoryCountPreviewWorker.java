@@ -1,10 +1,8 @@
 package com.locnguyen.ecommerce.domains.inventory.service;
 
-import com.locnguyen.ecommerce.domains.inventory.count.CountImport.Status;
-import com.locnguyen.ecommerce.domains.inventory.repository.InventoryCountBatchRepository;
+import com.locnguyen.ecommerce.domains.inventory.repository.InventoryCountRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -13,12 +11,12 @@ import org.springframework.stereotype.Component;
 @Slf4j
 public class InventoryCountPreviewWorker {
 
-    private final InventoryCountBatchRepository batches;
+    private final InventoryCountRepository repository;
     private final InventoryCountService service;
 
     @Scheduled(fixedDelayString = "${app.inventory.count-preview-delay-ms:2000}")
     public void run() {
-        for (var id : batches.findJobs(Status.QUEUED, PageRequest.of(0, 10))) {
+        for (var id : repository.findQueuedIds(10)) {
             try {
                 service.processPreview(id);
             } catch (RuntimeException ex) {

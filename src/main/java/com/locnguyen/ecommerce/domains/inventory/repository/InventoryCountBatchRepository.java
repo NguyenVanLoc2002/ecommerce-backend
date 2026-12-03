@@ -3,10 +3,8 @@ package com.locnguyen.ecommerce.domains.inventory.repository;
 import com.locnguyen.ecommerce.domains.inventory.count.CountImport.Status;
 import com.locnguyen.ecommerce.domains.inventory.entity.InventoryCountBatch;
 import jakarta.persistence.LockModeType;
-import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
-import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
@@ -40,7 +38,4 @@ public interface InventoryCountBatchRepository extends JpaRepository<InventoryCo
             FROM InventoryCountBatch b WHERE b.id = :id AND b.ownerId = :owner
             """)
     Optional<JobStatus> findJob(UUID id, UUID owner);
-
-    @Query("SELECT b.id FROM InventoryCountBatch b WHERE b.status = :status ORDER BY b.updatedAt, b.id")
-    List<UUID> findJobs(Status status, Pageable limit);
 }
