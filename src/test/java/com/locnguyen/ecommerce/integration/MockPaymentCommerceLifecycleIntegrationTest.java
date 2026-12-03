@@ -58,6 +58,7 @@ import com.locnguyen.ecommerce.domains.product.repository.ProductRepository;
 import com.locnguyen.ecommerce.domains.productvariant.entity.ProductVariant;
 import com.locnguyen.ecommerce.domains.productvariant.repository.ProductVariantRepository;
 import com.locnguyen.ecommerce.domains.user.entity.User;
+import com.locnguyen.ecommerce.domains.user.enums.RoleName;
 import com.locnguyen.ecommerce.domains.user.repository.RoleRepository;
 import com.locnguyen.ecommerce.domains.user.repository.UserRepository;
 import com.locnguyen.ecommerce.domains.order.repository.OrderItemRepository;
@@ -120,6 +121,7 @@ import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.util.Base64;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
@@ -1870,6 +1872,7 @@ class MockPaymentCommerceLifecycleIntegrationTest {
         user.setPasswordHash("not-used-by-this-integration-test");
         user.setFirstName("Lifecycle");
         user.setLastName("Customer");
+        user.setRoles(Set.of(roleRepository.findByName(RoleName.CUSTOMER).orElseThrow()));
         user = userRepository.saveAndFlush(user);
 
         Customer customer = customerRepository.saveAndFlush(new Customer(user));
