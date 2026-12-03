@@ -43,7 +43,7 @@ public class AdminCategoryController {
     @GetMapping("/{id}")
     @PreAuthorize("hasAuthority('permission:category.read')")
     public ApiResponse<CategoryResponse> getCategoryById(@PathVariable UUID id) {
-        return ApiResponse.success(categoryService.getCategoryById(id));
+        return ApiResponse.success(categoryService.getAdminCategoryById(id));
     }
 
     @Operation(summary = "Create category")

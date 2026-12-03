@@ -39,6 +39,12 @@ public class AdminBrandController {
         return ApiResponse.success(brandService.getBrands(filter, pageable));
     }
 
+    @Operation(summary = "Get the current admin brand by ID")
+    @GetMapping("/{id}")
+    public ApiResponse<BrandResponse> getBrand(@PathVariable UUID id) {
+        return ApiResponse.success(brandService.getAdminBrandById(id));
+    }
+
     @Operation(summary = "Create brand")
     @ResponseStatus(HttpStatus.CREATED)
     @PostMapping

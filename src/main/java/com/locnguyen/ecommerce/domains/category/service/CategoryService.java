@@ -18,6 +18,8 @@ public interface CategoryService {
 
     CategoryResponse getCategoryById(UUID id);
 
+    CategoryResponse getAdminCategoryById(UUID id);
+
     CategoryResponse createCategory(CreateCategoryRequest request);
 
     CategoryResponse updateCategory(UUID id, UpdateCategoryRequest request);

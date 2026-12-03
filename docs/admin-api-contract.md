@@ -556,6 +556,22 @@ Reusable attribute definitions used to build variant pickers and tag descriptive
 
 ---
 
+## 4.a Conditional updates for Quick Edit
+
+The admin Brand, Category and Customer list items, detail reads and write responses expose `writeVersion` as an opaque string. Clients must copy the value as received from the row they reviewed. It is scoped to that record. Public catalog responses omit it.
+
+Send `writeVersion` in the JSON body of:
+
+- `PATCH /api/v1/admin/brands/{id}` with the changed `status`.
+- `PATCH /api/v1/admin/categories/{id}` with the changed `status` and/or `sortOrder`.
+- `PATCH /api/v1/admin/customers/{id}/status` with the new account `status`.
+
+A successful write returns the latest values and current version in `data`. Same-value requests can return the current version without changing the record. Legacy clients can omit the field and continue to use the original partial-update behavior.
+
+A stale version returns HTTP 409 with code `CONCURRENT_MODIFICATION` and leaves the resource unchanged. Recover using the authorized admin GET for that record, including `GET /api/v1/admin/brands/{id}`. Review the returned server values and obtain fresh confirmation before submitting another change. Missing or deleted resources keep their existing 404 behavior. The existing role checks apply before the version check.
+
+Brand and Category use their persisted entity versions. Customer combines its profile version with the linked account version so a profile edit or account write can invalidate the original snapshot. Recording a successful sign-in does not change that snapshot. Customer status sort uses the linked User status and continues to accept the existing `sort=status,asc` or `sort=status,desc` query.
+
 ## 4.b Carrier
 
 Carrier catalog and per-store carrier configuration used by shipment creation.

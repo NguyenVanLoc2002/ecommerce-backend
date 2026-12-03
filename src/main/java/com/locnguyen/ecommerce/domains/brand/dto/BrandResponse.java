@@ -18,6 +18,7 @@ public class BrandResponse implements Serializable {
     private static final long serialVersionUID = 1L;
 
     private final UUID id;
+    private final String writeVersion;
     private final String name;
     private final String slug;
     private final String logoUrl;

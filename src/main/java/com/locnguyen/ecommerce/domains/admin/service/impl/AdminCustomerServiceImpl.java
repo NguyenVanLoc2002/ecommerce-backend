@@ -25,7 +25,9 @@ import com.locnguyen.ecommerce.domains.user.enums.UserStatus;
 import com.locnguyen.ecommerce.domains.user.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -50,9 +52,22 @@ public class AdminCustomerServiceImpl implements AdminCustomerService {
     public PagedResponse<AdminCustomerResponse> getCustomers(AdminCustomerFilter filter,
                                                              Pageable pageable) {
         return PagedResponse.of(
-                customerRepository.findAll(CustomerSpecification.withFilter(filter), pageable)
+                customerRepository.findAll(CustomerSpecification.withFilter(filter), withAccountSort(pageable))
                         .map(this::toResponse)
         );
+    }
+
+    private Pageable withAccountSort(Pageable pageable) {
+        if (pageable.isUnpaged()) {
+            return pageable;
+        }
+        Sort sort = Sort.by(pageable.getSort().stream()
+                .map(order -> switch (order.getProperty()) {
+                    case "status", "email" -> order.withProperty("user." + order.getProperty());
+                    default -> order;
+                })
+                .toList());
+        return PageRequest.of(pageable.getPageNumber(), pageable.getPageSize(), sort);
     }
 
     @Override
@@ -72,7 +87,7 @@ public class AdminCustomerServiceImpl implements AdminCustomerService {
     @Override
     @Transactional
     public AdminCustomerResponse updateCustomer(UUID id, UpdateCustomerRequest request) {
-        Customer customer = findCustomerOrThrow(id);
+        Customer customer = findCustomerForUpdate(id);
         User user = customer.getUser();
         if (user == null) {
             throw new AppException(ErrorCode.USER_NOT_FOUND);
@@ -123,7 +138,7 @@ public class AdminCustomerServiceImpl implements AdminCustomerService {
         if (userChanged) {
             userRepository.save(user);
         }
-        customer = customerRepository.save(customer);
+        customer = customerRepository.saveAndFlush(customer);
         if (previousAsset != null && !previousAsset.equals(customer.getAssetStorageKey())) catalogAssetService.detachAsset(previousAsset, "CUSTOMER", customer.getId());
         if (customer.getAssetStorageKey() != null && !customer.getAssetStorageKey().equals(previousAsset)) catalogAssetService.associateAsset(customer.getAssetStorageKey(), CatalogUploadPurpose.CUSTOMER_AVATAR, "CUSTOMER", customer.getId());
 
@@ -137,23 +152,35 @@ public class AdminCustomerServiceImpl implements AdminCustomerService {
     @Override
     @Transactional
     public AdminCustomerResponse updateCustomerStatus(UUID id, UpdateCustomerStatusRequest request) {
-        Customer customer = findCustomerOrThrow(id);
+        Customer customer = findCustomerForUpdate(id);
         User user = customer.getUser();
         if (user == null) {
             throw new AppException(ErrorCode.USER_NOT_FOUND);
         }
         rejectSystemAccount(user);
 
+        String expectedVersion = request.getWriteVersion();
+        if (expectedVersion != null && !expectedVersion.equals(writeVersion(customer, user))) {
+            throw new AppException(ErrorCode.CONCURRENT_MODIFICATION);
+        }
+
         UserStatus newStatus = request.getStatus();
         if (newStatus != user.getStatus()) {
             user.setStatus(newStatus);
-            userRepository.save(user);
+            userRepository.saveAndFlush(user);
+        } else if (expectedVersion != null) {
+            return toResponse(customer);
         }
 
         log.info("Admin changed customer status: id={} -> {} by={}",
                 id, newStatus, SecurityUtils.getCurrentUsernameOrSystem());
-        auditLogService.log(AuditAction.CUSTOMER_STATUS_CHANGED, "CUSTOMER",
-                String.valueOf(id), "status=" + newStatus);
+        if (expectedVersion != null) {
+            auditLogService.logInTransaction(AuditAction.CUSTOMER_STATUS_CHANGED, "CUSTOMER",
+                    String.valueOf(id), "status=" + newStatus);
+        } else {
+            auditLogService.log(AuditAction.CUSTOMER_STATUS_CHANGED, "CUSTOMER",
+                    String.valueOf(id), "status=" + newStatus);
+        }
 
         return toResponse(customer);
     }
@@ -161,7 +188,7 @@ public class AdminCustomerServiceImpl implements AdminCustomerService {
     @Override
     @Transactional
     public void deleteCustomer(UUID id) {
-        Customer customer = findCustomerOrThrow(id);
+        Customer customer = findCustomerForUpdate(id);
         User user = customer.getUser();
         rejectSystemAccount(user);
         String actor = SecurityUtils.getCurrentUsernameOrSystem();
@@ -191,6 +218,15 @@ public class AdminCustomerServiceImpl implements AdminCustomerService {
                 .orElseThrow(() -> new AppException(ErrorCode.CUSTOMER_NOT_FOUND));
     }
 
+    private Customer findCustomerForUpdate(UUID id) {
+        return customerRepository.findActiveProfileForUpdate(id)
+                .orElseThrow(() -> new AppException(ErrorCode.CUSTOMER_NOT_FOUND));
+    }
+
+    private String writeVersion(Customer customer, User user) {
+        return customer.getVersion() + ":" + user.getVersion();
+    }
+
     private AdminCustomerResponse toResponse(Customer customer) {
         User user = customer.getUser();
         AdminCustomerResponse.AdminCustomerResponseBuilder builder = AdminCustomerResponse.builder()
@@ -206,6 +242,7 @@ public class AdminCustomerServiceImpl implements AdminCustomerService {
 
         if (user != null) {
             builder.userId(user.getId())
+                    .writeVersion(writeVersion(customer, user))
                     .email(user.getEmail())
                     .firstName(user.getFirstName())
                     .lastName(user.getLastName())
