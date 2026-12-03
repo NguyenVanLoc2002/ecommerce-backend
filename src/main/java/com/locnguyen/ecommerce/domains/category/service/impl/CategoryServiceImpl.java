@@ -49,7 +49,7 @@ public class CategoryServiceImpl implements CategoryService {
         Page<Category> pageCategories = categoryRepository.findAll(
                 CategorySpecification.withFilter(filter), pageable
         );
-        return PagedResponse.of(pageCategories.map(categoryMapper::toResponse));
+        return PagedResponse.of(pageCategories.map(categoryMapper::toAdminResponse));
     }
 
     @Override
@@ -67,6 +67,12 @@ public class CategoryServiceImpl implements CategoryService {
     @Transactional(readOnly = true)
     public CategoryResponse getCategoryById(UUID id) {
         return categoryMapper.toResponse(findOrThrow(id));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public CategoryResponse getAdminCategoryById(UUID id) {
+        return categoryMapper.toAdminResponse(findOrThrow(id));
     }
 
     @Override
@@ -106,7 +112,7 @@ public class CategoryServiceImpl implements CategoryService {
         log.info("Category created: id={} name={}", category.getId(), category.getName());
         auditLogService.log(AuditAction.CATEGORY_CREATED, "CATEGORY",
                 String.valueOf(category.getId()), "name=" + category.getName());
-        return categoryMapper.toResponse(category);
+        return categoryMapper.toAdminResponse(category);
     }
 
     @Override
@@ -118,6 +124,10 @@ public class CategoryServiceImpl implements CategoryService {
     @Transactional
     public CategoryResponse updateCategory(UUID id, UpdateCategoryRequest request) {
         Category category = findOrThrow(id);
+        String expectedVersion = request.getWriteVersion();
+        if (expectedVersion != null && !expectedVersion.equals(String.valueOf(category.getVersion()))) {
+            throw new AppException(ErrorCode.CONCURRENT_MODIFICATION);
+        }
 
         if (request.getReturnPolicy() != null) {
             category.setReturnPolicy(request.getReturnPolicy());
@@ -162,12 +172,19 @@ public class CategoryServiceImpl implements CategoryService {
             category.setParent(parent);
         }
 
-        category = categoryRepository.save(category);
+        category = categoryRepository.saveAndFlush(category);
+        if (expectedVersion != null && expectedVersion.equals(String.valueOf(category.getVersion()))) {
+            return categoryMapper.toAdminResponse(category);
+        }
         if (previousAsset != null && !previousAsset.equals(category.getAssetStorageKey())) catalogAssetService.detachAsset(previousAsset, "CATEGORY", category.getId());
         if (category.getAssetStorageKey() != null && !category.getAssetStorageKey().equals(previousAsset)) catalogAssetService.associateAsset(category.getAssetStorageKey(), CatalogUploadPurpose.CATEGORY_IMAGE, "CATEGORY", category.getId());
         log.info("Category updated: id={}", id);
-        auditLogService.log(AuditAction.CATEGORY_UPDATED, "CATEGORY", String.valueOf(id));
-        return categoryMapper.toResponse(category);
+        if (expectedVersion != null) {
+            auditLogService.logInTransaction(AuditAction.CATEGORY_UPDATED, "CATEGORY", String.valueOf(id), null);
+        } else {
+            auditLogService.log(AuditAction.CATEGORY_UPDATED, "CATEGORY", String.valueOf(id));
+        }
+        return categoryMapper.toAdminResponse(category);
     }
 
     @Override

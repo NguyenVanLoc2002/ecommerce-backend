@@ -21,6 +21,9 @@ public class AdminCustomerResponse {
     @Schema(description = "Customer ID")
     private final UUID id;
 
+    @Schema(description = "Opaque version for conditional account status updates")
+    private final String writeVersion;
+
     @Schema(description = "Linked user ID (authentication identity)")
     private final UUID userId;
 

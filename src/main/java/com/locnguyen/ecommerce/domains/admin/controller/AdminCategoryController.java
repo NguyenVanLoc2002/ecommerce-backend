@@ -41,7 +41,7 @@ public class AdminCategoryController {
     @Operation(summary = "Get category by ID")
     @GetMapping("/{id}")
     public ApiResponse<CategoryResponse> getCategoryById(@PathVariable UUID id) {
-        return ApiResponse.success(categoryService.getCategoryById(id));
+        return ApiResponse.success(categoryService.getAdminCategoryById(id));
     }
 
     @Operation(summary = "Create category")

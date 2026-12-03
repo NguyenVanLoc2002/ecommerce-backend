@@ -18,6 +18,8 @@ public interface BrandService {
 
     BrandResponse getBrandById(UUID id);
 
+    BrandResponse getAdminBrandById(UUID id);
+
     BrandResponse createBrand(CreateBrandRequest request);
 
     BrandResponse updateBrand(UUID id, UpdateBrandRequest request);
