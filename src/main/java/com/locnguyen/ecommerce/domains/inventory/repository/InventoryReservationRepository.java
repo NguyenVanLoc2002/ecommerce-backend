@@ -2,6 +2,9 @@ package com.locnguyen.ecommerce.domains.inventory.repository;
 
 import com.locnguyen.ecommerce.domains.inventory.entity.InventoryReservation;
 import com.locnguyen.ecommerce.domains.inventory.enums.ReservationStatus;
+import com.locnguyen.ecommerce.domains.inventory.dto.OrderHoldListItem;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
@@ -15,6 +18,34 @@ import java.util.Optional;
 
 import java.util.UUID;
 public interface InventoryReservationRepository extends JpaRepository<InventoryReservation, UUID> {
+
+    @Query(value = """
+            SELECT new com.locnguyen.ecommerce.domains.inventory.dto.OrderHoldListItem(
+                r.id, r.referenceId, v.id, v.sku, v.variantName, w.id, w.name,
+                r.quantity, r.status, r.expiresAt, r.createdAt)
+            FROM InventoryReservation r
+            JOIN r.variant v
+            LEFT JOIN r.warehouse w
+            WHERE r.referenceType = 'ORDER'
+              AND (:orderCode IS NULL OR r.referenceId = :orderCode)
+              AND (:warehouseId IS NULL OR w.id = :warehouseId)
+              AND (:variantId IS NULL OR v.id = :variantId)
+              AND (:status IS NULL OR r.status = :status)
+            """, countQuery = """
+            SELECT COUNT(r)
+            FROM InventoryReservation r
+            WHERE r.referenceType = 'ORDER'
+              AND (:orderCode IS NULL OR r.referenceId = :orderCode)
+              AND (:warehouseId IS NULL OR r.warehouse.id = :warehouseId)
+              AND (:variantId IS NULL OR r.variant.id = :variantId)
+              AND (:status IS NULL OR r.status = :status)
+            """)
+    Page<OrderHoldListItem> findOrderHolds(
+            @Param("orderCode") String orderCode,
+            @Param("warehouseId") UUID warehouseId,
+            @Param("variantId") UUID variantId,
+            @Param("status") ReservationStatus status,
+            Pageable pageable);
 
     List<InventoryReservation> findByVariantIdAndStatus(UUID variantId, ReservationStatus status);
 

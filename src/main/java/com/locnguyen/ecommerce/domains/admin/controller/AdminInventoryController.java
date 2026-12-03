@@ -7,6 +7,8 @@ import com.locnguyen.ecommerce.domains.inventory.dto.*;
 import com.locnguyen.ecommerce.domains.inventory.entity.InventoryReservation;
 import com.locnguyen.ecommerce.domains.inventory.enums.StockMovementType;
 import com.locnguyen.ecommerce.domains.inventory.service.InventoryService;
+import com.locnguyen.ecommerce.domains.order.dto.AdminReservationResponse;
+import com.locnguyen.ecommerce.domains.order.service.AdminReservationQuery;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
@@ -38,6 +40,7 @@ import java.util.UUID;
 @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN', 'STAFF')")
 public class AdminInventoryController {
 
+    private final AdminReservationQuery reservationQuery;
     private final InventoryService inventoryService;
 
     // ─── Inventory view ───────────────────────────────────────────────────────
@@ -72,6 +75,19 @@ public class AdminInventoryController {
             @PathVariable UUID variantId,
             @PathVariable UUID warehouseId) {
         return ApiResponse.success(inventoryService.getInventoryDetail(variantId, warehouseId));
+    }
+
+    @Operation(summary = "List order reservations (filterable, paginated)")
+    @GetMapping("/reservations")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN')")
+    public ApiResponse<PagedResponse<AdminReservationResponse>> getReservations(
+            @RequestParam(required = false) UUID orderId,
+            @RequestParam(required = false) UUID warehouseId,
+            @RequestParam(required = false) UUID variantId,
+            @RequestParam(required = false) AdminReservationResponse.Status status,
+            @PageableDefault(size = AppConstants.DEFAULT_PAGE_SIZE, sort = "createdAt",
+                    direction = Sort.Direction.DESC) Pageable pageable) {
+        return ApiResponse.success(reservationQuery.find(orderId, warehouseId, variantId, status, pageable));
     }
 
     @Operation(summary = "Get stock movement history (filterable, paginated)")

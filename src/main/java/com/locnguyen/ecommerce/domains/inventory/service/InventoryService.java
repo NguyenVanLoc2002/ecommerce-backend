@@ -5,12 +5,15 @@ import com.locnguyen.ecommerce.domains.inventory.dto.AdjustStockRequest;
 import com.locnguyen.ecommerce.domains.inventory.dto.InventoryFilter;
 import com.locnguyen.ecommerce.domains.inventory.dto.InventoryListItemResponse;
 import com.locnguyen.ecommerce.domains.inventory.dto.InventoryResponse;
+import com.locnguyen.ecommerce.domains.inventory.dto.OrderHoldListItem;
 import com.locnguyen.ecommerce.domains.inventory.dto.ReserveStockRequest;
 import com.locnguyen.ecommerce.domains.inventory.dto.StockCandidate;
 import com.locnguyen.ecommerce.domains.inventory.dto.StockFilter;
 import com.locnguyen.ecommerce.domains.inventory.dto.StockMovementResponse;
 import com.locnguyen.ecommerce.domains.inventory.entity.InventoryReservation;
 import com.locnguyen.ecommerce.domains.productvariant.entity.ProductVariant;
+import com.locnguyen.ecommerce.domains.inventory.enums.ReservationStatus;
+import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 
 import java.util.List;
@@ -22,6 +25,9 @@ import java.time.LocalDateTime;
 public interface InventoryService {
 
     PagedResponse<InventoryListItemResponse> getInventories(InventoryFilter filter, Pageable pageable);
+
+    Page<OrderHoldListItem> findOrderHolds(
+            String orderCode, UUID warehouseId, UUID variantId, ReservationStatus status, Pageable pageable);
 
     List<InventoryResponse> getInventoryByVariant(UUID variantId);
 
