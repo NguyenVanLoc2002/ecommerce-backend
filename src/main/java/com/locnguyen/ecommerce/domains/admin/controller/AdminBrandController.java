@@ -41,6 +41,7 @@ public class AdminBrandController {
 
     @Operation(summary = "Get the current admin brand by ID")
     @GetMapping("/{id}")
+    @PreAuthorize("hasAuthority('permission:brand.read')")
     public ApiResponse<BrandResponse> getBrand(@PathVariable UUID id) {
         return ApiResponse.success(brandService.getAdminBrandById(id));
     }

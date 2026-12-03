@@ -13,12 +13,14 @@ import java.time.Instant;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
 @RequiredArgsConstructor
 @RequestMapping(AppConstants.API_V1 + "/admin/customers/{customerId}/membership")
 @SecurityRequirement(name = "bearerAuth")
+@PreAuthorize("hasAuthority('staff-session')")
 public class LoyaltyMembershipAdminController {
     private final LoyaltyMembership membership;
 

@@ -13,12 +13,14 @@ import jakarta.validation.Valid;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
 @RequiredArgsConstructor
 @RequestMapping(AppConstants.API_V1 + "/admin/loyalty")
 @SecurityRequirement(name = "bearerAuth")
+@PreAuthorize("hasAuthority('staff-session')")
 public class LoyaltyAdminController {
     private final LoyaltyCatalog catalog;
     private final LoyaltyRedemptions redemptions;

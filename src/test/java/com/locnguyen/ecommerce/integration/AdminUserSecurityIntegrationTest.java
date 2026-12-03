@@ -358,14 +358,22 @@ class AdminUserSecurityIntegrationTest {
     void everyAdminHandlerHasCatalogAuthorizationOrAnExplicitControlPlaneCheck() {
         var codePattern = Pattern.compile("permission:([a-z.]+)");
         var catalog = jdbc.queryForList("SELECT code FROM staff_permissions", String.class);
-        var exemptions = Set.of("StaffPermissionController");
+        var loyaltyControllers = Set.of("LoyaltyAdminController", "LoyaltyMembershipAdminController");
         mappings.getHandlerMethods().forEach((mapping, handler) -> {
             if (mapping.getPatternValues().stream().noneMatch(path -> path.startsWith("/api/v1/admin/"))) {
                 return;
             }
+            String controller = handler.getBeanType().getSimpleName();
+            if (loyaltyControllers.contains(controller)) {
+                // The controller checks the staff session. The use case checks the pilot operation.
+                PreAuthorize authorization = handler.getBeanType().getAnnotation(PreAuthorize.class);
+                assertThat(authorization).as("%s", mapping).isNotNull();
+                assertThat(authorization.value()).isEqualTo("hasAuthority('staff-session')");
+                return;
+            }
             PreAuthorize authorization = handler.getMethodAnnotation(PreAuthorize.class);
             assertThat(authorization).as("%s", mapping).isNotNull();
-            if (!exemptions.contains(handler.getBeanType().getSimpleName())) {
+            if (!controller.equals("StaffPermissionController")) {
                 var permission = codePattern.matcher(authorization.value());
                 assertThat(permission.find()).as("%s", mapping).isTrue();
                 assertThat(catalog).contains(permission.group(1));
@@ -501,17 +509,21 @@ class AdminUserSecurityIntegrationTest {
         String multi = login(fixture(RoleName.ADMIN, RoleName.STAFF));
         String path = "/api/v1/admin/roles/STAFF/permissions";
         String brands = "/api/v1/admin/brands";
+        String brand = brands + "/" + UUID.randomUUID();
         Result start = call("GET", path, manager, null);
         expect(start, 200, null);
         expect(call("GET", brands, staff, null), 200, null);
         expect(call("GET", brands, multi, null), 200, null);
+        expect(call("GET", brand, staff, null), 404, "BRAND_NOT_FOUND");
         expect(changeGrant(path, "brand.read", admin, false, start), 403, "FORBIDDEN");
         expect(changeGrant(path, "inventory.reservations", manager, true, start), 403, "FORBIDDEN");
         Result changed = changeGrant(path, "brand.read", manager, false, start);
         expect(changed, 200, null);
         try {
             expect(call("GET", brands, staff, null), 403, "FORBIDDEN");
+            expect(call("GET", brand, staff, null), 403, "FORBIDDEN");
             expect(call("GET", brands, multi, null), 200, null);
+            expect(call("GET", brand, multi, null), 404, "BRAND_NOT_FOUND");
             expect(changeGrant(path, "brand.read", manager, true, start), 409, "CONCURRENT_MODIFICATION");
         } finally {
             expect(changeGrant(path, "brand.read", manager, true, changed), 200, null);
