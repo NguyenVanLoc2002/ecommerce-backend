@@ -889,6 +889,26 @@ The synchronous endpoint holds a bounded row projection, writes the sheet with a
 
 Reproduce with `bash ./mvnw -Dapi.version=1.44 -Dtest=InventoryExportIntegrationTest test` on a clean test environment with Docker.
 
+### Physical count import
+
+Routes are under `/api/v1/admin/inventories/count-imports`. The batch ID is the workbook v1 `count_batch_code`. The active `ADMIN` or `SUPER_ADMIN` who first uploads the code owns its job and files. Requests from other admins return 404. `STAFF` returns 403 because staff warehouse assignment is unavailable. Authorization reads the current account and roles as well as the bearer token. A deleted warehouse is outside the allowed scope.
+
+| Route | Request and response |
+| --- | --- |
+| `POST /count-imports` | Multipart field `file`. Returns 202 with a `QUEUED` job, or 200 with the existing job for an identical upload already processed. XLSX only. Limits are 10 MiB uploaded, 64 MiB expanded and 10,000 data rows. Invalid archive, workbook version, header, or an empty sheet returns 422. |
+| `GET /count-imports/{batchId}` | Returns the job for polling and page reload. Includes `batchId`, `previewToken`, `status` and, after validation, `summary`. |
+| `GET /count-imports/{batchId}/rows?page=0&size=50` | Returns a paged preview. Size is 1–200. Each line includes `source` with the Excel row number and parsed inputs, server `before` and proposed `after` balances, `delta`, and `errors[]` with `column` and `code`. |
+| `POST /count-imports/{batchId}/commit` | JSON `{"previewToken":"<UUID>"}`. Commits a `READY` job and returns 200 with `COMMITTED`. A committed replay with the same token returns the same job. |
+| `GET /count-imports/{batchId}/result` | Returns an XLSX attachment with the batch status and balances, or the per-row and per-column error details. `Content-Disposition` supplies the filename. |
+
+Uploads stage parsed rows in MariaDB. The background worker validates them against a committed stock snapshot. It clears staging after validation and stores the preview and summary. While queued, rows, commit and result return 409. The final preview state is `READY` or `INVALID`. A job whose owner loses access before background validation can move to `FAILED` and be uploaded again after access is restored.
+
+The API resolves the exact warehouse code and SKU, including leading zeros, then cross-checks the three IDs. Duplicate warehouse/SKU rows are all flagged. It validates the exported stock version against the current version. A missing count is an error. Numeric zero is valid. Counts must be non-negative numeric integers that fit a signed 32-bit value. The reason is text up to 500 characters and is required when the count changes stock. Excel formulas in inputs are rejected. The uploaded balance snapshots are informational and the API calculates preview and delta from database values. The summary counts increases, decreases, unchanged rows and rows with errors. Balance totals cover valid rows.
+
+Confirmation rechecks active admin access, warehouse scope, pair identity, inventory version and reserved balances while holding ordered inventory row locks. The server treats the count as absolute on-hand stock, keeps reserved constant and skips unchanged rows. A stale pair transitions the entire batch to `CONFLICT` and returns HTTP 409 `CONCURRENT_MODIFICATION` with the job in `data`. Repeating that confirmation returns the same conflict. Download the report and use a fresh export to review current stock. When correcting other errors, the owner can re-upload edited bytes for the same uncommitted batch once the preview finishes. This produces a new token. Confirming an obsolete token returns 409. A committed batch rejects edited bytes.
+
+Each changed row writes an `ADJUST` movement with signed delta, `referenceType=INVENTORY_COUNT`, the batch ID in `referenceId`, optional `sourceRow` on movement reads, the current actor and the uploaded reason. The batch status, stock rows and movements commit in one transaction. If a database write fails, the prior ready preview remains available for retry. Existing movement producers leave `sourceRow` unset.
+
 ### GET `/api/v1/admin/inventories/variant/{variantId}`
 
 - Access: `STAFF`, `ADMIN`, `SUPER_ADMIN`
