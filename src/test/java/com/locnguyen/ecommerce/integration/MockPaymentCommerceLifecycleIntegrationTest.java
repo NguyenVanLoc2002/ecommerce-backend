@@ -31,6 +31,7 @@ import com.locnguyen.ecommerce.domains.inventory.dto.ReserveStockRequest;
 import com.locnguyen.ecommerce.domains.inventory.repository.WarehouseRepository;
 import com.locnguyen.ecommerce.domains.carrier.dto.DeliveryEstimateResponse;
 import com.locnguyen.ecommerce.domains.order.dto.CreateOrderRequest;
+import com.locnguyen.ecommerce.domains.order.entity.Order;
 import com.locnguyen.ecommerce.domains.order.entity.OrderDeliverySla;
 import com.locnguyen.ecommerce.domains.review.dto.CreateReviewRequest;
 import com.locnguyen.ecommerce.domains.review.service.ReviewService;
@@ -43,6 +44,9 @@ import com.locnguyen.ecommerce.domains.order.service.OrderService;
 import com.locnguyen.ecommerce.domains.payment.dto.InitPaymentRequest;
 import com.locnguyen.ecommerce.domains.payment.dto.PaymentCallbackRequest;
 import com.locnguyen.ecommerce.domains.payment.entity.Payment;
+import com.locnguyen.ecommerce.domains.payment.entity.PaymentRefund;
+import com.locnguyen.ecommerce.domains.payment.entity.PaymentTransaction;
+import com.locnguyen.ecommerce.domains.payment.enums.PaymentProviderType;
 import com.locnguyen.ecommerce.domains.payment.enums.PaymentRecordStatus;
 import com.locnguyen.ecommerce.domains.payment.enums.TransactionStatus;
 import com.locnguyen.ecommerce.domains.payment.repository.PaymentRepository;
@@ -112,6 +116,7 @@ import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
 import java.util.Base64;
 import java.util.List;
 import java.util.UUID;
@@ -1301,6 +1306,236 @@ class MockPaymentCommerceLifecycleIntegrationTest {
         assertThat(empty.path("totalItems").asLong()).isZero();
         assertThat(empty.path("totalPages").asInt()).isZero();
         assertThat(empty.path("items")).isEmpty();
+    }
+
+    @Test
+    void adminCustomerAddressesAreScopedAndIndependentOfOrderSnapshotsOverHttp() throws Exception {
+        var owner = createFixture();
+        var other = createFixture();
+        assertThat(owner.customer().getUser().getFirstName()).isEqualTo(other.customer().getUser().getFirstName());
+        assertThat(owner.customer().getUser().getLastName()).isEqualTo(other.customer().getUser().getLastName());
+        addProductToCart(owner);
+        var order = checkout(owner);
+        var address = addressRepository.findById(owner.addressId()).orElseThrow();
+        address.setStreetAddress("99 Current Street");
+        address.setDefaultAddress(true);
+        addressRepository.saveAndFlush(address);
+
+        var secondAddress = new Address();
+        secondAddress.setCustomer(owner.customer());
+        secondAddress.setReceiverName("Alternate Receiver");
+        secondAddress.setPhoneNumber("0900000001");
+        secondAddress.setStreetAddress("2 Test Street");
+        secondAddress.setWard("Ward 1");
+        secondAddress.setCity("Ho Chi Minh City");
+        secondAddress = addressRepository.saveAndFlush(secondAddress);
+
+        var path = "/customers/" + owner.customer().getId() + "/addresses";
+        var otherPath = "/customers/" + other.customer().getId() + "/addresses";
+        var staff = tokenProvider.generateAccessToken("staff@example.test", List.of("STAFF"));
+        var admin = tokenProvider.generateAccessToken("admin@example.test", List.of("ADMIN"));
+        var superAdmin = tokenProvider.generateAccessToken("superadmin@example.test", List.of("SUPER_ADMIN"));
+        var customer = tokenProvider.generateAccessToken(owner.customer().getUser().getEmail(), List.of("CUSTOMER"));
+
+        var response = HttpClient.newHttpClient().send(adminRequest(staff, "GET", path, null),
+                HttpResponse.BodyHandlers.ofString());
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(response.headers().firstValue("Cache-Control")).hasValueSatisfying(value -> assertThat(value).contains("no-store"));
+        var addresses = objectMapper.readTree(response.body()).path("data");
+        assertThat(addresses).hasSize(2);
+        assertThat(addresses.get(0).path("id").asText()).isEqualTo(owner.addressId().toString());
+        assertThat(addresses.get(0).path("streetAddress").asText()).isEqualTo("99 Current Street");
+        assertThat(addresses.get(0).path("isDefault").asBoolean()).isTrue();
+        assertThat(addresses.get(1).path("id").asText()).isEqualTo(secondAddress.getId().toString());
+        var otherAddresses = adminHttp(superAdmin, "GET", otherPath, null, 200).path("data");
+        assertThat(otherAddresses).hasSize(1);
+        assertThat(otherAddresses.get(0).path("id").asText()).isEqualTo(other.addressId().toString());
+
+        adminHttp(customer, "GET", path, null, 403);
+        adminHttp("", "GET", path, null, 401);
+        assertThat(adminHttp(admin, "GET", "/customers/" + owner.customer().getUser().getId() + "/addresses",
+                null, 404).path("code").asText()).isEqualTo("CUSTOMER_NOT_FOUND");
+
+        address.softDelete("fixture");
+        secondAddress.softDelete("fixture");
+        addressRepository.saveAllAndFlush(List.of(address, secondAddress));
+        assertThat(adminHttp(staff, "GET", path, null, 200).path("data")).isEmpty();
+        adminHttp(admin, "DELETE", "/customers/" + owner.customer().getId(), null, 200);
+        assertThat(adminHttp(staff, "GET", path, null, 404).path("code").asText()).isEqualTo("CUSTOMER_NOT_FOUND");
+        var orderDetail = adminHttp(staff, "GET", "/orders/" + order.getId(), null, 200).path("data");
+        assertThat(orderDetail.path("shippingStreet").asText()).isEqualTo("1 Test Street");
+        assertThat(orderDetail.path("receiverName").asText()).isEqualTo("Lifecycle Customer");
+    }
+
+    @Test
+    void adminCustomerSummaryReconcilesOrdersAndRefundsAcrossPagesOverHttp() throws Exception {
+        var owner = createFixture();
+        var other = createFixture();
+        var empty = createFixture();
+        var lastPurchase = LocalDate.now().minusDays(2).atTime(12, 0);
+
+        var partial = summaryOrder(owner, "140000", PaymentMethod.COD, OrderStatus.COMPLETED);
+        partial.setSubTotal(new BigDecimal("130000"));
+        partial.setShippingFee(new BigDecimal("10000"));
+        partial = orderRepository.saveAndFlush(partial);
+        paymentService.createCodPayment(partial);
+        paymentService.completeCodPayment(partial.getId());
+        var partialPayment = paymentRepository.findByOrderId(partial.getId()).orElseThrow();
+        recordSummaryCollection(partialPayment, null, "COD_COLLECTION"); // repeated evidence is a single collection
+        recordSummaryRefund(partialPayment, RefundStatus.COMPLETED, "20000");
+        recordSummaryRefund(partialPayment, RefundStatus.COMPLETED, "20000");
+        var pendingRefund = recordSummaryRefund(partialPayment, RefundStatus.PENDING, "10000");
+        recordSummaryRefund(partialPayment, RefundStatus.PROCESSING, "5000");
+        recordSummaryRefund(partialPayment, RefundStatus.FAILED, "10000");
+        partialPayment.setStatus(PaymentRecordStatus.PARTIALLY_REFUNDED);
+        paymentRepository.saveAndFlush(partialPayment);
+        var paidOrder = orderRepository.findById(partial.getId()).orElseThrow();
+        paidOrder.setPaymentStatus(PaymentStatus.PARTIALLY_REFUNDED);
+        orderRepository.saveAndFlush(paidOrder);
+        setSummaryOrderDate(partial, lastPurchase.minusDays(2));
+
+        var full = summaryOrder(owner, "60000", PaymentMethod.ONLINE, OrderStatus.COMPLETED);
+        var fullPayment = summaryPayment(full, PaymentRecordStatus.REFUNDED, null, null, null);
+        recordSummaryCollection(fullPayment, PaymentProviderType.MOMO, "WEBHOOK");
+        recordSummaryRefund(fullPayment, RefundStatus.COMPLETED, "60000");
+        summaryOrder(owner, "30000", PaymentMethod.ONLINE, OrderStatus.CANCELLED);
+        var cancelled = summaryOrder(owner, "50000", PaymentMethod.ONLINE, OrderStatus.CANCELLED);
+        var latePayment = summaryPayment(cancelled, PaymentRecordStatus.PAID, null, null, null);
+        recordSummaryCollection(latePayment, PaymentProviderType.MOMO, "LATE_SUCCESS_AFTER_CANCEL");
+        recordSummaryRefund(latePayment, RefundStatus.PENDING, "12000");
+        summaryOrder(owner, "70000", PaymentMethod.COD, OrderStatus.DELIVERED);
+        var unconfirmedCod = summaryOrder(owner, "30000", PaymentMethod.COD, OrderStatus.COMPLETED);
+        summaryPayment(unconfirmedCod, PaymentRecordStatus.PAID, null, null, null);
+
+        var usd = summaryOrder(owner, "250000", PaymentMethod.ONLINE, OrderStatus.COMPLETED);
+        recordSummaryCollection(summaryPayment(usd, PaymentRecordStatus.PAID, "USD", "10", "25000"),
+                PaymentProviderType.PAYPAL, "CAPTURE");
+        setSummaryOrderDate(usd, lastPurchase.minusDays(1));
+        var eur = summaryOrder(owner, "280000", PaymentMethod.ONLINE, OrderStatus.COMPLETED);
+        recordSummaryCollection(summaryPayment(eur, PaymentRecordStatus.PAID, "EUR", "10", "28000"),
+                PaymentProviderType.PAYPAL, "CAPTURE");
+        setSummaryOrderDate(eur, lastPurchase);
+        var unverifiedPaypal = summaryOrder(owner, "90000", PaymentMethod.ONLINE, OrderStatus.COMPLETED);
+        recordSummaryCollection(summaryPayment(unverifiedPaypal, PaymentRecordStatus.PAID, "USD", "10", null),
+                PaymentProviderType.PAYPAL, "CAPTURE");
+
+        var replacement = summaryOrder(owner, "0", PaymentMethod.EXCHANGE, OrderStatus.COMPLETED);
+        jdbc.sql("UPDATE orders SET replacement_for_order_id = ? WHERE id = ?")
+                .params(partial.getId().toString(), replacement.getId().toString()).update();
+        var otherOrder = summaryOrder(other, "42000", PaymentMethod.ONLINE, OrderStatus.COMPLETED);
+        recordSummaryCollection(summaryPayment(otherOrder, PaymentRecordStatus.PAID, null, null, null),
+                PaymentProviderType.MOMO, "WEBHOOK");
+
+        var staff = tokenProvider.generateAccessToken("staff@example.test", List.of("STAFF"));
+        var customer = tokenProvider.generateAccessToken(owner.customer().getUser().getEmail(), List.of("CUSTOMER"));
+        var path = "/customers/" + owner.customer().getId() + "/summary";
+        var page = adminHttp(staff, "GET", "/orders?size=1&customerId=" + owner.customer().getId(), null, 200).path("data");
+        assertThat(page.path("items")).hasSize(1);
+        assertThat(page.path("totalPages").asInt()).isGreaterThan(1);
+        var summary = adminHttp(staff, "GET", path, null, 200).path("data");
+        assertThat(summary.path("customerId").asText()).isEqualTo(owner.customer().getId().toString());
+        assertThat(summary.at("/period/type").asText()).isEqualTo("LIFETIME");
+        assertThat(summary.at("/period/timeZone").asText()).isEqualTo(java.time.ZoneId.systemDefault().getId());
+        assertThat(OffsetDateTime.parse(summary.at("/period/asOf").asText()).toLocalDateTime()).isAfter(lastPurchase);
+        assertThat(summary.path("currency").asText()).isEqualTo("VND");
+        assertThat(summary.path("ordersCreated").asLong()).isEqualTo(9);
+        assertThat(summary.path("successfulPurchases").asLong()).isEqualTo(3);
+        assertThat(OffsetDateTime.parse(summary.path("lastPurchaseAt").asText()).toLocalDateTime()).isEqualTo(lastPurchase);
+        assertThat(summary.path("netCollected").decimalValue()).isEqualByComparingTo("680000");
+        var reconciliation = summary.path("reconciliation");
+        assertThat(reconciliation.path("status").asText()).isEqualTo("PENDING");
+        assertThat(reconciliation.path("ordersAwaitingCodCollection").asLong()).isEqualTo(2);
+        assertThat(reconciliation.path("codAwaitingCollectionAmount").decimalValue()).isEqualByComparingTo("100000");
+        assertThat(reconciliation.path("pendingRefundAmount").decimalValue()).isEqualByComparingTo("27000");
+        assertThat(reconciliation.path("cancelledUnrefundedAmount").decimalValue()).isEqualByComparingTo("50000");
+        assertThat(reconciliation.path("unverifiedOrderCount").asLong()).isEqualTo(2);
+
+        var transferReference = UUID.randomUUID().toString();
+        paymentRefundService.completeRefund(pendingRefund.getRefundCode(), transferReference);
+        paymentRefundService.completeRefund(pendingRefund.getRefundCode(), transferReference);
+        var settledSummary = adminHttp(staff, "GET", path, null, 200).path("data");
+        assertThat(settledSummary.path("netCollected").decimalValue()).isEqualByComparingTo("670000");
+        assertThat(settledSummary.at("/reconciliation/pendingRefundAmount").decimalValue()).isEqualByComparingTo("17000");
+
+        var otherSummary = adminHttp(staff, "GET", "/customers/" + other.customer().getId() + "/summary", null, 200).path("data");
+        assertThat(otherSummary.path("ordersCreated").asLong()).isEqualTo(1);
+        assertThat(otherSummary.path("successfulPurchases").asLong()).isEqualTo(1);
+        assertThat(otherSummary.path("netCollected").decimalValue()).isEqualByComparingTo("42000");
+        assertThat(otherSummary.at("/reconciliation/status").asText()).isEqualTo("CLEAR");
+        var emptySummary = adminHttp(staff, "GET", "/customers/" + empty.customer().getId() + "/summary", null, 200).path("data");
+        assertThat(emptySummary.path("ordersCreated").asLong()).isZero();
+        assertThat(emptySummary.path("netCollected").decimalValue()).isEqualByComparingTo("0");
+        assertThat(emptySummary.path("lastPurchaseAt").isNull()).isTrue();
+        assertThat(emptySummary.at("/reconciliation/status").asText()).isEqualTo("CLEAR");
+
+        adminHttp(customer, "GET", path, null, 403);
+        adminHttp("", "GET", path, null, 401);
+        assertThat(adminHttp(staff, "GET", "/customers/" + UUID.randomUUID() + "/summary", null, 404)
+                .path("code").asText()).isEqualTo("CUSTOMER_NOT_FOUND");
+        var admin = tokenProvider.generateAccessToken("admin@example.test", List.of("ADMIN"));
+        adminHttp(admin, "DELETE", "/customers/" + owner.customer().getId(), null, 200);
+        assertThat(adminHttp(staff, "GET", path, null, 404).path("code").asText()).isEqualTo("CUSTOMER_NOT_FOUND");
+    }
+
+    private Order summaryOrder(CommerceFixture fixture, String amount, PaymentMethod method, OrderStatus status) {
+        var order = new Order();
+        order.setCustomer(fixture.customer());
+        order.setOrderCode("KPI-" + UUID.randomUUID());
+        order.setReceiverName("Lifecycle Customer");
+        order.setReceiverPhone("0900000000");
+        order.setShippingStreet("1 Test Street");
+        order.setShippingWard("Ward 1");
+        order.setShippingCity("Ho Chi Minh City");
+        order.setTotalAmount(new BigDecimal(amount));
+        order.setSubTotal(order.getTotalAmount());
+        order.setPaymentMethod(method);
+        order.setStatus(status);
+        return orderRepository.saveAndFlush(order);
+    }
+
+    private Payment summaryPayment(Order order, PaymentRecordStatus status,
+                                   String providerCurrency, String providerAmount, String exchangeRate) {
+        order.setPaymentStatus(PaymentStatus.valueOf(status.name()));
+        orderRepository.saveAndFlush(order);
+        var payment = new Payment();
+        payment.setOrder(order);
+        payment.setPaymentCode("KPI-" + UUID.randomUUID());
+        payment.setAmount(order.getTotalAmount());
+        payment.setMethod(order.getPaymentMethod());
+        payment.setStatus(status);
+        payment.setPaidAt(LocalDateTime.now());
+        payment.setProviderCurrency(providerCurrency);
+        payment.setProviderAmount(providerAmount == null ? null : new BigDecimal(providerAmount));
+        payment.setProviderExchangeRate(exchangeRate == null ? null : new BigDecimal(exchangeRate));
+        return paymentRepository.saveAndFlush(payment);
+    }
+
+    private void recordSummaryCollection(Payment payment, PaymentProviderType provider, String referenceType) {
+        var transaction = new PaymentTransaction();
+        transaction.setPayment(payment);
+        transaction.setTransactionCode("KPI-" + UUID.randomUUID());
+        transaction.setAmount(payment.getAmount());
+        transaction.setMethod(payment.getMethod());
+        transaction.setStatus(TransactionStatus.SUCCESS);
+        transaction.setProvider(provider);
+        transaction.setReferenceType(referenceType);
+        paymentTransactionRepository.saveAndFlush(transaction);
+    }
+
+    private PaymentRefund recordSummaryRefund(Payment payment, RefundStatus status, String amount) {
+        var refund = new PaymentRefund();
+        refund.setPayment(payment);
+        refund.setRefundCode("KPI-" + UUID.randomUUID());
+        refund.setStatus(status);
+        refund.setAmount(new BigDecimal(amount));
+        if (status == RefundStatus.COMPLETED) {
+            refund.setRefundedAt(LocalDateTime.now());
+        }
+        return paymentRefundRepository.saveAndFlush(refund);
+    }
+
+    private void setSummaryOrderDate(Order order, LocalDateTime date) {
+        jdbc.sql("UPDATE orders SET created_at = ? WHERE id = ?").params(date, order.getId().toString()).update();
     }
 
     @Test

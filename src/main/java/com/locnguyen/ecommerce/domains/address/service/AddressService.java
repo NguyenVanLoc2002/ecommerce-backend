@@ -11,6 +11,8 @@ public interface AddressService {
 
     List<AddressResponse> getMyAddresses();
 
+    List<AddressResponse> getCustomerAddresses(UUID customerId);
+
     AddressResponse getAddressById(UUID addressId);
 
     AddressResponse createAddress(CreateAddressRequest request);

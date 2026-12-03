@@ -2271,6 +2271,34 @@ is intentionally outside the surface of this module.
 - Response:
   - `ApiResponse<AdminCustomerResponse>`
 
+### GET `/api/v1/admin/customers/{customerId}/addresses`
+
+- Access: `STAFF`, `ADMIN`, `SUPER_ADMIN`. The response carries `Cache-Control: no-store`.
+- `customerId` is the Customer profile ID. Missing and soft-deleted profiles return `404 CUSTOMER_NOT_FOUND`.
+- Response: `ApiResponse<List<AddressResponse>>`. Entries are current saved addresses, default first and then newest. Deleted addresses are omitted. A profile with no saved addresses returns `data: []`.
+- The [AddressResponse fields](customer-api-contract.md#4-addresses) match the customer address book. For the address captured at checkout, use `receiverName`, `receiverPhone` and the `shipping*` fields in `GET /api/v1/admin/orders/{id}`. Editing or deleting a saved address leaves those order fields intact.
+
+### GET `/api/v1/admin/customers/{customerId}/summary`
+
+- Access: `STAFF`, `ADMIN`, `SUPER_ADMIN`. The response carries `Cache-Control: no-store`.
+- `customerId` is the Customer profile ID. Missing and soft-deleted profiles return `404 CUSTOMER_NOT_FOUND`.
+- Response: `ApiResponse<CustomerPurchaseSummary>` with the fields below. This endpoint always reads across the customer's lifetime, regardless of admin order filters or pagination.
+
+| Field | Meaning |
+| --- | --- |
+| `customerId`, `period` | Profile ID and lifetime reporting window. `period.type` is `LIFETIME`. `period.asOf` is an ISO date-time with offset. `period.timeZone` identifies the backend timezone used to interpret stored timestamps. |
+| `ordersCreated` | Original orders, including unpaid and cancelled orders. The current exchange workflow creates zero-price replacements. Those replacements are excluded. |
+| `successfulPurchases`, `lastPurchaseAt` | Completed original orders with confirmed full collection and positive value after settled refunds. The latest eligible order's creation time is returned as an ISO date-time with offset. If there are no eligible orders, the field is null. |
+| `netCollected` | Confirmed collections less settled refunds. Includes shipping, surcharges and VAT when included in the amount collected or refunded. Cancelled orders contribute cash still held and are also flagged for reconciliation. |
+| `currency` | `VND` for all monetary fields. PayPal collections contribute their validated VND accounting amount using the stored conversion. Provider-currency amounts never enter the sum. Transactions without verifiable accounting or collection evidence are flagged. |
+| `reconciliation.status` | `PENDING` when any of the items below require reconciliation. Otherwise, `CLEAR`. |
+| `reconciliation.ordersAwaitingCodCollection`, `codAwaitingCollectionAmount` | Count and order amount for delivered or completed COD orders awaiting successful `COD_COLLECTION` evidence. |
+| `reconciliation.pendingRefundAmount` | Requested or processing refunds on confirmed payments. These amounts reduce net collected only after settlement. |
+| `reconciliation.cancelledUnrefundedAmount` | Confirmed cash still held on cancelled orders after settled refunds. It is already included in `netCollected` and can overlap `pendingRefundAmount`. |
+| `reconciliation.unverifiedOrderCount` | Orders with missing or inconsistent payment or refund evidence, such as historical COD marked paid without collection evidence or PayPal without a verifiable conversion. This count can overlap the COD count. |
+
+Totals are zero for a profile without orders. The read groups refunds by payment and uses collection evidence by existence, so multiple audit events and equal-valued refunds do not duplicate a payment. A payment with a completed refund missing its settlement timestamp or with refunds above its collected amount is flagged and held out of net collected. Loyalty #85 uses a separate merchandise-only basis for points.
+
 ### PATCH `/api/v1/admin/customers/{id}`
 
 - Access: `ADMIN`, `SUPER_ADMIN`

@@ -17,12 +17,16 @@ import com.locnguyen.ecommerce.domains.catalogasset.enums.CatalogUploadPurpose;
 import com.locnguyen.ecommerce.domains.catalogasset.service.CatalogAssetService;
 import com.locnguyen.ecommerce.domains.customer.repository.CustomerRepository;
 import com.locnguyen.ecommerce.domains.customer.specification.CustomerSpecification;
+import com.locnguyen.ecommerce.domains.customer.service.CustomerProfileLookup;
+import com.locnguyen.ecommerce.domains.order.dto.CustomerPurchaseSummary;
+import com.locnguyen.ecommerce.domains.order.service.OrderPurchaseSummary;
 import com.locnguyen.ecommerce.domains.user.entity.User;
 import com.locnguyen.ecommerce.domains.user.enums.UserStatus;
 import com.locnguyen.ecommerce.domains.user.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Pageable;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -38,6 +42,8 @@ public class AdminCustomerServiceImpl implements AdminCustomerService {
     private final UserRepository userRepository;
     private final AuditLogService auditLogService;
     private final CatalogAssetService catalogAssetService;
+    private final CustomerProfileLookup customerProfileLookup;
+    private final OrderPurchaseSummary orderPurchaseSummary;
 
     @Override
     @Transactional(readOnly = true)
@@ -53,6 +59,14 @@ public class AdminCustomerServiceImpl implements AdminCustomerService {
     @Transactional(readOnly = true)
     public AdminCustomerResponse getCustomerById(UUID id) {
         return toResponse(findCustomerOrThrow(id));
+    }
+
+    @Override
+    @PreAuthorize("hasAnyRole('STAFF', 'ADMIN', 'SUPER_ADMIN')")
+    @Transactional(readOnly = true)
+    public CustomerPurchaseSummary getCustomerSummary(UUID customerId) {
+        customerProfileLookup.requireExistingProfile(customerId);
+        return orderPurchaseSummary.summarize(customerId);
     }
 
     @Override

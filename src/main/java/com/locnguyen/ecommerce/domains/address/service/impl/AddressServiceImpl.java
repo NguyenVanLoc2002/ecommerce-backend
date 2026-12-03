@@ -13,10 +13,12 @@ import com.locnguyen.ecommerce.domains.addresscatalog.model.AddressCatalogModels
 import com.locnguyen.ecommerce.domains.addresscatalog.service.AddressCatalog;
 import com.locnguyen.ecommerce.domains.address.service.AddressService;
 import com.locnguyen.ecommerce.domains.customer.entity.Customer;
+import com.locnguyen.ecommerce.domains.customer.service.CustomerProfileLookup;
 import com.locnguyen.ecommerce.domains.user.service.UserService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Sort;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -32,13 +34,26 @@ public class AddressServiceImpl implements AddressService {
     private final AddressCatalog addressCatalog;
     private final AddressMapper addressMapper;
     private final UserService userService;
+    private final CustomerProfileLookup customerProfileLookup;
 
     @Override
     @Transactional(readOnly = true)
     public List<AddressResponse> getMyAddresses() {
         Customer customer = userService.getCurrentCustomer();
+        return findCurrentAddresses(customer.getId());
+    }
+
+    @Override
+    @PreAuthorize("hasAnyRole('STAFF', 'ADMIN', 'SUPER_ADMIN')")
+    @Transactional(readOnly = true)
+    public List<AddressResponse> getCustomerAddresses(UUID customerId) {
+        customerProfileLookup.requireExistingProfile(customerId);
+        return findCurrentAddresses(customerId);
+    }
+
+    private List<AddressResponse> findCurrentAddresses(UUID customerId) {
         List<Address> addresses = addressRepository.findByCustomerIdAndDeletedFalse(
-                customer.getId(),
+                customerId,
                 Sort.by(Sort.Order.desc("defaultAddress"), Sort.Order.desc("createdAt"))
         );
         return addresses.stream().map(addressMapper::toResponse).toList();
