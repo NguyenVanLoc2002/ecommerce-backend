@@ -2405,3 +2405,7 @@ A badge uses `{ code, label, active, priority, version? }`. Codes must be unique
 ## VAT configuration and order tax estimates (#87)
 
 See [VAT configuration and snapshot contract](checkout-order-operations.md#vat-configuration-and-snapshots) for tax category, revision, assignment, permissions and order estimate routes.
+
+## Loyalty Redemption
+
+Xem [hợp đồng đổi quà và lịch sử điểm](loyalty-redemption-api.md) và [OpenAPI](loyalty-redemption-openapi.yaml).

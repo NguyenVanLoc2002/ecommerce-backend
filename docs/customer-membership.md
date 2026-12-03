@@ -7,3 +7,7 @@ Set app.membership.effective-at to the approved local time in Asia/Ho_Chi_Minh. 
 An order earns once when complete and paid. The COD collection confirmation path and order completion path both check eligibility in the locked order transaction. Refund settlement adjusts points using verified merchandise allocations or a full payment reversal. A partial refund without merchandise evidence is marked for reconciliation. Replacement orders have no new paid merchandise basis. The same refund or award reference can be recorded only once. If reversal exceeds available points, the remaining amount is recorded as a recovery balance and deducted from later earnings.
 
 Ledger entries record the source, account, order, policy version, actor, time, net amount, balance deltas, and tier before and after the change. Authorizing manual point adjustments and clearing events that need reconciliation requires a separate operation with explicit permissions and evidence. Customer Web and Admin Web can display balances and tier progress using the current read contracts.
+
+## Loyalty Redemption
+
+Xem [hợp đồng đổi quà và lịch sử điểm](loyalty-redemption-api.md) và [OpenAPI](loyalty-redemption-openapi.yaml).
