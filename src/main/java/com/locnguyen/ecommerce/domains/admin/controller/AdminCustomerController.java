@@ -8,6 +8,7 @@ import com.locnguyen.ecommerce.domains.admin.dto.AdminCustomerResponse;
 import com.locnguyen.ecommerce.domains.admin.dto.UpdateCustomerRequest;
 import com.locnguyen.ecommerce.domains.admin.dto.UpdateCustomerStatusRequest;
 import com.locnguyen.ecommerce.domains.admin.service.AdminCustomerService;
+import com.locnguyen.ecommerce.domains.order.dto.CustomerPurchaseSummary;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -16,6 +17,8 @@ import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.CacheControl;
+import org.springframework.http.ResponseEntity;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.web.PageableDefault;
@@ -73,6 +76,13 @@ public class AdminCustomerController {
     @GetMapping("/{id}")
     public ApiResponse<AdminCustomerResponse> getCustomer(@PathVariable UUID id) {
         return ApiResponse.success(adminCustomerService.getCustomerById(id));
+    }
+
+    @GetMapping("/{customerId}/summary")
+    @Operation(summary = "Get lifetime purchase and reconciliation totals for a customer")
+    public ResponseEntity<ApiResponse<CustomerPurchaseSummary>> getCustomerSummary(@PathVariable UUID customerId) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(ApiResponse.success(adminCustomerService.getCustomerSummary(customerId)));
     }
 
     @Operation(
