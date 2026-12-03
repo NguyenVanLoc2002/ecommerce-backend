@@ -19,6 +19,8 @@ public interface CustomerRepository
 
     Optional<Customer> findByIdAndDeletedFalse(UUID id);
 
+    boolean existsByIdAndDeletedFalse(UUID id);
+
     List<Customer> findAllByDeletedFalse();
 
     List<Customer> findByIdInAndDeletedFalse(List<UUID> ids);

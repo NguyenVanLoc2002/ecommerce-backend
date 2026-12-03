@@ -1304,6 +1304,65 @@ class MockPaymentCommerceLifecycleIntegrationTest {
     }
 
     @Test
+    void adminCustomerAddressesAreScopedAndIndependentOfOrderSnapshotsOverHttp() throws Exception {
+        var owner = createFixture();
+        var other = createFixture();
+        assertThat(owner.customer().getUser().getFirstName()).isEqualTo(other.customer().getUser().getFirstName());
+        assertThat(owner.customer().getUser().getLastName()).isEqualTo(other.customer().getUser().getLastName());
+        addProductToCart(owner);
+        var order = checkout(owner);
+        var address = addressRepository.findById(owner.addressId()).orElseThrow();
+        address.setStreetAddress("99 Current Street");
+        address.setDefaultAddress(true);
+        addressRepository.saveAndFlush(address);
+
+        var secondAddress = new Address();
+        secondAddress.setCustomer(owner.customer());
+        secondAddress.setReceiverName("Alternate Receiver");
+        secondAddress.setPhoneNumber("0900000001");
+        secondAddress.setStreetAddress("2 Test Street");
+        secondAddress.setWard("Ward 1");
+        secondAddress.setCity("Ho Chi Minh City");
+        secondAddress = addressRepository.saveAndFlush(secondAddress);
+
+        var path = "/customers/" + owner.customer().getId() + "/addresses";
+        var otherPath = "/customers/" + other.customer().getId() + "/addresses";
+        var staff = tokenProvider.generateAccessToken("staff@example.test", List.of("STAFF"));
+        var admin = tokenProvider.generateAccessToken("admin@example.test", List.of("ADMIN"));
+        var superAdmin = tokenProvider.generateAccessToken("superadmin@example.test", List.of("SUPER_ADMIN"));
+        var customer = tokenProvider.generateAccessToken(owner.customer().getUser().getEmail(), List.of("CUSTOMER"));
+
+        var response = HttpClient.newHttpClient().send(adminRequest(staff, "GET", path, null),
+                HttpResponse.BodyHandlers.ofString());
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(response.headers().firstValue("Cache-Control")).hasValueSatisfying(value -> assertThat(value).contains("no-store"));
+        var addresses = objectMapper.readTree(response.body()).path("data");
+        assertThat(addresses).hasSize(2);
+        assertThat(addresses.get(0).path("id").asText()).isEqualTo(owner.addressId().toString());
+        assertThat(addresses.get(0).path("streetAddress").asText()).isEqualTo("99 Current Street");
+        assertThat(addresses.get(0).path("isDefault").asBoolean()).isTrue();
+        assertThat(addresses.get(1).path("id").asText()).isEqualTo(secondAddress.getId().toString());
+        var otherAddresses = adminHttp(superAdmin, "GET", otherPath, null, 200).path("data");
+        assertThat(otherAddresses).hasSize(1);
+        assertThat(otherAddresses.get(0).path("id").asText()).isEqualTo(other.addressId().toString());
+
+        adminHttp(customer, "GET", path, null, 403);
+        adminHttp("", "GET", path, null, 401);
+        assertThat(adminHttp(admin, "GET", "/customers/" + owner.customer().getUser().getId() + "/addresses",
+                null, 404).path("code").asText()).isEqualTo("CUSTOMER_NOT_FOUND");
+
+        address.softDelete("fixture");
+        secondAddress.softDelete("fixture");
+        addressRepository.saveAllAndFlush(List.of(address, secondAddress));
+        assertThat(adminHttp(staff, "GET", path, null, 200).path("data")).isEmpty();
+        adminHttp(admin, "DELETE", "/customers/" + owner.customer().getId(), null, 200);
+        assertThat(adminHttp(staff, "GET", path, null, 404).path("code").asText()).isEqualTo("CUSTOMER_NOT_FOUND");
+        var orderDetail = adminHttp(staff, "GET", "/orders/" + order.getId(), null, 200).path("data");
+        assertThat(orderDetail.path("shippingStreet").asText()).isEqualTo("1 Test Street");
+        assertThat(orderDetail.path("receiverName").asText()).isEqualTo("Lifecycle Customer");
+    }
+
+    @Test
     void customerOrderHistory_filtersOwnedSnapshotsBeforePagination() throws Exception {
         var owner = createFixture();
         var other = createFixture();
