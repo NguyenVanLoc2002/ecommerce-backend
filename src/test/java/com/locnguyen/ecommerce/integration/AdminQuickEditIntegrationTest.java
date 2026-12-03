@@ -1,0 +1,253 @@
+package com.locnguyen.ecommerce.integration;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.containers.MariaDBContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = "server.address=127.0.0.1")
+@ActiveProfiles("test")
+@Testcontainers
+class AdminQuickEditIntegrationTest {
+    private static final String ROOT = "/api/v1/admin/";
+    private static final String PASSWORD = "QuickEditFixture123";
+
+    @Container
+    static final MariaDBContainer<?> DATABASE = new MariaDBContainer<>("mariadb:11.4");
+    @Container
+    static final GenericContainer<?> REDIS = new GenericContainer<>("redis:7.2-alpine").withExposedPorts(6379);
+
+    @DynamicPropertySource
+    static void configure(DynamicPropertyRegistry registry) {
+        registry.add("spring.datasource.url", DATABASE::getJdbcUrl);
+        registry.add("spring.datasource.username", DATABASE::getUsername);
+        registry.add("spring.datasource.password", DATABASE::getPassword);
+        registry.add("spring.data.redis.host", REDIS::getHost);
+        registry.add("spring.data.redis.port", () -> REDIS.getMappedPort(6379));
+        registry.add("app.jwt.secret", () -> "isolated-quick-edit-signing-key".repeat(2));
+    }
+
+    @LocalServerPort int port;
+    @Autowired JdbcTemplate jdbc;
+    @Autowired ObjectMapper json;
+    @Autowired PasswordEncoder encoder;
+    private final HttpClient http = HttpClient.newHttpClient();
+    private String firstAdmin;
+    private String secondAdmin;
+    private String staff;
+
+    @BeforeEach
+    void authenticate() throws Exception {
+        firstAdmin = login(user("ADMIN").email());
+        secondAdmin = login(user("ADMIN").email());
+        staff = login(user("STAFF").email());
+    }
+
+    @ParameterizedTest
+    @EnumSource(Resource.class)
+    void staleSnapshotAndInterveningLegacyFormCannotOverwrite(Resource resource) throws Exception {
+        Target row = create(resource);
+        String oldVersion = versionFromList(row, firstAdmin);
+        assertThat(versionFromList(row, secondAdmin)).isEqualTo(oldVersion);
+
+        Map<String, Object> legacyForm = resource == Resource.CUSTOMER
+                ? Map.of("firstName", "Updated profile")
+                : Map.of("description", "Updated in full form");
+        JsonNode edited = expect(200, send("PATCH", row.detail(), firstAdmin, legacyForm));
+        String version = edited.at("/data/writeVersion").asText();
+        assertThat(version).isNotBlank().isNotEqualTo(oldVersion);
+        expectConflict(send("PATCH", row.update(), secondAdmin, payload(oldVersion, resource.first)));
+        assertThat(expect(200, send("GET", row.detail(), secondAdmin, null)).at("/data/status").asText())
+                .isEqualTo("ACTIVE");
+
+        JsonNode winner = expect(200, send("PATCH", row.update(), firstAdmin, payload(version, resource.first)));
+        assertThat(winner.at("/data/writeVersion").asText()).isNotBlank().isNotEqualTo(version);
+        expectConflict(send("PATCH", row.update(), secondAdmin, payload(version, resource.second)));
+        JsonNode current = expect(200, send("GET", row.detail(), secondAdmin, null)).path("data");
+        assertThat(current).isEqualTo(winner.path("data"));
+        assertThat(versionFromList(row, secondAdmin)).isEqualTo(current.path("writeVersion").asText());
+
+        Map<String, Object> legacyChange = resource == Resource.BRAND ? Map.of("status", "ACTIVE") : resource.second;
+        expect(200, send("PATCH", row.update(), secondAdmin, legacyChange));
+        assertThat(versionFromList(row, secondAdmin)).isNotEqualTo(current.path("writeVersion").asText());
+    }
+
+    @ParameterizedTest
+    @EnumSource(Resource.class)
+    void simultaneousWritesWithSameVersionCommitOneResultAndOneAudit(Resource resource) throws Exception {
+        Target row = create(resource);
+        String version = versionFromList(row, firstAdmin);
+        assertThat(versionFromList(row, secondAdmin)).isEqualTo(version);
+
+        // Delay updates so both independent HTTP requests reach the write while the first is in flight.
+        jdbc.execute("CREATE TRIGGER delay_quick_edit BEFORE UPDATE ON " + resource.table
+                + " FOR EACH ROW DO SLEEP(0.4)");
+        HttpResponse<String> first;
+        HttpResponse<String> second;
+        try {
+            var firstUpdate = http.sendAsync(request("PATCH", row.update(), firstAdmin, payload(version, resource.first)),
+                    HttpResponse.BodyHandlers.ofString());
+            var secondUpdate = http.sendAsync(request("PATCH", row.update(), secondAdmin, payload(version, resource.second)),
+                    HttpResponse.BodyHandlers.ofString());
+            CompletableFuture.allOf(firstUpdate, secondUpdate).get(25, TimeUnit.SECONDS);
+            first = firstUpdate.join();
+            second = secondUpdate.join();
+        } finally {
+            jdbc.execute("DROP TRIGGER delay_quick_edit");
+        }
+        assertThat(new int[]{first.statusCode(), second.statusCode()}).containsExactlyInAnyOrder(200, 409);
+        var winning = first.statusCode() == 200 ? first : second;
+        expectConflict(first.statusCode() == 409 ? first : second);
+        JsonNode stored = expect(200, send("GET", row.detail(), firstAdmin, null)).path("data");
+        assertThat(stored).isEqualTo(json.readTree(winning.body()).path("data"));
+        assertThat(stored.path("writeVersion").asText()).isNotEqualTo(version);
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM audit_logs WHERE entity_id=? AND action=?",
+                Long.class, row.id, resource.action)).isEqualTo(1L);
+    }
+
+    @Test
+    void customerAuthorizationAndValidationDoNotChangeStateAndStatusSortWorks() throws Exception {
+        Target row = create(Resource.CUSTOMER);
+        String version = versionFromList(row, firstAdmin);
+        expect(403, send("PATCH", row.update(), staff, payload("0:0", row.resource.first)));
+        expect(422, send("PATCH", row.update(), firstAdmin, payload("invalid", row.resource.first)));
+        JsonNode current = expect(200, send("GET", row.detail(), staff, null));
+        assertThat(current.at("/data/status").asText()).isEqualTo("ACTIVE");
+        assertThat(current.at("/data/writeVersion").asText()).isEqualTo(version);
+
+        expect(200, send("GET", ROOT + "customers?sort=status,asc&size=1", staff, null));
+        expect(200, send("GET", ROOT + "customers?sort=email,desc&size=1", staff, null));
+
+        expect(200, send("DELETE", row.detail(), firstAdmin, null));
+        expect(404, send("PATCH", row.update(), firstAdmin, payload(version, row.resource.first)));
+    }
+
+    private Target create(Resource resource) throws Exception {
+        if (resource == Resource.CUSTOMER) {
+            Identity user = user("CUSTOMER");
+            String id = UUID.randomUUID().toString();
+            jdbc.update("""
+                    INSERT INTO customers(id,user_id,created_at,updated_at)
+                    VALUES (?,?,NOW(),NOW())
+                    """, id, user.id());
+            return new Target(resource, id, "?keyword=" + user.email());
+        }
+        String slug = "quick-edit-" + UUID.randomUUID();
+        JsonNode created = expect(201, send("POST", ROOT + resource.path, firstAdmin, Map.of("name", slug, "slug", slug)));
+        return new Target(resource, created.at("/data/id").asText(), "?name=" + slug);
+    }
+
+    private String versionFromList(Target row, String token) throws Exception {
+        JsonNode item = expect(200, send("GET", ROOT + row.resource.path + row.filter, token, null)).at("/data/items/0");
+        assertThat(item.path("id").asText()).isEqualTo(row.id);
+        String version = item.path("writeVersion").asText();
+        assertThat(version).isNotBlank();
+        return version;
+    }
+
+    private void expectConflict(HttpResponse<String> response) throws Exception {
+        assertThat(expect(409, response).path("code").asText()).isEqualTo("CONCURRENT_MODIFICATION");
+    }
+
+    private static Map<String, Object> payload(String version, Map<String, Object> fields) {
+        Map<String, Object> body = new HashMap<>(fields);
+        body.put("writeVersion", version);
+        return body;
+    }
+
+    private Identity user(String role) {
+        String id = UUID.randomUUID().toString();
+        String email = id + "@example.test";
+        jdbc.update("""
+                INSERT INTO users(id,email,password_hash,first_name,last_name,created_at,updated_at)
+                VALUES (?,?,?,'Quick Edit','Fixture',NOW(),NOW())
+                """, id, email, encoder.encode(PASSWORD));
+        jdbc.update("INSERT INTO user_roles(user_id,role_id) SELECT ?,id FROM roles WHERE name=?", id, role);
+        return new Identity(id, email);
+    }
+
+    private String login(String email) throws Exception {
+        return expect(200, send("POST", "/api/v1/auth/login", null, Map.of("email", email, "password", PASSWORD)))
+                .at("/data/tokens/accessToken").asText();
+    }
+
+    private HttpResponse<String> send(String method, String path, String token, Map<String, Object> body) throws Exception {
+        return http.send(request(method, path, token, body), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private HttpRequest request(String method, String path, String token, Map<String, Object> body) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
+                .timeout(Duration.ofSeconds(20)).header("Content-Type", "application/json");
+        if (token != null) request.header("Authorization", "Bearer " + token);
+        return request.method(method, body == null
+                ? HttpRequest.BodyPublishers.noBody()
+                : HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body))).build();
+    }
+
+    private JsonNode expect(int status, HttpResponse<String> response) throws Exception {
+        assertThat(response.statusCode()).as("HTTP response body: %s", status == 200 ? "(success expected)" : response.body())
+                .isEqualTo(status);
+        return json.readTree(response.body());
+    }
+
+    private enum Resource {
+        BRAND("brands", "brands", "BRAND_UPDATED", Map.of("status", "INACTIVE"), Map.of("status", "INACTIVE")),
+        CATEGORY("categories", "categories", "CATEGORY_UPDATED", Map.of("status", "INACTIVE", "sortOrder", 10),
+                Map.of("status", "INACTIVE", "sortOrder", 20)),
+        CUSTOMER("customers", "users", "CUSTOMER_STATUS_CHANGED", Map.of("status", "LOCKED"), Map.of("status", "INACTIVE"));
+
+        private final String path;
+        private final String table;
+        private final String action;
+        private final Map<String, Object> first;
+        private final Map<String, Object> second;
+
+        Resource(String path, String table, String action, Map<String, Object> first, Map<String, Object> second) {
+            this.path = path;
+            this.table = table;
+            this.action = action;
+            this.first = first;
+            this.second = second;
+        }
+    }
+
+    private record Identity(String id, String email) {}
+
+    private record Target(Resource resource, String id, String filter) {
+        String detail() {
+            return ROOT + resource.path + "/" + id;
+        }
+
+        String update() {
+            return resource == Resource.CUSTOMER ? detail() + "/status" : detail();
+        }
+    }
+}
