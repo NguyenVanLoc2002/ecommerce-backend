@@ -913,6 +913,15 @@ HTTP 200 returns `ApiResponse<StockMovementResponse>` with the before and after 
 
 The inventory reads expose a per-pair `version`. Compare that value for the same variant and warehouse to detect committed stock changes between reads. Adjustments, holds, releases, order fulfillment and returns all advance the version when they change stock. The inventory update and its movement commit together.
 
+### GET `/api/v1/admin/inventories/reservations`
+
+- Access: `ADMIN`, `SUPER_ADMIN`. `STAFF` receives 403 until the application has an authoritative warehouse assignment for the actor. A requested `warehouseId` is a filter.
+- Filters (all optional and combined with AND): `orderId`, `warehouseId`, `variantId` (UUIDs), and `status`.
+- Status values: `ACTIVE` corresponds to the stored `PENDING` state. `RELEASED`, `EXPIRED`, and `CANCELLED` keep their stored meanings. Fulfillment and release both write `RELEASED`, so `FULFILLED` is unsupported and returns 400.
+- Pagination: zero-based `page`, default `size=20`. Sort by `createdAt` or `id`, default `createdAt,desc` with `id,desc` as a tie-breaker.
+- Response: `ApiResponse<PagedResponse<AdminReservationResponse>>` with `id`, `orderId`, `orderCode`, `variantId`, `variantSku`, `variantName`, `warehouseId`, `warehouseName`, `quantity`, `status`, `expiresAt`, and `createdAt`.
+- The list contains `ORDER` references. Unmatched manual references have a null `orderId`. Older records may have a null warehouse. `expiresAt` is null for durable holds. Empty or out-of-range pages with a supported offset return 200 with an empty `items` array and pagination metadata. Offsets above 2147483647 (page × effective page size) return 400 `BAD_REQUEST`.
+
 ### POST `/api/v1/admin/inventories/reserve`
 
 - Access: `ADMIN`, `SUPER_ADMIN`

@@ -1280,6 +1280,30 @@ class MockPaymentCommerceLifecycleIntegrationTest {
     }
 
     @Test
+    void adminReservationsResolveCheckoutOrderIdAndDisplayActiveHold() throws Exception {
+        var fixture = createFixture();
+        addProductToCart(fixture);
+        var order = checkout(fixture);
+        var admin = tokenProvider.generateAccessToken(fixture.customer().getUser().getEmail(), List.of("ADMIN"));
+        String route = "/inventories/reservations?status=ACTIVE&size=1&orderId=";
+
+        JsonNode page = adminHttp(admin, "GET", route + order.getId(), null, 200).path("data");
+        assertThat(page.path("totalItems").asLong()).isEqualTo(1);
+        JsonNode row = page.path("items").get(0);
+        assertThat(row.path("orderId").asText()).isEqualTo(order.getId().toString());
+        assertThat(row.path("orderCode").asText()).isEqualTo(order.getOrderCode());
+        assertThat(row.path("variantId").asText()).isEqualTo(fixture.variantId().toString());
+        assertThat(row.path("quantity").asInt()).isEqualTo(ORDER_QUANTITY);
+        assertThat(row.path("status").asText()).isEqualTo("ACTIVE");
+        assertThat(row.path("expiresAt").asText()).isNotBlank();
+
+        JsonNode empty = adminHttp(admin, "GET", route + UUID.randomUUID(), null, 200).path("data");
+        assertThat(empty.path("totalItems").asLong()).isZero();
+        assertThat(empty.path("totalPages").asInt()).isZero();
+        assertThat(empty.path("items")).isEmpty();
+    }
+
+    @Test
     void customerOrderHistory_filtersOwnedSnapshotsBeforePagination() throws Exception {
         var owner = createFixture();
         var other = createFixture();

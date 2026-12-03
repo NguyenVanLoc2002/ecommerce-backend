@@ -59,6 +59,13 @@ public class InventoryServiceImpl implements InventoryService {
         return PagedResponse.of(page.map(inventoryMapper::toListItemResponse));
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    public Page<OrderHoldListItem> findOrderHolds(
+            String orderCode, UUID warehouseId, UUID variantId, ReservationStatus status, Pageable pageable) {
+        return reservationRepository.findOrderHolds(orderCode, warehouseId, variantId, status, pageable);
+    }
+
     @Transactional(readOnly = true)
     public List<InventoryResponse> getInventoryByVariant(UUID variantId) {
         validateVariant(variantId);
