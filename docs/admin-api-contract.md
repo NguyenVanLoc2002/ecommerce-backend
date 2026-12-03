@@ -2036,6 +2036,8 @@ the account and the access token.
 
 This file only documents the current admin-prefixed review API.
 
+The [review image contract](review-media-contract.md) documents the attachment fields and delivery rules under BE #116.
+
 Excluded from this file:
 
 - `GET /api/v1/reviews/pending`
