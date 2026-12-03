@@ -17,7 +17,7 @@ public class AdminActorLookup {
     private final UserRepository users;
 
     public UUID requireActiveAdmin() {
-        if (!SecurityUtils.hasAnyRole("ADMIN", "SUPER_ADMIN")) {
+        if (!SecurityUtils.hasAuthority("staff-session")) {
             throw new AppException(ErrorCode.FORBIDDEN);
         }
         return SecurityUtils.getCurrentUsername().flatMap(users::findByEmailAndDeletedFalse)

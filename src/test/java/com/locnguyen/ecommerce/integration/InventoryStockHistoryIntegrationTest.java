@@ -13,6 +13,8 @@ import com.locnguyen.ecommerce.domains.product.enums.ProductStatus;
 import com.locnguyen.ecommerce.domains.product.repository.ProductRepository;
 import com.locnguyen.ecommerce.domains.productvariant.entity.ProductVariant;
 import com.locnguyen.ecommerce.domains.productvariant.repository.ProductVariantRepository;
+import com.locnguyen.ecommerce.domains.user.repository.RoleRepository;
+import com.locnguyen.ecommerce.domains.user.repository.UserRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -76,6 +78,8 @@ class InventoryStockHistoryIntegrationTest {
 
     @Autowired private TestRestTemplate http;
     @Autowired private JwtTokenProvider tokens;
+    @Autowired private UserRepository users;
+    @Autowired private RoleRepository roles;
     @Autowired private ProductRepository products;
     @Autowired private ProductVariantRepository variants;
     @Autowired private WarehouseRepository warehouses;
@@ -84,8 +88,18 @@ class InventoryStockHistoryIntegrationTest {
     @Autowired private TransactionTemplate transactions;
     @Autowired private JdbcTemplate jdbc;
 
+    private String actorEmail(String role) {
+        return switch (role) {
+            case "ADMIN" -> ACTOR;
+            default -> "inventory-qc-" + role.toLowerCase(java.util.Locale.ROOT) + "@example.test";
+        };
+    }
+
     @BeforeEach
     void configureHttpClient() {
+        for (String role : List.of("CUSTOMER", "STAFF", "ADMIN", "SUPER_ADMIN")) {
+            HttpAccountFixture.ensureAccount(users, roles, actorEmail(role), role);
+        }
         var factory = new JdkClientHttpRequestFactory();
         factory.setReadTimeout(Duration.ofSeconds(20));
         http.getRestTemplate().setRequestFactory(factory);
@@ -408,7 +422,7 @@ class InventoryStockHistoryIntegrationTest {
     private ResponseEntity<JsonNode> request(HttpMethod method, String path, String role, Object payload) {
         var headers = new HttpHeaders();
         if (role != null) {
-            headers.setBearerAuth(tokens.generateAccessToken(ACTOR, List.of(role)));
+            headers.setBearerAuth(tokens.generateAccessToken(actorEmail(role), List.of(role)));
         }
         return http.exchange(path, method, new HttpEntity<>(payload, headers), JsonNode.class);
     }

@@ -37,7 +37,7 @@ import java.util.UUID;
 @RequestMapping(AppConstants.API_V1 + "/admin/inventories")
 @RequiredArgsConstructor
 @SecurityRequirement(name = "bearerAuth")
-@PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN', 'STAFF')")
+@PreAuthorize("denyAll()")
 public class AdminInventoryController {
 
     private final AdminReservationQuery reservationQuery;
@@ -47,6 +47,7 @@ public class AdminInventoryController {
 
     @Operation(summary = "List inventories (paginated, filterable)")
     @GetMapping
+    @PreAuthorize("hasAuthority('permission:inventory.read')")
     public ApiResponse<PagedResponse<InventoryListItemResponse>> getInventories(
             InventoryFilter filter,
             @PageableDefault(
@@ -59,18 +60,21 @@ public class AdminInventoryController {
 
     @Operation(summary = "Get inventory levels for a variant (all warehouses)")
     @GetMapping("/variant/{variantId}")
+    @PreAuthorize("hasAuthority('permission:inventory.read')")
     public ApiResponse<List<InventoryResponse>> getInventoryByVariant(@PathVariable UUID variantId) {
         return ApiResponse.success(inventoryService.getInventoryByVariant(variantId));
     }
 
     @Operation(summary = "Get all inventory in a warehouse")
     @GetMapping("/warehouse/{warehouseId}")
+    @PreAuthorize("hasAuthority('permission:inventory.read')")
     public ApiResponse<List<InventoryResponse>> getInventoryByWarehouse(@PathVariable UUID warehouseId) {
         return ApiResponse.success(inventoryService.getInventoryByWarehouse(warehouseId));
     }
 
     @Operation(summary = "Get inventory detail for a specific variant + warehouse combination")
     @GetMapping("/variant/{variantId}/warehouse/{warehouseId}")
+    @PreAuthorize("hasAuthority('permission:inventory.read')")
     public ApiResponse<InventoryResponse> getInventoryDetail(
             @PathVariable UUID variantId,
             @PathVariable UUID warehouseId) {
@@ -79,7 +83,7 @@ public class AdminInventoryController {
 
     @Operation(summary = "List order reservations (filterable, paginated)")
     @GetMapping("/reservations")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN')")
+    @PreAuthorize("hasAuthority('permission:inventory.reservations')")
     public ApiResponse<PagedResponse<AdminReservationResponse>> getReservations(
             @RequestParam(required = false) UUID orderId,
             @RequestParam(required = false) UUID warehouseId,
@@ -92,6 +96,7 @@ public class AdminInventoryController {
 
     @Operation(summary = "Get stock movement history (filterable, paginated)")
     @GetMapping("/movements")
+    @PreAuthorize("hasAuthority('permission:inventory.read')")
     public ApiResponse<PagedResponse<StockMovementResponse>> getStockMovements(
             @Parameter(description = "Filter by variant ID") @RequestParam(required = false) UUID variantId,
             @Parameter(description = "Filter by warehouse ID") @RequestParam(required = false) UUID warehouseId,
@@ -112,7 +117,7 @@ public class AdminInventoryController {
             description = "Use a signed nonzero quantity for ADJUST, or a positive quantity for IMPORT, EXPORT and RETURN."
     )
     @PostMapping("/adjust")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN')")
+    @PreAuthorize("hasAuthority('permission:inventory.write')")
     public ApiResponse<StockMovementResponse> adjustStock(
             @Valid @RequestBody AdjustStockRequest request) {
         return ApiResponse.success(inventoryService.adjustStock(request));
@@ -120,7 +125,7 @@ public class AdminInventoryController {
 
     @Operation(summary = "Manually reserve stock for an order")
     @PostMapping("/reserve")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN')")
+    @PreAuthorize("hasAuthority('permission:inventory.write')")
     public ApiResponse<InventoryReservation> reserveStock(
             @Valid @RequestBody ReserveStockRequest request) {
         return ApiResponse.success(inventoryService.reserveStock(request));
@@ -128,7 +133,7 @@ public class AdminInventoryController {
 
     @Operation(summary = "Release reserved stock by reference (order code)")
     @PostMapping("/release")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN')")
+    @PreAuthorize("hasAuthority('permission:inventory.write')")
     public ApiResponse<Void> releaseStock(
             @RequestParam String referenceType,
             @RequestParam String referenceId) {

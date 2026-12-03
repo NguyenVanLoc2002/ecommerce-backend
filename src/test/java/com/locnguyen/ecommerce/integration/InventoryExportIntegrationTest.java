@@ -7,6 +7,8 @@ import org.apache.poi.ss.usermodel.CellType;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.hibernate.SessionFactory;
+import com.locnguyen.ecommerce.domains.user.repository.RoleRepository;
+import com.locnguyen.ecommerce.domains.user.repository.UserRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -71,13 +73,22 @@ class InventoryExportIntegrationTest {
 
     @Autowired private TestRestTemplate http;
     @Autowired private JwtTokenProvider tokens;
+    @Autowired private UserRepository users;
+    @Autowired private RoleRepository roles;
     @Autowired private JdbcTemplate jdbc;
     @Autowired private ObjectMapper json;
     @Autowired private EntityManagerFactory entityManagerFactory;
     @Autowired private TransactionTemplate transactions;
 
+    private String actorEmail(String role) {
+        return "inventory-export-" + role.toLowerCase(java.util.Locale.ROOT) + "@example.test";
+    }
+
     @BeforeEach
     void configureHttpClient() {
+        for (String role : List.of("CUSTOMER", "STAFF", "ADMIN", "SUPER_ADMIN")) {
+            HttpAccountFixture.ensureAccount(users, roles, actorEmail(role), role);
+        }
         var factory = new JdkClientHttpRequestFactory();
         factory.setReadTimeout(Duration.ofSeconds(20));
         http.getRestTemplate().setRequestFactory(factory);
@@ -260,7 +271,7 @@ class InventoryExportIntegrationTest {
         var headers = new HttpHeaders();
         headers.setOrigin(ADMIN_ORIGIN);
         if (role != null) {
-            headers.setBearerAuth(tokens.generateAccessToken("inventory-export@example.test", List.of(role)));
+            headers.setBearerAuth(tokens.generateAccessToken(actorEmail(role), List.of(role)));
         }
         return headers;
     }

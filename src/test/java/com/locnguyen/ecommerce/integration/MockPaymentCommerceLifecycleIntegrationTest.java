@@ -58,6 +58,7 @@ import com.locnguyen.ecommerce.domains.product.repository.ProductRepository;
 import com.locnguyen.ecommerce.domains.productvariant.entity.ProductVariant;
 import com.locnguyen.ecommerce.domains.productvariant.repository.ProductVariantRepository;
 import com.locnguyen.ecommerce.domains.user.entity.User;
+import com.locnguyen.ecommerce.domains.user.repository.RoleRepository;
 import com.locnguyen.ecommerce.domains.user.repository.UserRepository;
 import com.locnguyen.ecommerce.domains.order.repository.OrderItemRepository;
 import com.locnguyen.ecommerce.domains.promotion.entity.Promotion;
@@ -172,6 +173,7 @@ class MockPaymentCommerceLifecycleIntegrationTest {
     }
 
     @Autowired private UserRepository userRepository;
+    @Autowired private RoleRepository roleRepository;
     @Autowired private CarrierRepository carrierRepository;
     @Autowired private ShipmentRepository shipmentRepository;
     @Autowired private ObjectMapper objectMapper;
@@ -207,6 +209,12 @@ class MockPaymentCommerceLifecycleIntegrationTest {
     @Autowired private ReturnRefundService returnRefundService;
     @Autowired private PaymentRefundService paymentRefundService;
     @Autowired private PaymentRefundRepository paymentRefundRepository;
+
+    private String staffToken(String role) {
+        String email = role.toLowerCase(java.util.Locale.ROOT) + "@staff-fixture.example.test";
+        HttpAccountFixture.ensureAccount(userRepository, roleRepository, email, role);
+        return tokenProvider.generateAccessToken(email, List.of(role));
+    }
 
     @Test
     @org.junit.jupiter.api.condition.EnabledIfSystemProperty(named = "issue34.benchmark", matches = "true")
@@ -512,7 +520,7 @@ class MockPaymentCommerceLifecycleIntegrationTest {
 
         var previous = freeShippingPolicy.get();
         try {
-            var admin = "Bearer " + tokenProvider.generateAccessToken(customer.getUser().getEmail(), List.of("ADMIN"));
+            var admin = "Bearer " + staffToken("ADMIN");
             mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(
                     "/api/v1/admin/shipping/free-shipping-policy").header("Authorization", admin)
                     .contentType("application/json").content("{\"enabled\":true,\"threshold\":200000,\"revision\":"
@@ -1008,9 +1016,8 @@ class MockPaymentCommerceLifecycleIntegrationTest {
     @Test
     void warehousePickupPatchAndAhamoveReadinessOverHttp() throws Exception {
         CommerceFixture fixture = createFixture();
-        String email = fixture.customer().getUser().getEmail();
-        String admin = tokenProvider.generateAccessToken(email, List.of("ADMIN"));
-        String staff = tokenProvider.generateAccessToken(email, List.of("STAFF"));
+        String admin = staffToken("ADMIN");
+        String staff = staffToken("STAFF");
         String warehouseId = adminHttp(admin, "POST", "/warehouses", """
                 {"name":"Pickup","code":"PICKUP-%s","pickupAddress":"Address A",
                  "pickupContactName":"Sender","pickupContactPhone":"0900000000",
@@ -1289,7 +1296,7 @@ class MockPaymentCommerceLifecycleIntegrationTest {
         var fixture = createFixture();
         addProductToCart(fixture);
         var order = checkout(fixture);
-        var admin = tokenProvider.generateAccessToken(fixture.customer().getUser().getEmail(), List.of("ADMIN"));
+        var admin = staffToken("ADMIN");
         String route = "/inventories/reservations?status=ACTIVE&size=1&orderId=";
 
         JsonNode page = adminHttp(admin, "GET", route + order.getId(), null, 200).path("data");
@@ -1332,9 +1339,9 @@ class MockPaymentCommerceLifecycleIntegrationTest {
 
         var path = "/customers/" + owner.customer().getId() + "/addresses";
         var otherPath = "/customers/" + other.customer().getId() + "/addresses";
-        var staff = tokenProvider.generateAccessToken("staff@example.test", List.of("STAFF"));
-        var admin = tokenProvider.generateAccessToken("admin@example.test", List.of("ADMIN"));
-        var superAdmin = tokenProvider.generateAccessToken("superadmin@example.test", List.of("SUPER_ADMIN"));
+        var staff = staffToken("STAFF");
+        var admin = staffToken("ADMIN");
+        var superAdmin = staffToken("SUPER_ADMIN");
         var customer = tokenProvider.generateAccessToken(owner.customer().getUser().getEmail(), List.of("CUSTOMER"));
 
         var response = HttpClient.newHttpClient().send(adminRequest(staff, "GET", path, null),
@@ -1426,7 +1433,7 @@ class MockPaymentCommerceLifecycleIntegrationTest {
         recordSummaryCollection(summaryPayment(otherOrder, PaymentRecordStatus.PAID, null, null, null),
                 PaymentProviderType.MOMO, "WEBHOOK");
 
-        var staff = tokenProvider.generateAccessToken("staff@example.test", List.of("STAFF"));
+        var staff = staffToken("STAFF");
         var customer = tokenProvider.generateAccessToken(owner.customer().getUser().getEmail(), List.of("CUSTOMER"));
         var path = "/customers/" + owner.customer().getId() + "/summary";
         var page = adminHttp(staff, "GET", "/orders?size=1&customerId=" + owner.customer().getId(), null, 200).path("data");
@@ -1472,7 +1479,7 @@ class MockPaymentCommerceLifecycleIntegrationTest {
         adminHttp("", "GET", path, null, 401);
         assertThat(adminHttp(staff, "GET", "/customers/" + UUID.randomUUID() + "/summary", null, 404)
                 .path("code").asText()).isEqualTo("CUSTOMER_NOT_FOUND");
-        var admin = tokenProvider.generateAccessToken("admin@example.test", List.of("ADMIN"));
+        var admin = staffToken("ADMIN");
         adminHttp(admin, "DELETE", "/customers/" + owner.customer().getId(), null, 200);
         assertThat(adminHttp(staff, "GET", path, null, 404).path("code").asText()).isEqualTo("CUSTOMER_NOT_FOUND");
     }

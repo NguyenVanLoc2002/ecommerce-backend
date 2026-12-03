@@ -14,6 +14,7 @@ import com.locnguyen.ecommerce.domains.user.entity.User;
 import com.locnguyen.ecommerce.domains.user.enums.RoleName;
 import com.locnguyen.ecommerce.domains.user.enums.UserStatus;
 import com.locnguyen.ecommerce.domains.user.repository.RoleRepository;
+import com.locnguyen.ecommerce.domains.user.permission.service.EffectivePermissions;
 import com.locnguyen.ecommerce.domains.user.repository.UserRepository;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -48,6 +49,7 @@ class AdminUserServiceTest {
 
     @Mock UserRepository userRepository;
     @Mock RoleRepository roleRepository;
+    @Mock EffectivePermissions permissions;
     @Mock PasswordEncoder passwordEncoder;
     @Mock UserMapper userMapper;
     @Mock AuditLogService auditLogService;

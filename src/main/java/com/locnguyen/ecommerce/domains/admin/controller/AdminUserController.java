@@ -32,8 +32,8 @@ import java.util.UUID;
 @RestController
 @RequestMapping(AppConstants.API_V1 + "/admin/users")
 @RequiredArgsConstructor
-@PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN')")
 @SecurityRequirement(name = "bearerAuth")
+@PreAuthorize("denyAll()")
 public class AdminUserController {
 
     private final AdminUserService adminUserService;
@@ -51,6 +51,7 @@ public class AdminUserController {
                     content = @Content(schema = @Schema(implementation = com.locnguyen.ecommerce.common.response.ErrorResponse.class)))
     })
     @GetMapping
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN') and hasAuthority('permission:staff.accounts.read')")
     public ApiResponse<PagedResponse<UserResponse>> getUsers(
             @ModelAttribute AdminUserFilter filter,
             @PageableDefault(
@@ -73,6 +74,7 @@ public class AdminUserController {
                     content = @Content(schema = @Schema(implementation = com.locnguyen.ecommerce.common.response.ErrorResponse.class)))
     })
     @GetMapping("/{id}")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN') and hasAuthority('permission:staff.accounts.read')")
     public ApiResponse<UserResponse> getUser(@PathVariable UUID id) {
         return ApiResponse.success(adminUserService.getUserById(id));
     }
@@ -96,6 +98,7 @@ public class AdminUserController {
                     content = @Content(schema = @Schema(implementation = com.locnguyen.ecommerce.common.response.ErrorResponse.class)))
     })
     @PostMapping
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN') and hasAuthority('permission:staff.accounts.write')")
     @ResponseStatus(HttpStatus.CREATED)
     public ApiResponse<UserResponse> createUser(@Valid @RequestBody CreateUserRequest request) {
         UserResponse response = adminUserService.createUser(request);
@@ -125,6 +128,7 @@ public class AdminUserController {
                     content = @Content(schema = @Schema(implementation = com.locnguyen.ecommerce.common.response.ErrorResponse.class)))
     })
     @PatchMapping("/{id}")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN') and hasAuthority('permission:staff.accounts.write')")
     public ApiResponse<UserResponse> updateUser(
             @PathVariable UUID id,
             @Valid @RequestBody UpdateUserRequest request) {
@@ -151,6 +155,7 @@ public class AdminUserController {
                     content = @Content(schema = @Schema(implementation = com.locnguyen.ecommerce.common.response.ErrorResponse.class)))
     })
     @DeleteMapping("/{id}")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN') and hasAuthority('permission:staff.accounts.write')")
     public ApiResponse<Void> deleteUser(
             @PathVariable UUID id,
             @RequestBody(required = false) DeleteUserRequest request) {

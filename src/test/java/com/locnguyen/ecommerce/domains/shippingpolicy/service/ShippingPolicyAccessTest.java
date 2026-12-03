@@ -39,7 +39,7 @@ class ShippingPolicyAccessTest {
         when(user.getStatus()).thenReturn(UserStatus.ACTIVE);
         when(user.getRoles()).thenReturn(Set.of(role));
         when(user.getId()).thenReturn(id);
-        authenticate("ROLE_ADMIN");
+        authenticate("staff-session");
 
         assertThat(access.requireEdit()).isEqualTo(id);
         assertThat(access.capabilities().canPublish()).isFalse();
@@ -47,7 +47,7 @@ class ShippingPolicyAccessTest {
 
         authenticate("ROLE_CUSTOMER");
         assertThatThrownBy(access::requireEdit).isInstanceOf(AppException.class);
-        authenticate("ROLE_ADMIN");
+        authenticate("staff-session");
         when(user.getStatus()).thenReturn(UserStatus.LOCKED);
         assertThatThrownBy(access::requireEdit).isInstanceOf(AppException.class);
     }

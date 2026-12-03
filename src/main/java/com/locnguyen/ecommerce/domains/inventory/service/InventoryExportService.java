@@ -26,7 +26,7 @@ public class InventoryExportService {
     private final InventoryWorkbookWriter writer;
 
     // Global inventory admins are the only actors with a verified warehouse scope.
-    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN')")
+    @PreAuthorize("hasAuthority('permission:inventory.export')")
     public ExportFile export(InventoryExportRequest request) {
         validateScope(request);
         Set<UUID> ids = request.inventoryIds() == null ? Set.of() : new HashSet<>(request.inventoryIds());

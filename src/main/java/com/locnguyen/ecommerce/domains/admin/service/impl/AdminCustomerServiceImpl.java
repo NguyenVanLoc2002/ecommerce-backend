@@ -62,7 +62,7 @@ public class AdminCustomerServiceImpl implements AdminCustomerService {
     }
 
     @Override
-    @PreAuthorize("hasAnyRole('STAFF', 'ADMIN', 'SUPER_ADMIN')")
+    @PreAuthorize("hasAuthority('permission:customer.read')")
     @Transactional(readOnly = true)
     public CustomerPurchaseSummary getCustomerSummary(UUID customerId) {
         customerProfileLookup.requireExistingProfile(customerId);

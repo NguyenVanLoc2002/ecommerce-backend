@@ -25,13 +25,14 @@ import java.util.UUID;
 @RequestMapping(AppConstants.API_V1 + "/admin/categories")
 @RequiredArgsConstructor
 @SecurityRequirement(name = "bearerAuth")
-@PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN', 'STAFF')")
+@PreAuthorize("denyAll()")
 public class AdminCategoryController {
 
     private final CategoryService categoryService;
 
     @Operation(summary = "List all categories")
     @GetMapping
+    @PreAuthorize("hasAuthority('permission:category.read')")
     public ApiResponse<PagedResponse<CategoryResponse>> getAllCategories(
             CategoryFilter filter,
             @PageableDefault(size = AppConstants.DEFAULT_PAGE_SIZE) Pageable pageable) {
@@ -40,6 +41,7 @@ public class AdminCategoryController {
 
     @Operation(summary = "Get category by ID")
     @GetMapping("/{id}")
+    @PreAuthorize("hasAuthority('permission:category.read')")
     public ApiResponse<CategoryResponse> getCategoryById(@PathVariable UUID id) {
         return ApiResponse.success(categoryService.getCategoryById(id));
     }
@@ -47,6 +49,7 @@ public class AdminCategoryController {
     @Operation(summary = "Create category")
     @ResponseStatus(HttpStatus.CREATED)
     @PostMapping
+    @PreAuthorize("hasAuthority('permission:category.write')")
     public ApiResponse<CategoryResponse> createCategory(
             @Valid @RequestBody CreateCategoryRequest request) {
         return ApiResponse.created(categoryService.createCategory(request));
@@ -54,6 +57,7 @@ public class AdminCategoryController {
 
     @Operation(summary = "Update category")
     @PatchMapping("/{id}")
+    @PreAuthorize("hasAuthority('permission:category.write')")
     public ApiResponse<CategoryResponse> updateCategory(
             @PathVariable UUID id,
             @Valid @RequestBody UpdateCategoryRequest request) {
@@ -62,6 +66,7 @@ public class AdminCategoryController {
 
     @Operation(summary = "Delete category (soft)")
     @DeleteMapping("/{id}")
+    @PreAuthorize("hasAuthority('permission:category.write')")
     public ApiResponse<Void> deleteCategory(@PathVariable UUID id) {
         categoryService.deleteCategory(id);
         return ApiResponse.noContent();

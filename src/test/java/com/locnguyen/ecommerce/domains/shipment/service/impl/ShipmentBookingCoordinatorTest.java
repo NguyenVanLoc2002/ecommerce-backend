@@ -207,7 +207,7 @@ class ShipmentBookingCoordinatorTest {
         request.setCarrier("Local carrier");
         request.setOverrideReasonCode(CarrierOverrideReason.OTHER);
         SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(
-                "admin", "", java.util.List.of(new SimpleGrantedAuthority("ROLE_ADMIN"))));
+                "admin", "", java.util.List.of(new SimpleGrantedAuthority("permission:shipment.carrier.override"))));
 
         assertThatThrownBy(() -> coordinator.prepare(request))
                 .isInstanceOf(AppException.class)

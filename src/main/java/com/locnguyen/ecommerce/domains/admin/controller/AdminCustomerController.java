@@ -33,8 +33,8 @@ import java.util.UUID;
 @RestController
 @RequestMapping(AppConstants.API_V1 + "/admin/customers")
 @RequiredArgsConstructor
-@PreAuthorize("hasAnyRole('STAFF', 'ADMIN', 'SUPER_ADMIN')")
 @SecurityRequirement(name = "bearerAuth")
+@PreAuthorize("denyAll()")
 public class AdminCustomerController {
 
     private final AdminCustomerService adminCustomerService;
@@ -52,6 +52,7 @@ public class AdminCustomerController {
                     content = @Content(schema = @Schema(implementation = com.locnguyen.ecommerce.common.response.ErrorResponse.class)))
     })
     @GetMapping
+    @PreAuthorize("hasAuthority('permission:customer.read')")
     public ApiResponse<PagedResponse<AdminCustomerResponse>> getCustomers(
             @ModelAttribute AdminCustomerFilter filter,
             @PageableDefault(
@@ -74,11 +75,13 @@ public class AdminCustomerController {
                     content = @Content(schema = @Schema(implementation = com.locnguyen.ecommerce.common.response.ErrorResponse.class)))
     })
     @GetMapping("/{id}")
+    @PreAuthorize("hasAuthority('permission:customer.read')")
     public ApiResponse<AdminCustomerResponse> getCustomer(@PathVariable UUID id) {
         return ApiResponse.success(adminCustomerService.getCustomerById(id));
     }
 
     @GetMapping("/{customerId}/summary")
+    @PreAuthorize("hasAuthority('permission:customer.read')")
     @Operation(summary = "Get lifetime purchase and reconciliation totals for a customer")
     public ResponseEntity<ApiResponse<CustomerPurchaseSummary>> getCustomerSummary(@PathVariable UUID customerId) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
@@ -107,8 +110,8 @@ public class AdminCustomerController {
                     responseCode = "403", description = "Insufficient privileges — ADMIN role required",
                     content = @Content(schema = @Schema(implementation = com.locnguyen.ecommerce.common.response.ErrorResponse.class)))
     })
-    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN')")
     @PatchMapping("/{id}")
+    @PreAuthorize("hasAuthority('permission:customer.write')")
     public ApiResponse<AdminCustomerResponse> updateCustomer(
             @PathVariable UUID id,
             @Valid @RequestBody UpdateCustomerRequest request) {
@@ -133,8 +136,8 @@ public class AdminCustomerController {
                     responseCode = "403", description = "Insufficient privileges — ADMIN role required",
                     content = @Content(schema = @Schema(implementation = com.locnguyen.ecommerce.common.response.ErrorResponse.class)))
     })
-    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN')")
     @PatchMapping("/{id}/status")
+    @PreAuthorize("hasAuthority('permission:customer.write')")
     public ApiResponse<AdminCustomerResponse> updateCustomerStatus(
             @PathVariable UUID id,
             @Valid @RequestBody UpdateCustomerStatusRequest request) {
@@ -157,8 +160,8 @@ public class AdminCustomerController {
                     responseCode = "403", description = "Insufficient privileges — ADMIN role required",
                     content = @Content(schema = @Schema(implementation = com.locnguyen.ecommerce.common.response.ErrorResponse.class)))
     })
-    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN')")
     @DeleteMapping("/{id}")
+    @PreAuthorize("hasAuthority('permission:customer.write')")
     public ApiResponse<Void> deleteCustomer(@PathVariable UUID id) {
         adminCustomerService.deleteCustomer(id);
         return ApiResponse.noContent();

@@ -23,19 +23,21 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping(AppConstants.API_V1 + "/admin/catalog-uploads")
 @RequiredArgsConstructor
 @SecurityRequirement(name = "bearerAuth")
-@PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN', 'STAFF')")
+@PreAuthorize("denyAll()")
 public class AdminCatalogUploadController {
 
     private final CatalogAssetService catalogAssetService;
 
     @Operation(summary = "Create a short-lived presigned PUT URL for a catalog image")
     @PostMapping
+    @PreAuthorize("hasAuthority('permission:catalog.upload.write')")
     public ApiResponse<PresignedCatalogUploadResponse> requestUpload(@Valid @RequestBody CreateCatalogUploadRequest request) {
         return ApiResponse.created(catalogAssetService.requestUpload(request));
     }
 
     @Operation(summary = "Verify an uploaded catalog image before it can be attached to product media")
     @PostMapping("/complete")
+    @PreAuthorize("hasAuthority('permission:catalog.upload.write')")
     public ApiResponse<CatalogAssetResponse> completeUpload(@Valid @RequestBody CompleteCatalogUploadRequest request) {
         return ApiResponse.success(catalogAssetService.completeUpload(request.getStorageKey()));
     }
