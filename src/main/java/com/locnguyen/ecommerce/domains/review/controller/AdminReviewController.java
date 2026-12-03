@@ -15,6 +15,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
@@ -47,6 +48,12 @@ public class AdminReviewController {
     @GetMapping("/{id}")
     public ApiResponse<ReviewResponse> getById(@PathVariable UUID id) {
         return ApiResponse.success(reviewService.adminGetById(id));
+    }
+
+    @GetMapping("/{reviewId}/media/{assetId}")
+    public ResponseEntity<byte[]> getImage(@PathVariable UUID reviewId, @PathVariable UUID assetId,
+                                          @RequestParam(defaultValue = "false") boolean thumbnail) {
+        return ReviewImageHttpResponse.of(reviewService.readModerationImage(reviewId, assetId, thumbnail));
     }
 
     @Operation(
