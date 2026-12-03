@@ -18,47 +18,19 @@ paths:
               schema:
                 $ref: '#/components/schemas/CatalogEnvelope'
         '400':
-          description: Malformed request
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error400'
         '401':
-          description: Authentication required
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error401'
         '403':
-          description: Forbidden
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error403'
         '404':
-          description: Resource unavailable
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error404'
         '409':
-          description: Version, command or state conflict
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error409'
         '422':
-          description: Business or validation rejection
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error422'
         '500':
-          description: Infrastructure failure
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error500'
       parameters:
       - name: page
         in: query
@@ -94,47 +66,19 @@ paths:
               schema:
                 $ref: '#/components/schemas/RedemptionPageEnvelope'
         '400':
-          description: Malformed request
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error400'
         '401':
-          description: Authentication required
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error401'
         '403':
-          description: Forbidden
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error403'
         '404':
-          description: Resource unavailable
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error404'
         '409':
-          description: Version, command or state conflict
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error409'
         '422':
-          description: Business or validation rejection
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error422'
         '500':
-          description: Infrastructure failure
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error500'
       parameters:
       - name: page
         in: query
@@ -163,47 +107,19 @@ paths:
               schema:
                 $ref: '#/components/schemas/RedemptionEnvelope'
         '400':
-          description: Malformed request
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error400'
         '401':
-          description: Authentication required
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error401'
         '403':
-          description: Forbidden
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error403'
         '404':
-          description: Resource unavailable
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error404'
         '409':
-          description: Version, command or state conflict
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error409'
         '422':
-          description: Business or validation rejection
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error422'
         '500':
-          description: Infrastructure failure
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error500'
       parameters:
       - name: Idempotency-Key
         in: header
@@ -229,47 +145,19 @@ paths:
               schema:
                 $ref: '#/components/schemas/RedemptionEnvelope'
         '400':
-          description: Malformed request
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error400'
         '401':
-          description: Authentication required
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error401'
         '403':
-          description: Forbidden
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error403'
         '404':
-          description: Resource unavailable
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error404'
         '409':
-          description: Version, command or state conflict
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error409'
         '422':
-          description: Business or validation rejection
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error422'
         '500':
-          description: Infrastructure failure
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error500'
       parameters:
       - name: redemptionId
         in: path
@@ -288,47 +176,19 @@ paths:
               schema:
                 $ref: '#/components/schemas/RedemptionEnvelope'
         '400':
-          description: Malformed request
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error400'
         '401':
-          description: Authentication required
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error401'
         '403':
-          description: Forbidden
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error403'
         '404':
-          description: Resource unavailable
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error404'
         '409':
-          description: Version, command or state conflict
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error409'
         '422':
-          description: Business or validation rejection
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error422'
         '500':
-          description: Infrastructure failure
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error500'
       parameters:
       - name: redemptionId
         in: path
@@ -360,47 +220,19 @@ paths:
               schema:
                 $ref: '#/components/schemas/RedemptionEnvelope'
         '400':
-          description: Malformed request
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error400'
         '401':
-          description: Authentication required
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error401'
         '403':
-          description: Forbidden
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error403'
         '404':
-          description: Resource unavailable
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error404'
         '409':
-          description: Version, command or state conflict
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error409'
         '422':
-          description: Business or validation rejection
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error422'
         '500':
-          description: Infrastructure failure
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error500'
       parameters:
       - name: redemptionId
         in: path
@@ -432,47 +264,19 @@ paths:
               schema:
                 $ref: '#/components/schemas/LedgerEntryPageEnvelope'
         '400':
-          description: Malformed request
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error400'
         '401':
-          description: Authentication required
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error401'
         '403':
-          description: Forbidden
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error403'
         '404':
-          description: Resource unavailable
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error404'
         '409':
-          description: Version, command or state conflict
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error409'
         '422':
-          description: Business or validation rejection
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error422'
         '500':
-          description: Infrastructure failure
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error500'
       parameters:
       - name: page
         in: query
@@ -533,47 +337,19 @@ paths:
               schema:
                 $ref: '#/components/schemas/ProgramPageEnvelope'
         '400':
-          description: Malformed request
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error400'
         '401':
-          description: Authentication required
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error401'
         '403':
-          description: Forbidden
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error403'
         '404':
-          description: Resource unavailable
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error404'
         '409':
-          description: Version, command or state conflict
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error409'
         '422':
-          description: Business or validation rejection
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error422'
         '500':
-          description: Infrastructure failure
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error500'
       parameters:
       - name: page
         in: query
@@ -602,47 +378,19 @@ paths:
               schema:
                 $ref: '#/components/schemas/ProgramEnvelope'
         '400':
-          description: Malformed request
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error400'
         '401':
-          description: Authentication required
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error401'
         '403':
-          description: Forbidden
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error403'
         '404':
-          description: Resource unavailable
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error404'
         '409':
-          description: Version, command or state conflict
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error409'
         '422':
-          description: Business or validation rejection
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error422'
         '500':
-          description: Infrastructure failure
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error500'
       parameters:
       - name: Idempotency-Key
         in: header
@@ -668,47 +416,19 @@ paths:
               schema:
                 $ref: '#/components/schemas/ProgramEnvelope'
         '400':
-          description: Malformed request
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error400'
         '401':
-          description: Authentication required
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error401'
         '403':
-          description: Forbidden
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error403'
         '404':
-          description: Resource unavailable
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error404'
         '409':
-          description: Version, command or state conflict
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error409'
         '422':
-          description: Business or validation rejection
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error422'
         '500':
-          description: Infrastructure failure
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error500'
       parameters:
       - name: programId
         in: path
@@ -726,47 +446,19 @@ paths:
               schema:
                 $ref: '#/components/schemas/ProgramEnvelope'
         '400':
-          description: Malformed request
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error400'
         '401':
-          description: Authentication required
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error401'
         '403':
-          description: Forbidden
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error403'
         '404':
-          description: Resource unavailable
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error404'
         '409':
-          description: Version, command or state conflict
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error409'
         '422':
-          description: Business or validation rejection
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error422'
         '500':
-          description: Infrastructure failure
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error500'
       parameters:
       - name: programId
         in: path
@@ -798,47 +490,19 @@ paths:
               schema:
                 $ref: '#/components/schemas/ProgramEnvelope'
         '400':
-          description: Malformed request
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error400'
         '401':
-          description: Authentication required
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error401'
         '403':
-          description: Forbidden
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error403'
         '404':
-          description: Resource unavailable
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error404'
         '409':
-          description: Version, command or state conflict
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error409'
         '422':
-          description: Business or validation rejection
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error422'
         '500':
-          description: Infrastructure failure
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error500'
       parameters:
       - name: programId
         in: path
@@ -870,47 +534,19 @@ paths:
               schema:
                 $ref: '#/components/schemas/RewardPageEnvelope'
         '400':
-          description: Malformed request
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error400'
         '401':
-          description: Authentication required
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error401'
         '403':
-          description: Forbidden
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error403'
         '404':
-          description: Resource unavailable
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error404'
         '409':
-          description: Version, command or state conflict
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error409'
         '422':
-          description: Business or validation rejection
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error422'
         '500':
-          description: Infrastructure failure
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error500'
       parameters:
       - name: page
         in: query
@@ -939,47 +575,19 @@ paths:
               schema:
                 $ref: '#/components/schemas/RewardEnvelope'
         '400':
-          description: Malformed request
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error400'
         '401':
-          description: Authentication required
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error401'
         '403':
-          description: Forbidden
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error403'
         '404':
-          description: Resource unavailable
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error404'
         '409':
-          description: Version, command or state conflict
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error409'
         '422':
-          description: Business or validation rejection
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error422'
         '500':
-          description: Infrastructure failure
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error500'
       parameters:
       - name: Idempotency-Key
         in: header
@@ -1005,47 +613,19 @@ paths:
               schema:
                 $ref: '#/components/schemas/RewardEnvelope'
         '400':
-          description: Malformed request
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error400'
         '401':
-          description: Authentication required
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error401'
         '403':
-          description: Forbidden
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error403'
         '404':
-          description: Resource unavailable
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error404'
         '409':
-          description: Version, command or state conflict
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error409'
         '422':
-          description: Business or validation rejection
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error422'
         '500':
-          description: Infrastructure failure
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error500'
       parameters:
       - name: rewardId
         in: path
@@ -1063,47 +643,19 @@ paths:
               schema:
                 $ref: '#/components/schemas/RewardEnvelope'
         '400':
-          description: Malformed request
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error400'
         '401':
-          description: Authentication required
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error401'
         '403':
-          description: Forbidden
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error403'
         '404':
-          description: Resource unavailable
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error404'
         '409':
-          description: Version, command or state conflict
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error409'
         '422':
-          description: Business or validation rejection
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error422'
         '500':
-          description: Infrastructure failure
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error500'
       parameters:
       - name: rewardId
         in: path
@@ -1135,47 +687,19 @@ paths:
               schema:
                 $ref: '#/components/schemas/RewardEnvelope'
         '400':
-          description: Malformed request
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error400'
         '401':
-          description: Authentication required
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error401'
         '403':
-          description: Forbidden
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error403'
         '404':
-          description: Resource unavailable
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error404'
         '409':
-          description: Version, command or state conflict
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error409'
         '422':
-          description: Business or validation rejection
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error422'
         '500':
-          description: Infrastructure failure
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error500'
       parameters:
       - name: rewardId
         in: path
@@ -1207,47 +731,19 @@ paths:
               schema:
                 $ref: '#/components/schemas/RedemptionPageEnvelope'
         '400':
-          description: Malformed request
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error400'
         '401':
-          description: Authentication required
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error401'
         '403':
-          description: Forbidden
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error403'
         '404':
-          description: Resource unavailable
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error404'
         '409':
-          description: Version, command or state conflict
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error409'
         '422':
-          description: Business or validation rejection
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error422'
         '500':
-          description: Infrastructure failure
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error500'
       parameters:
       - name: page
         in: query
@@ -1301,47 +797,19 @@ paths:
               schema:
                 $ref: '#/components/schemas/RedemptionEnvelope'
         '400':
-          description: Malformed request
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error400'
         '401':
-          description: Authentication required
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error401'
         '403':
-          description: Forbidden
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error403'
         '404':
-          description: Resource unavailable
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error404'
         '409':
-          description: Version, command or state conflict
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error409'
         '422':
-          description: Business or validation rejection
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error422'
         '500':
-          description: Infrastructure failure
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error500'
       parameters:
       - name: redemptionId
         in: path
@@ -1360,47 +828,19 @@ paths:
               schema:
                 $ref: '#/components/schemas/RedemptionEnvelope'
         '400':
-          description: Malformed request
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error400'
         '401':
-          description: Authentication required
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error401'
         '403':
-          description: Forbidden
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error403'
         '404':
-          description: Resource unavailable
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error404'
         '409':
-          description: Version, command or state conflict
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error409'
         '422':
-          description: Business or validation rejection
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error422'
         '500':
-          description: Infrastructure failure
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error500'
       parameters:
       - name: redemptionId
         in: path
@@ -1432,47 +872,19 @@ paths:
               schema:
                 $ref: '#/components/schemas/LedgerEntryPageEnvelope'
         '400':
-          description: Malformed request
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error400'
         '401':
-          description: Authentication required
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error401'
         '403':
-          description: Forbidden
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error403'
         '404':
-          description: Resource unavailable
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error404'
         '409':
-          description: Version, command or state conflict
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error409'
         '422':
-          description: Business or validation rejection
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error422'
         '500':
-          description: Infrastructure failure
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error500'
       parameters:
       - name: customerId
         in: path
@@ -1539,47 +951,19 @@ paths:
               schema:
                 $ref: '#/components/schemas/AdjustmentEnvelope'
         '400':
-          description: Malformed request
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error400'
         '401':
-          description: Authentication required
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error401'
         '403':
-          description: Forbidden
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error403'
         '404':
-          description: Resource unavailable
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error404'
         '409':
-          description: Version, command or state conflict
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error409'
         '422':
-          description: Business or validation rejection
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error422'
         '500':
-          description: Infrastructure failure
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error500'
       parameters:
       - name: customerId
         in: path
@@ -1611,47 +995,19 @@ paths:
               schema:
                 $ref: '#/components/schemas/AdjustmentEnvelope'
         '400':
-          description: Malformed request
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error400'
         '401':
-          description: Authentication required
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error401'
         '403':
-          description: Forbidden
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error403'
         '404':
-          description: Resource unavailable
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error404'
         '409':
-          description: Version, command or state conflict
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error409'
         '422':
-          description: Business or validation rejection
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error422'
         '500':
-          description: Infrastructure failure
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/Error500'
       parameters:
       - name: customerId
         in: path
@@ -1908,6 +1264,8 @@ components:
           - REPLACE
           - FULFILL_REPLACEMENT
           - REJECT_CLAIM
+          - REPLACEMENT_UNABLE
+          - CONFIRM_RESTOCK
         reason:
           type: string
           minLength: 1
@@ -1946,6 +1304,19 @@ components:
         availableAfter:
           type: integer
           format: int64
+    Delivery:
+      type: object
+      properties:
+        receiverName:
+          type: string
+        phoneNumber:
+          type: string
+        fullAddress:
+          type: string
+        provinceCode:
+          type: string
+        wardCode:
+          type: string
     Redemption:
       type: object
       properties:
@@ -1993,12 +1364,17 @@ components:
         receivedAt:
           type: string
           format: date-time
+          nullable: true
         reviewRequired:
           type: boolean
         events:
           type: array
           items:
             $ref: '#/components/schemas/AuditEvent'
+        delivery:
+          $ref: '#/components/schemas/Delivery'
+        restockPending:
+          type: boolean
     LedgerEntry:
       type: object
       properties:
@@ -2021,16 +1397,20 @@ components:
         orderId:
           type: string
           format: uuid
+          nullable: true
         redemptionId:
           type: string
           format: uuid
+          nullable: true
         originalDebitId:
           type: integer
           format: int64
+          nullable: true
         documentType:
           type: string
         documentRef:
           type: string
+          nullable: true
         availableDelta:
           type: integer
           format: int64
@@ -2043,17 +1423,21 @@ components:
         availableBefore:
           type: integer
           format: int64
+          nullable: true
         availableAfter:
           type: integer
           format: int64
+          nullable: true
         tierBefore:
           type: string
         tierAfter:
           type: string
         actor:
           type: string
+          nullable: true
         reason:
           type: string
+          nullable: true
         occurredAt:
           type: string
           format: date-time
@@ -2239,6 +1623,8 @@ components:
         code:
           type: string
           enum:
+          - IDEMPOTENCY_KEY_REQUIRED
+          - IDEMPOTENCY_KEY_TOO_LONG
           - BAD_REQUEST
           - UNAUTHORIZED
           - FORBIDDEN
@@ -2445,3 +1831,46 @@ components:
       - code
       - data
       - timestamp
+  responses:
+    Error400:
+      description: Malformed request
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Error401:
+      description: Authentication required
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Error403:
+      description: Forbidden
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Error404:
+      description: Resource unavailable
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Error409:
+      description: Version, command or state conflict
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Error422:
+      description: Business or validation rejection
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Error500:
+      description: Infrastructure failure
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'

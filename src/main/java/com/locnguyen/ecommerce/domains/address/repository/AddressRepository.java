@@ -9,6 +9,7 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import java.util.List;
+import java.util.Optional;
 
 import java.util.UUID;
 @Repository
@@ -19,6 +20,8 @@ public interface AddressRepository extends JpaRepository<Address, UUID> {
     List<Address> findByCustomerIdAndDeletedFalse(UUID customerId, Sort sort);
 
     java.util.Optional<Address> findByIdAndDeletedFalse(java.util.UUID id);
+
+    Optional<Address> findByIdAndCustomerIdAndDeletedFalse(UUID id, UUID customerId);
 
     @Modifying
     @Query("UPDATE Address a SET a.defaultAddress = false WHERE a.customer.id = :customerId AND a.defaultAddress = true")

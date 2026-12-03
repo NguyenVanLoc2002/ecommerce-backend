@@ -7,6 +7,7 @@ import com.locnguyen.ecommerce.domains.address.dto.AddressResponse;
 import com.locnguyen.ecommerce.domains.address.dto.CreateAddressRequest;
 import com.locnguyen.ecommerce.domains.address.dto.UpdateAddressRequest;
 import com.locnguyen.ecommerce.domains.address.entity.Address;
+import com.locnguyen.ecommerce.domains.address.enums.AddressType;
 import com.locnguyen.ecommerce.domains.address.mapper.AddressMapper;
 import com.locnguyen.ecommerce.domains.address.repository.AddressRepository;
 import com.locnguyen.ecommerce.domains.addresscatalog.model.AddressCatalogModels.AddressUnits;
@@ -23,6 +24,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 @Slf4j
@@ -151,6 +153,14 @@ public class AddressServiceImpl implements AddressService {
         address.setCity(units.provinceName());
         address.setWard(units.wardName());
         address.setDistrict(null);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<AddressResponse> findShippingAddress(UUID customerId, UUID addressId) {
+        return addressRepository.findByIdAndCustomerIdAndDeletedFalse(addressId, customerId)
+                .filter(address -> address.getAddressType() != AddressType.BILLING)
+                .map(addressMapper::toResponse);
     }
 
     private Address findOwnedAddress(UUID addressId) {
