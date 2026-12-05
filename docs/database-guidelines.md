@@ -649,6 +649,27 @@ V8__create_engagement_tables.sql
 - muốn thay đổi thì tạo migration mới
 - migration phải idempotent trong phạm vi Flyway quản lý
 
+### 16.4. Khôi phục lịch sử Flyway cho V65
+
+V65 seed danh mục tỉnh, xã và giữ lại mã lịch sử để các tham chiếu tiếp tục sử dụng được. Bản sửa loại bỏ xung đột collation trên MariaDB và thay đổi checksum của V65. Việc khôi phục lịch sử chỉ áp dụng cho database đã ghi nhận phiên bản này.
+
+Trước khi triển khai, dừng các tiến trình có thể chạy Flyway và sao lưu database. Dùng bộ migration đầy đủ của bản sắp triển khai, cùng database, schema và migration locations với lệnh `migrate`. Đọc `flyway info` và kiểm tra bản ghi V65.
+
+```sql
+SELECT version, script, checksum, success
+FROM flyway_schema_history
+WHERE version = '65';
+```
+
+| Trạng thái V65 | Cách xử lý |
+| --- | --- |
+| Chưa có bản ghi | Chạy `flyway migrate` với bản mới. |
+| `success = 0` | Xác nhận lần chạy lỗi đã rollback các thay đổi seed ở `address_provinces` và `address_wards`. Nếu có thay đổi dở dang, đối chiếu với bản sao lưu trước khi tiếp tục. Chạy `flyway repair` để gỡ bản ghi lỗi V65, sau đó chạy `flyway migrate`. |
+| `success = 1`, checksum cũ `-339647297` | Chạy `flyway repair` một lần để cập nhật checksum của V65. Flyway giữ trạng thái đã áp dụng. `flyway migrate` sau đó chạy các phiên bản còn chờ. |
+| `success = 1`, checksum mới `892362446` | Tiếp tục quy trình migrate bình thường. |
+
+Chỉ chạy `repair` khi đã xác nhận V65 là bản ghi duy nhất cần sửa. Dừng để điều tra nếu một phiên bản khác bị lỗi, không tìm thấy migration đã áp dụng, hoặc có checksum khác dự kiến. Sau khi migrate, chạy `flyway validate` và xác nhận V65 có `success = 1`. [Tài liệu Flyway về repair](https://documentation.red-gate.com/flyway/reference/commands/repair)
+
 ---
 
 ## 17. Sample index recommendations
