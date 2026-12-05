@@ -62,6 +62,8 @@ Project được xây dựng theo hướng **Modular Monolith** với **Java Spr
 
 See [Modular Architecture](docs/modular-architecture.md) for module boundaries and [architecture audit](docs/architecture-audit.md) for the reviewed dependency graph.
 
+See [Storage deployment](docs/storage-deployment.md) for catalog images, review images, private assets, and the ClamAV dev/test Compose overlay.
+
 Dự án áp dụng **Modular Monolith**.
 
 ### Nguyên tắc:

@@ -18,9 +18,10 @@ public class WebMvcConfig implements WebMvcConfigurer {
     public void addCorsMappings(CorsRegistry registry) {
         registry.addMapping("/api/**")
                 .allowedOrigins(appProperties.getCors().getAllowedOrigins())
-                .allowedMethods("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
+                .allowedMethods("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
                 .allowedHeaders("*")
-                .exposedHeaders("Content-Disposition", "X-Inventory-Row-Count", "X-Inventory-Warehouse-Count")
+                .exposedHeaders("Content-Disposition", "Content-Range", "Accept-Ranges",
+                        "X-Inventory-Row-Count", "X-Inventory-Warehouse-Count")
                 .allowCredentials(true)
                 .maxAge(3600);
     }

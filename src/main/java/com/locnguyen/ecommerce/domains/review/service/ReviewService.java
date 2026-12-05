@@ -10,6 +10,7 @@ import com.locnguyen.ecommerce.domains.review.dto.ReviewImageContent;
 import com.locnguyen.ecommerce.domains.review.dto.ReviewMediaResponse;
 import com.locnguyen.ecommerce.domains.review.dto.ReviewResponse;
 import com.locnguyen.ecommerce.domains.review.dto.UpdateReviewStatusRequest;
+import com.locnguyen.ecommerce.domains.storedasset.dto.AssetDownload;
 import org.springframework.data.domain.Pageable;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -21,6 +22,14 @@ public interface ReviewService {
     ReviewResponse createReview(Customer customer, CreateReviewRequest request);
 
     ReviewMediaResponse.Upload uploadImage(Customer customer, UUID orderItemId, MultipartFile file);
+
+    void requireVideoUpload(UUID customerId, UUID orderItemId);
+
+    AssetDownload ownVideo(UUID customerId, UUID reviewId, UUID assetId);
+
+    AssetDownload productVideo(UUID productId, UUID reviewId, UUID assetId);
+
+    AssetDownload moderationVideo(UUID reviewId, UUID assetId);
 
     ReviewResponse getMyReview(Customer customer, UUID reviewId);
 

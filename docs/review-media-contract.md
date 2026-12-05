@@ -1,5 +1,7 @@
 # Review image contract (BE #116)
 
+The [BE #47 private storage contract](private-asset-storage.md) documents optional review videos, mixed attachment limits and authenticated Range delivery.
+
 ## R2 configuration
 
 Review images use a dedicated R2 bucket with public access disabled. In Cloudflare, disable the r2.dev URL and keep the bucket free of public custom domains or public Workers routes. Scope an R2 token to this bucket and give the backend object read/write access. The backend reuses the catalog S3 client configuration with a separate bucket and credentials. It rejects the catalog bucket name when review storage is enabled. The review upload and download requests go to the backend, so the review bucket needs no browser CORS policy.

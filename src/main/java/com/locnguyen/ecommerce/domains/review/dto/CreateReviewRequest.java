@@ -27,4 +27,7 @@ public class CreateReviewRequest {
 
     @Size(max = MAX_MEDIA_ASSETS, message = "Too many review images")
     private List<@NotNull UUID> mediaAssetIds;
+
+    @Size(max = MAX_MEDIA_ASSETS, message = "Too many review videos")
+    private List<@NotNull UUID> videoAssetIds;
 }

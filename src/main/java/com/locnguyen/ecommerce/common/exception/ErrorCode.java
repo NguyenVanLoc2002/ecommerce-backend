@@ -72,6 +72,8 @@ public enum ErrorCode {
     STORAGE_METADATA_MISMATCH(HttpStatus.UNPROCESSABLE_ENTITY, "STORAGE_METADATA_MISMATCH", "Uploaded object metadata does not match the request"),
     STORAGE_OPERATION_FAILED(HttpStatus.UNPROCESSABLE_ENTITY, "STORAGE_OPERATION_FAILED", "Storage operation failed"),
     STORAGE_CONFIGURATION_INVALID(HttpStatus.SERVICE_UNAVAILABLE, "STORAGE_CONFIGURATION_INVALID", "Storage configuration is invalid"),
+    PRIVATE_ASSET_CONFLICT(HttpStatus.CONFLICT, "PRIVATE_ASSET_CONFLICT", "Private asset operation conflicts with its current state"),
+    PRIVATE_ASSET_QUOTA_EXCEEDED(HttpStatus.UNPROCESSABLE_ENTITY, "PRIVATE_ASSET_QUOTA_EXCEEDED", "Private upload quota exceeded"),
     PRODUCT_INACTIVE(HttpStatus.UNPROCESSABLE_ENTITY, "PRODUCT_INACTIVE",
             "Product is currently inactive"),
 

@@ -4,3 +4,4 @@
 # Match Spotless line endings in checkouts while keeping Git blobs normalized.
 /pom.xml text eol=crlf
 src/*/java/**/*.java text eol=crlf
+*.pdf binary

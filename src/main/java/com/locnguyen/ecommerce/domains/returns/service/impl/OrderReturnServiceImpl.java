@@ -23,6 +23,7 @@ import com.locnguyen.ecommerce.domains.returns.enums.ReturnPolicy;
 import com.locnguyen.ecommerce.domains.returns.repository.OrderReturnRepository;
 import com.locnguyen.ecommerce.domains.returns.service.OrderReturnService;
 import com.locnguyen.ecommerce.domains.returns.service.ReturnEligibility;
+import com.locnguyen.ecommerce.domains.returns.service.ReturnDocuments;
 import com.locnguyen.ecommerce.domains.shipment.service.ShipmentService;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -60,6 +61,7 @@ public class OrderReturnServiceImpl implements OrderReturnService {
     private final NotificationService notificationService;
     private final PaymentRefundService paymentRefundService;
     private final ExchangeService exchangeService;
+    private final ReturnDocuments documents;
 
     @Override
     @Transactional
@@ -99,6 +101,7 @@ public class OrderReturnServiceImpl implements OrderReturnService {
         decision.setPreviousStatus(entry.getStatus());
         decision.setNextStatus(next);
         entry.setStatus(next);
+        if (next.closed()) documents.close(entry.getId());
         decisionRepository.save(decision);
         notifyCustomer(entry);
         return toResponse(entry);

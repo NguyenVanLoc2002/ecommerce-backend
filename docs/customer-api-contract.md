@@ -879,6 +879,7 @@ An exchange replacement can appear in the order history with paymentMethod EXCHA
 ## 12. Reviews
 
 The [review image contract](review-media-contract.md) documents upload, `mediaAssetIds`, attachment metadata and read permissions under BE #116.
+The [private asset contract](private-asset-storage.md) covers optional review videos, resumable uploads and private return PDFs under BE #47.
 
 ### DTOs
 
