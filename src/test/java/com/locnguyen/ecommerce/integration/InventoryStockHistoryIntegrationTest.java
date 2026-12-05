@@ -17,6 +17,9 @@ import com.locnguyen.ecommerce.domains.user.repository.RoleRepository;
 import com.locnguyen.ecommerce.domains.user.repository.UserRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.client.TestRestTemplate;
@@ -148,6 +151,23 @@ class InventoryStockHistoryIntegrationTest {
         JsonNode listItem = success(request(HttpMethod.GET, INVENTORIES + "?variantId=" + pair.variantId(),
                 "STAFF", null)).path("items").get(0);
         assertThat(listItem.path("version").asLong()).isEqualTo(5);
+    }
+
+    @ParameterizedTest
+    @MethodSource("invalidAdjustmentPayloads")
+    void rejectsCoercedAdjustmentValuesWithoutChangingStock(Object type, Object quantity) {
+        StockPair pair = createPair(10);
+        var payload = Map.of("variantId", pair.variantId(), "warehouseId", pair.warehouseId(),
+                "movementType", type, "quantity", quantity);
+        assertError(request(HttpMethod.POST, INVENTORIES + "/adjust", "ADMIN", payload),
+                HttpStatus.BAD_REQUEST, "BAD_REQUEST");
+        assertStock(pair, new Balance(10, 0), 0);
+        assertThat(movements(pair)).isEmpty();
+    }
+
+    private static List<Arguments> invalidAdjustmentPayloads() {
+        return List.of(Arguments.of("ADJUST", -1.9), Arguments.of("IMPORT", "2"),
+                Arguments.of(0, 1), Arguments.of("0", 1));
     }
 
     @Test
