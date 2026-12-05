@@ -21,7 +21,12 @@ public class AssetDownloadTickets {
     private static final long TTL_SECONDS = 60;
     private final AppProperties config;
 
-    public record Ticket(String url, Instant expiresAt) {}
+    public record Ticket(String url, Instant expiresAt) {
+        @Override
+        public String toString() {
+            return "Ticket[expiresAt=" + expiresAt + "]";
+        }
+    }
 
     public Ticket issue(AssetScope scope, UUID assetId, String authorizedPath) {
         long expiry = Instant.now().getEpochSecond() + TTL_SECONDS;

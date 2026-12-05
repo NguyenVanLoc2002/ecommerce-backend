@@ -1,0 +1,73 @@
+# Apply with docker-compose.yml under a separate Compose project for dev/test.
+x-clamav-image: &clamav-image clamav/clamav:1.4@sha256:55e069d518bf0306ed598f1b8a3c686ec48dfa58361af2515ecc95df1ae0e9a8
+
+services:
+  app:
+    container_name: !reset null
+    ports: !override
+      - "127.0.0.1:${SERVER_PORT:-8080}:8080"
+    environment:
+      APP_STORAGE_PRIVATE_ASSETS_CLAMAV_HOST: clamav
+      APP_STORAGE_PRIVATE_ASSETS_CLAMAV_PORT: 3310
+      SPRING_JPA_HIBERNATE_DDL_AUTO: none
+      AUTH_REFRESH_COOKIE_SECURE: "false"
+    networks:
+      - scanner
+    depends_on:
+      clamav:
+        condition: service_healthy
+  db:
+    container_name: !reset null
+  redis:
+    container_name: !reset null
+    ports: !reset []
+
+  clamav:
+    image: *clamav-image
+    entrypoint: ["clamd", "--config-file=/etc/clamav/storage-clamd.conf"]
+    restart: unless-stopped
+    volumes:
+      - clamav_signatures:/var/lib/clamav:ro
+      - ./config/clamav/storage-clamd.conf:/etc/clamav/storage-clamd.conf:ro
+    networks:
+      - scanner
+    healthcheck:
+      test: ["CMD-SHELL", "printf 'nPING\n' | nc -w 3 127.0.0.1 3310 | grep -qx PONG"]
+      start_period: 90s
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  clamav-updater:
+    image: *clamav-image
+    entrypoint: ["freshclam", "--config-file=/etc/clamav/storage-freshclam.conf", "--daemon", "--foreground"]
+    restart: unless-stopped
+    volumes:
+      - clamav_signatures:/var/lib/clamav
+      - ./config/clamav/storage-freshclam.conf:/etc/clamav/storage-freshclam.conf:ro
+    networks:
+      - signatures
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - |
+          set -eu
+          daily=/var/lib/clamav/daily.cld
+          [ -s "$$daily" ] || daily=/var/lib/clamav/daily.cvd
+          stamp=$$(sigtool --info "$$daily" | sed -n 's/^Build time: //p')
+          published=$$(date -u -D '%d %b %Y %H:%M %z' -d "$$stamp" +%s)
+          now=$$(date -u +%s)
+          [ "$$published" -le "$$now" ] && [ "$$((now - published))" -le 172800 ]
+      start_period: 2m
+      interval: 5m
+      timeout: 15s
+      retries: 2
+
+volumes:
+  clamav_signatures:
+
+networks:
+  scanner:
+    internal: true
+  signatures:
+    driver: bridge

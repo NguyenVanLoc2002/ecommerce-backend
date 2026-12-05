@@ -39,6 +39,7 @@ import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.MariaDBContainer;
 import org.testcontainers.containers.wait.strategy.Wait;
 import org.testcontainers.images.builder.Transferable;
+import org.testcontainers.utility.MountableFile;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
@@ -75,6 +76,8 @@ class PrivateAssetIntegrationTest {
     static final GenericContainer<?> CLAM = new RestartableContainer(
             "clamav/clamav:1.4@sha256:55e069d518bf0306ed598f1b8a3c686ec48dfa58361af2515ecc95df1ae0e9a8", 3310)
             .withEnv("CLAMAV_NO_FRESHCLAMD", "true")
+            .withCopyToContainer(MountableFile.forHostPath("config/clamav/storage-clamd.conf"),
+                    "/etc/clamav/clamd.conf")
             .withCopyToContainer(Transferable.of(hash("MD5", SCANNER_FIXTURE) + ":" + SCANNER_FIXTURE.length
                     + ":BE47.Synthetic.Test.Signature\n", 0644), "/var/lib/clamav/private-it.hdb")
             .withExposedPorts(3310).waitingFor(Wait.forListeningPort())
@@ -255,6 +258,10 @@ class PrivateAssetIntegrationTest {
         String uploads = documents + "/uploads";
         String infected = upload(uploads, token, SCANNER_FIXTURE, "QUARANTINED");
         check("PUT", documents + "/" + infected, token, null, 422);
+        try (var fixturePdf = getClass().getResourceAsStream("/storage/encrypted-return.pdf")) {
+            String encrypted = upload(uploads, token, fixturePdf.readAllBytes(), "QUARANTINED");
+            check("PUT", documents + "/" + encrypted, token, null, 422);
+        }
 
         byte[] pdf = pdf("Valid structure, stale checksum");
         var incorrect = new java.util.HashMap<>(metadata("evidence.pdf", "application/pdf", pdf));
@@ -328,6 +335,10 @@ class PrivateAssetIntegrationTest {
         String token = fixture.owner().token();
         String uploads = returnDocuments(fixture) + "/uploads";
         byte[] evidence = pdf("Durable cleanup fixture");
+        for (int i = 0; i < 5; i++) {
+            seedReservation(fixture, "UPLOADING", 100L * MIB, null, true);
+        }
+        seedReservation(fixture, "UPLOADING", 12L * MIB - evidence.length, null, false);
         String id = reserve(uploads, token, evidence);
         put(sign(uploads, id, 1, token), evidence);
         var docker = DockerClientFactory.instance().client();
@@ -341,6 +352,9 @@ class PrivateAssetIntegrationTest {
                     SELECT state = 'DELETE_PENDING' AND next_delete_at > DATE_ADD(UTC_TIMESTAMP(6), INTERVAL 1 MINUTE)
                     FROM stored_assets WHERE id=?
                     """, Boolean.class, id)));
+            var denied = send("POST", uploads, token, metadata("next.pdf", "application/pdf", evidence), null);
+            assertThat(denied.statusCode()).isEqualTo(422);
+            assertThat(json.readTree(denied.body()).path("code").asText()).isEqualTo("PRIVATE_ASSET_QUOTA_EXCEEDED");
         } finally {
             docker.startContainerCmd(S3.getContainerId()).exec();
         }
@@ -353,9 +367,56 @@ class PrivateAssetIntegrationTest {
         });
         jdbc.update("UPDATE stored_assets SET next_delete_at=UTC_TIMESTAMP(6) WHERE id=?", id);
         waitState(id, "DELETED");
+        reserve(uploads, token, evidence);
         try (var storage = s3()) {
             assertThat(storage.listObjectsV2(r -> r.bucket(BUCKET).prefix("private/staging/" + id)).contents()).isEmpty();
         }
+    }
+
+    @Test
+    void boundsSessionsAndRetainedBytesWithoutBlockingIdempotentReplay() throws Exception {
+        var fixture = fixture(2);
+        String token = fixture.owner().token();
+        for (int i = 0; i < 30; i++) {
+            seedReservation(fixture, "UPLOADING", 1024, null, false);
+        }
+        seedReservation(fixture, "DELETE_PENDING", 1024, null, false);
+        var first = metadata("one.mp4", "video/mp4", new byte[1024]);
+        var second = metadata("two.mp4", "video/mp4", new byte[1024]);
+        String firstPath = reviewUploads(fixture.items().get(0));
+        String secondPath = reviewUploads(fixture.items().get(1));
+        var firstCall = http.sendAsync(request("POST", firstPath, token, first, null), HttpResponse.BodyHandlers.ofByteArray());
+        var secondCall = http.sendAsync(request("POST", secondPath, token, second, null), HttpResponse.BodyHandlers.ofByteArray());
+        assertThat(List.of(firstCall.join().statusCode(), secondCall.join().statusCode())).containsExactlyInAnyOrder(200, 422);
+        boolean firstWon = firstCall.join().statusCode() == 200;
+        var accepted = firstWon ? firstCall.join() : secondCall.join();
+        assertThat(check("POST", firstWon ? firstPath : secondPath, token, firstWon ? first : second, 200).path("assetId"))
+                .isEqualTo(json.readTree(accepted.body()).path("data").path("assetId"));
+
+        var retained = fixture(1);
+        for (int i = 0; i < 20; i++) {
+            seedReservation(retained, "AVAILABLE", 100L * MIB, uuid(), true);
+        }
+        // An attached single PUT can still occupy both its sealed and staging keys.
+        seedReservation(retained, "AVAILABLE", 14L * MIB, uuid(), false);
+        seedReservation(retained, "DELETE_PENDING", 20L * MIB, uuid(), true);
+        String retainedPath = reviewUploads(retained.items().get(0));
+        check("POST", retainedPath, retained.owner().token(), first, 422);
+        jdbc.update("UPDATE stored_assets SET staging_cleanup_at=NULL WHERE owner_id=? AND part_size=0",
+                retained.owner().customerId());
+        check("POST", retainedPath, retained.owner().token(), first, 200);
+    }
+
+    private void seedReservation(Fixture fixture, String state, long size, String attachment, boolean multipart) {
+        String id = uuid();
+        jdbc.update("""
+                INSERT INTO stored_assets(id, owner_id, subject_id, request_key, attached_to, purpose, visibility,
+                    state, object_key, filename, content_type, size_bytes, sha256, part_size, created_at, staging_cleanup_at)
+                VALUES (?,?,?,?,?,'REVIEW_VIDEO','REVIEW_MODERATED',?,?,'fixture.mp4','video/mp4',?,?,?,UTC_TIMESTAMP(6),
+                    CASE WHEN ? THEN DATE_ADD(UTC_TIMESTAMP(6), INTERVAL 1 DAY) ELSE NULL END)
+                """, id, fixture.owner().customerId(), fixture.items().get(0), uuid(), attachment, state,
+                "private/assets/" + id, size, "0".repeat(64), multipart ? 8 * MIB : 0,
+                !multipart && attachment != null);
     }
 
     private String upload(String uploads, String token, byte[] bytes) throws Exception {

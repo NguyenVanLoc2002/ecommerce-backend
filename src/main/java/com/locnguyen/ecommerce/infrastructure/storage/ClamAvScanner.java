@@ -44,14 +44,22 @@ final class ClamAvScanner implements MalwareScanner, AutoCloseable {
                 }
                 output.writeInt(0);
                 output.flush();
-                String reply = reply(socket.getInputStream());
-                if ("stream: OK".equals(reply)) return Verdict.CLEAN;
-                if (reply.startsWith("stream: ") && reply.endsWith(" FOUND")) return Verdict.INFECTED;
-                throw new IOException("ClamAV did not confirm a scan verdict");
+                return verdict(reply(socket.getInputStream()));
             } finally {
                 deadline.cancel(false);
             }
         }
+    }
+
+    static Verdict verdict(String reply) throws IOException {
+        if ("stream: OK".equals(reply)) return Verdict.CLEAN;
+        if ("INSTREAM size limit exceeded. ERROR".equals(reply)) return Verdict.UNSCANNABLE;
+        if (reply.startsWith("stream: ") && reply.endsWith(" FOUND")) {
+            return reply.startsWith("stream: Heuristics.Encrypted.")
+                    || reply.startsWith("stream: Heuristics.Limits.Exceeded.")
+                    ? Verdict.UNSCANNABLE : Verdict.INFECTED;
+        }
+        throw new IOException("ClamAV did not confirm a scan verdict");
     }
 
     private static String reply(InputStream response) throws IOException {

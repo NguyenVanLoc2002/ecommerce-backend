@@ -72,6 +72,7 @@ Thumbs.db
 .env
 .env.*
 *.env
+!/.env.example
 
 ############################
 # APPLICATION CONFIG SECRETS

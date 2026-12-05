@@ -43,7 +43,12 @@ class PrivateAssetFormatTest {
         var tickets = new AssetDownloadTickets(config);
         UUID actor = UUID.randomUUID(), subject = UUID.randomUUID(), asset = UUID.randomUUID();
         var scope = new AssetScope(actor, AssetPurpose.RETURN_DOCUMENT, subject, false);
-        String url = tickets.issue(scope, asset, "/content").url();
+        var issued = tickets.issue(scope, asset, "/content");
+        assertThat(issued.toString()).doesNotContain("/content", "ticket=");
+        var target = new com.locnguyen.ecommerce.domains.storedasset.dto.AssetUploadResponse.Target(
+                "https://example.test/?X-Amz-Signature=hidden", issued.expiresAt(), 100, "video/mp4");
+        assertThat(target.toString()).doesNotContain("https:", "X-Amz-Signature", "hidden");
+        String url = issued.url();
         String token = url.substring("/content?ticket=".length());
         tickets.requireValid(scope, asset, token);
         assertThatThrownBy(() -> tickets.requireValid(scope, UUID.randomUUID(), token)).isInstanceOf(AppException.class);

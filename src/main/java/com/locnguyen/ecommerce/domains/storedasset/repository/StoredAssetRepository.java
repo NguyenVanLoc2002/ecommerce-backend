@@ -17,6 +17,13 @@ import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 
 public interface StoredAssetRepository extends JpaRepository<StoredAsset, UUID> {
+    interface QuotaUsage {
+        long getReservedBytes();
+        long getUnattachedCount();
+        long getPhysicalBytes();
+        long getRetainedCount();
+    }
+
     @Modifying
     @Query(value = "INSERT INTO stored_asset_quota_locks(actor_id) VALUES (:actorId) ON DUPLICATE KEY UPDATE actor_id = actor_id",
             nativeQuery = true)
@@ -24,12 +31,18 @@ public interface StoredAssetRepository extends JpaRepository<StoredAsset, UUID> 
 
     // A locking current read sees reservations committed while this transaction waited for the quota row.
     @Query(value = """
-            SELECT coalesce(sum(size_bytes), 0) FROM stored_assets
-            WHERE owner_id = :owner AND attached_to IS NULL
-              AND state IN ('UPLOADING', 'PENDING_SCAN', 'AVAILABLE', 'QUARANTINED')
+            SELECT coalesce(sum(CASE WHEN attached_to IS NULL THEN size_bytes ELSE 0 END), 0) AS reservedBytes,
+                   count(CASE WHEN attached_to IS NULL THEN 1 END) AS unattachedCount,
+                   coalesce(sum(size_bytes * CASE
+                       WHEN part_size = 0 AND (state IN ('UPLOADING', 'DELETE_PENDING')
+                           OR staging_cleanup_at IS NOT NULL) THEN 2 ELSE 1 END), 0) AS physicalBytes,
+                   count(*) AS retainedCount
+            FROM stored_assets
+            WHERE owner_id = :owner AND state IN
+                ('UPLOADING', 'PENDING_SCAN', 'AVAILABLE', 'QUARANTINED', 'DELETE_PENDING')
             FOR UPDATE
             """, nativeQuery = true)
-    long reservedBytes(String owner);
+    QuotaUsage quotaUsage(String owner);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     Optional<StoredAsset> findByOwnerIdAndPurposeAndSubjectIdAndRequestKey(

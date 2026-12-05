@@ -50,17 +50,31 @@ public class AssetUploads {
                 }
                 return previous.get().getId();
             }
-            long quota = (scope.administrator() ? 2048 : 512) * MIB;
-            if (assets.reservedBytes(scope.actorId().toString()) > quota - request.sizeBytes()) {
-                throw new AppException(ErrorCode.PRIVATE_ASSET_QUOTA_EXCEEDED);
-            }
+            int partSize = request.sizeBytes() >= MULTIPART_THRESHOLD ? PART_BYTES : 0;
+            validateQuota(scope, request.sizeBytes(), partSize == 0);
             var asset = new StoredAsset(scope.actorId(), scope.purpose(), scope.subjectId(), request,
-                    request.sizeBytes() >= MULTIPART_THRESHOLD ? PART_BYTES : 0, Instant.now());
+                    partSize, Instant.now());
             assets.save(asset);
             log.info("Private asset reserved assetId={} actorId={} purpose={}", asset.getId(), scope.actorId(), scope.purpose());
             return asset.getId();
         });
         return status(scope, assetId);
+    }
+
+    private void validateQuota(AssetScope scope, long bytes, boolean singlePut) {
+        var usage = assets.quotaUsage(scope.actorId().toString());
+        long openBytes = (scope.administrator() ? 2048 : 512) * MIB;
+        long physicalBytes = bytes * (singlePut ? 2 : 1);
+        if (usage.getReservedBytes() > openBytes - bytes) {
+            throw new AppException(ErrorCode.PRIVATE_ASSET_QUOTA_EXCEEDED, "Unattached upload byte quota exceeded");
+        }
+        if (usage.getUnattachedCount() >= (scope.administrator() ? 128 : 32)) {
+            throw new AppException(ErrorCode.PRIVATE_ASSET_QUOTA_EXCEEDED, "Unattached upload session limit exceeded");
+        }
+        if (usage.getPhysicalBytes() > 4 * openBytes - physicalBytes
+                || usage.getRetainedCount() >= (scope.administrator() ? 4096 : 1024)) {
+            throw new AppException(ErrorCode.PRIVATE_ASSET_QUOTA_EXCEEDED, "Retained asset storage limit exceeded");
+        }
     }
 
     public AssetUploadResponse status(AssetScope scope, UUID id) {

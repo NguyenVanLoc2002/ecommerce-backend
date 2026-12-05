@@ -95,10 +95,10 @@ class AssetMaintenance {
             verifyAndStage(job, file);
             PrivateFileFormat.Metadata metadata = PrivateFileFormat.inspect(file, job.purpose());
             try (var input = Files.newInputStream(file)) {
-                if (scanner.scan(input) == MalwareScanner.Verdict.CLEAN) {
-                    finishScan(job, metadata, null);
-                } else {
-                    finishScan(job, EMPTY, "malware-detected");
+                switch (scanner.scan(input)) {
+                    case CLEAN -> finishScan(job, metadata, null);
+                    case INFECTED -> finishScan(job, EMPTY, "malware-detected");
+                    case UNSCANNABLE -> finishScan(job, EMPTY, "scan-incomplete");
                 }
             }
         } catch (PrivateFileFormat.InvalidFormat e) {

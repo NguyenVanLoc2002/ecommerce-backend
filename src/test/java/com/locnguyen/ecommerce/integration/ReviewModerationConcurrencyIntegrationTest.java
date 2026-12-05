@@ -167,6 +167,12 @@ class ReviewModerationConcurrencyIntegrationTest {
         String productPath = customerPath + "/product/" + fixture.productId();
         String detailPath = adminPath + "/" + fixture.reviewId();
 
+        var disabled = post(customerPath + "/order-items/" + fixture.orderItemId() + "/video-uploads", owner, Map.of(
+                "requestKey", UUID.randomUUID(), "filename", "test.mp4", "contentType", "video/mp4",
+                "sizeBytes", 1, "sha256", "0".repeat(64)));
+        assertThat(disabled.statusCode()).isEqualTo(503);
+        assertThat(json.readTree(disabled.body()).path("code").asText()).isEqualTo("STORAGE_CONFIGURATION_INVALID");
+
         assertThat(get(productPath, null).statusCode()).isEqualTo(401);
         assertThat(getPageItems(productPath + "?status=PENDING", viewer)).isEmpty();
         assertThat(getPageItems(customerPath + "/my", viewer)).isEmpty();
