@@ -42,7 +42,7 @@ import java.util.UUID;
 @RestController
 @RequestMapping(AppConstants.API_V1 + "/admin/customers/analytics")
 @RequiredArgsConstructor
-@PreAuthorize("hasAuthority('permission:customer.read')")
+@PreAuthorize("denyAll()")
 @SecurityRequirement(name = "bearerAuth")
 @Tag(name = "Admin - Customer Analytics")
 @Validated
@@ -52,6 +52,7 @@ public class AdminCustomerAnalyticsController {
     private final MembershipPolicy membershipPolicy;
 
     @GetMapping("/segments")
+    @PreAuthorize("hasAuthority('permission:customer.read')")
     @Operation(summary = "List customer segments and the purchase evidence for each classification")
     public ResponseEntity<ApiResponse<SegmentPage>> segments(
             @RequestParam(required = false) Segment segment,
@@ -77,6 +78,7 @@ public class AdminCustomerAnalyticsController {
     }
 
     @GetMapping("/repeat-purchases")
+    @PreAuthorize("hasAuthority('permission:customer.read')")
     @Operation(summary = "Report mature and still-observing first-purchase cohorts")
     public ResponseEntity<ApiResponse<RepeatPurchaseReport>> repeatPurchases(
             @RequestParam PeriodType period,
@@ -101,6 +103,7 @@ public class AdminCustomerAnalyticsController {
     }
 
     @GetMapping("/offer-usage")
+    @PreAuthorize("hasAuthority('permission:customer.read')")
     @Operation(summary = "Report the availability of the received-to-used rate for a promotion program")
     public ResponseEntity<ApiResponse<OfferUsageReport>> offerUsage(@RequestParam UUID programId) {
         return privateResponse(analytics.offerUsage(programId));
