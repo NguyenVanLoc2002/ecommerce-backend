@@ -83,6 +83,11 @@ public class UserServiceImpl implements UserService {
                 .orElseThrow(() -> new AppException(ErrorCode.CUSTOMER_NOT_FOUND));
     }
 
+    @Override
+    public java.util.UUID getCurrentUserId() {
+        return getCurrentUser().getId();
+    }
+
     private User getCurrentUser() {
         String email = SecurityUtils.getCurrentUsername()
                 .orElseThrow(() -> new AppException(ErrorCode.UNAUTHORIZED));

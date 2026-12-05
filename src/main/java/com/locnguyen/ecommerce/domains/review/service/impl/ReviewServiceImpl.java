@@ -19,6 +19,11 @@ import com.locnguyen.ecommerce.domains.review.dto.RatingCount;
 import com.locnguyen.ecommerce.domains.review.dto.ReviewFilter;
 import com.locnguyen.ecommerce.domains.review.dto.ReviewImageContent;
 import com.locnguyen.ecommerce.domains.review.dto.ReviewMediaResponse;
+import com.locnguyen.ecommerce.domains.storedasset.dto.AssetDownload;
+import com.locnguyen.ecommerce.domains.storedasset.dto.AssetMetadata;
+import com.locnguyen.ecommerce.domains.storedasset.model.AssetScope;
+import com.locnguyen.ecommerce.domains.storedasset.model.AssetPurpose;
+import com.locnguyen.ecommerce.domains.storedasset.service.AssetAttachments;
 import com.locnguyen.ecommerce.domains.review.dto.ReviewResponse;
 import com.locnguyen.ecommerce.domains.review.dto.UpdateReviewStatusRequest;
 import com.locnguyen.ecommerce.domains.review.entity.Review;
@@ -52,6 +57,7 @@ public class ReviewServiceImpl implements ReviewService {
     private final NotificationService notificationService;
     private final AuditLogService auditLogService;
     private final ReviewMediaService reviewMedia;
+    private final AssetAttachments privateAssets;
     private final TransactionTemplate transactions;
 
     // ─── Customer operations ─────────────────────────────────────────────────
@@ -69,6 +75,11 @@ public class ReviewServiceImpl implements ReviewService {
     @Transactional
     public ReviewResponse createReview(Customer customer, CreateReviewRequest request) {
         OrderItem orderItem = eligibleOrderItem(customer.getId(), request.getOrderItemId(), true);
+        var videoIds = request.getVideoAssetIds() == null ? List.<UUID>of() : request.getVideoAssetIds();
+        int imageCount = request.getMediaAssetIds() == null ? 0 : request.getMediaAssetIds().size();
+        if (imageCount + videoIds.size() > CreateReviewRequest.MAX_MEDIA_ASSETS) {
+            throw new AppException(ErrorCode.BAD_REQUEST, "Too many review attachments");
+        }
 
         // 5. Persist review
         Review review = new Review();
@@ -82,6 +93,8 @@ public class ReviewServiceImpl implements ReviewService {
 
         review = reviewRepository.save(review);
         reviewMedia.attach(request.getMediaAssetIds(), review.getId(), customer.getId(), orderItem.getId());
+        privateAssets.attach(new AssetScope(customer.getId(), AssetPurpose.REVIEW_VIDEO, orderItem.getId(), false),
+                review.getId(), videoIds, imageCount);
 
         // 6. Notify customer that review is under moderation
         notificationService.send(
@@ -106,6 +119,32 @@ public class ReviewServiceImpl implements ReviewService {
         UUID customerId = customer.getId();
         transactions.executeWithoutResult(status -> eligibleOrderItem(customerId, orderItemId, false));
         return reviewMedia.upload(customerId, orderItemId, file, () -> eligibleOrderItem(customerId, orderItemId, true));
+    }
+
+    @Override
+    @Transactional
+    public void requireVideoUpload(UUID customerId, UUID orderItemId) {
+        eligibleOrderItem(customerId, orderItemId, true);
+    }
+
+    @Override
+    public AssetDownload ownVideo(UUID customerId, UUID reviewId, UUID assetId) {
+        reviewRepository.findByIdAndCustomerIdAndDeletedFalse(reviewId, customerId)
+                .orElseThrow(() -> new AppException(ErrorCode.REVIEW_NOT_FOUND));
+        return privateAssets.download(AssetPurpose.REVIEW_VIDEO, reviewId, assetId, "owner");
+    }
+
+    @Override
+    public AssetDownload productVideo(UUID productId, UUID reviewId, UUID assetId) {
+        reviewRepository.findByIdAndProductIdAndStatusAndDeletedFalse(reviewId, productId, ReviewStatus.APPROVED)
+                .orElseThrow(() -> new AppException(ErrorCode.REVIEW_NOT_FOUND));
+        return privateAssets.download(AssetPurpose.REVIEW_VIDEO, reviewId, assetId, "storefront");
+    }
+
+    @Override
+    public AssetDownload moderationVideo(UUID reviewId, UUID assetId) {
+        findOrThrow(reviewId);
+        return privateAssets.download(AssetPurpose.REVIEW_VIDEO, reviewId, assetId, "moderator");
     }
 
     @Override
@@ -281,6 +320,7 @@ public class ReviewServiceImpl implements ReviewService {
         String actor = SecurityUtils.getCurrentUsernameOrSystem();
         review.softDelete(actor);
         reviewRepository.save(review);
+        privateAssets.expireAttachments(AssetPurpose.REVIEW_VIDEO, reviewId, java.time.Instant.now());
         log.info("Review soft-deleted: id={} by={}", reviewId, actor);
     }
 
@@ -304,14 +344,40 @@ public class ReviewServiceImpl implements ReviewService {
 
     private ReviewResponse detail(Review review, Audience audience) {
         var attachments = reviewMedia.findAttachments(List.of(review));
-        return reviewMedia.addMetadata(reviewMapper.toResponse(review),
+        var videos = privateAssets.list(AssetPurpose.REVIEW_VIDEO, List.of(review.getId()));
+        var response = reviewMedia.addMetadata(reviewMapper.toResponse(review),
                 attachments.getOrDefault(review.getId(), List.of()), audience, true);
+        return addVideoMetadata(response, videos.getOrDefault(review.getId(), List.of()), audience, true);
     }
 
     private PagedResponse<ReviewResponse> pageWithMedia(Page<Review> page, Audience audience) {
         var attachments = reviewMedia.findAttachments(page.getContent());
-        return PagedResponse.of(page.map(review -> reviewMedia.addMetadata(reviewMapper.toResponse(review),
-                attachments.getOrDefault(review.getId(), List.of()), audience, false)));
+        var videos = privateAssets.list(AssetPurpose.REVIEW_VIDEO,
+                page.getContent().stream().filter(review -> !review.isDeleted()).map(Review::getId).toList());
+        return PagedResponse.of(page.map(review -> addVideoMetadata(
+                reviewMedia.addMetadata(reviewMapper.toResponse(review),
+                        attachments.getOrDefault(review.getId(), List.of()), audience, false),
+                videos.getOrDefault(review.getId(), List.of()), audience, false)));
+    }
+
+    private ReviewResponse addVideoMetadata(ReviewResponse response, List<AssetMetadata> videos,
+                                            Audience audience, boolean detail) {
+        response.setMediaCount(response.getMediaCount() + videos.size());
+        if (!detail || videos.isEmpty()) return response;
+        String prefix = switch (audience) {
+            case OWNER -> "/reviews/my/";
+            case MODERATOR -> "/admin/reviews/";
+            case STOREFRONT -> "/reviews/product/" + response.getProductId() + "/";
+        };
+        var all = new java.util.ArrayList<>(response.getMedia());
+        for (AssetMetadata item : videos) {
+            String url = com.locnguyen.ecommerce.common.constants.AppConstants.API_V1 + prefix + response.getId()
+                    + "/videos/" + item.assetId();
+            all.add(new ReviewMediaResponse(item.assetId(), "VIDEO", item.contentType(), Math.toIntExact(item.sizeBytes()),
+                    item.width(), item.height(), item.position(), url, null, item.durationMillis()));
+        }
+        response.setMedia(List.copyOf(all));
+        return response;
     }
 
     private Review findOrThrow(UUID id) {
