@@ -39,7 +39,7 @@ class AdminCategoryControllerTest {
     @Test
     void getCategoryById_returnsCategory() throws Exception {
         UUID categoryId = UUID.fromString("00000000-0000-0000-0000-000000000001");
-        when(categoryService.getCategoryById(categoryId)).thenReturn(CategoryResponse.builder()
+        when(categoryService.getAdminCategoryById(categoryId)).thenReturn(CategoryResponse.builder()
                 .id(categoryId)
                 .name("Women")
                 .slug("women")
@@ -56,7 +56,7 @@ class AdminCategoryControllerTest {
     @Test
     void getCategoryById_whenMissing_returnsNotFound() throws Exception {
         UUID categoryId = UUID.fromString("00000000-0000-0000-0000-000000000002");
-        when(categoryService.getCategoryById(categoryId))
+        when(categoryService.getAdminCategoryById(categoryId))
                 .thenThrow(new AppException(ErrorCode.CATEGORY_NOT_FOUND));
 
         mockMvc.perform(get("/api/v1/admin/categories/{id}", categoryId))

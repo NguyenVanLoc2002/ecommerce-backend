@@ -152,8 +152,9 @@ public class AuthServiceImpl implements AuthService {
         User user = userRepository.findByEmailAndDeletedFalse(authentication.getName())
                 .orElseThrow(() -> new AppException(ErrorCode.USER_NOT_FOUND));
 
-        user.setLastLoginAt(LocalDateTime.now());
-        userRepository.save(user);
+        if (userRepository.recordSuccessfulLogin(user.getId(), LocalDateTime.now()) == 0) {
+            throw new AppException(ErrorCode.ACCOUNT_DISABLED);
+        }
 
         log.info("User logged in: id={} email={}", user.getId(), user.getEmail());
         auditLogService.log(AuditAction.LOGIN_SUCCESS, "USER",

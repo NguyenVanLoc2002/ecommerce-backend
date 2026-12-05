@@ -23,10 +23,10 @@ Shared response, error, auth, enum, and pagination rules are defined in [api-com
 - The shared auth backend returns only the access token in the JSON response body for all user types.
 - The shared auth backend stores the refresh token in an HttpOnly cookie for all user types.
 - There is no separate admin login controller or separate admin refresh-token mechanism.
-- URL-level access for `/api/v1/admin/**`: `STAFF`, `ADMIN`, or `SUPER_ADMIN`
-- Some endpoints are stricter via `@PreAuthorize`.
+- URL-level access for `/api/v1/admin/**` requires an active staff session.
+- Endpoint permissions are resolved on the server. See [Staff effective permissions](staff-permissions.md) for the catalog, overrides, delegation and API.
 
-Role summary by module:
+Default role grants by module:
 
 - `ADMIN`, `SUPER_ADMIN` only:
   - admin products and variants
@@ -556,6 +556,22 @@ Reusable attribute definitions used to build variant pickers and tag descriptive
 
 ---
 
+## 4.a Conditional updates for Quick Edit
+
+The admin Brand, Category and Customer list items, detail reads and write responses expose `writeVersion` as an opaque string. Clients must copy the value as received from the row they reviewed. It is scoped to that record. Public catalog responses omit it.
+
+Send `writeVersion` in the JSON body of:
+
+- `PATCH /api/v1/admin/brands/{id}` with the changed `status`.
+- `PATCH /api/v1/admin/categories/{id}` with the changed `status` and/or `sortOrder`.
+- `PATCH /api/v1/admin/customers/{id}/status` with the new account `status`.
+
+A successful write returns the latest values and current version in `data`. Same-value requests can return the current version without changing the record. Legacy clients can omit the field and continue to use the original partial-update behavior.
+
+A stale version returns HTTP 409 with code `CONCURRENT_MODIFICATION` and leaves the resource unchanged. Recover using the authorized admin GET for that record, including `GET /api/v1/admin/brands/{id}`. Review the returned server values and obtain fresh confirmation before submitting another change. Missing or deleted resources keep their existing 404 behavior. The existing role checks apply before the version check.
+
+Brand and Category use their persisted entity versions. Customer combines its profile version with the linked account version so a profile edit or account write can invalidate the original snapshot. Recording a successful sign-in does not change that snapshot. Customer status sort uses the linked User status and continues to accept the existing `sort=status,asc` or `sort=status,desc` query.
+
 ## 4.b Carrier
 
 Carrier catalog and per-store carrier configuration used by shipment creation.
@@ -846,6 +862,69 @@ Order detail may include the optional checkout delivery estimate captured at ord
 - Response:
   - `ApiResponse<PagedResponse<InventoryListItemResponse>>`
 
+### POST `/api/v1/admin/inventories/export`
+
+Downloads the physical count workbook. Send JSON and request the response as a binary blob. Export requires effective `inventory.export` for `ADMIN` or `SUPER_ADMIN`. STAFF receives 403. A warehouse filter does not grant access.
+
+| Mode | Body | Rows |
+| --- | --- | --- |
+| `TEMPLATE` | `{"mode":"TEMPLATE"}` | Empty workbook with instructions and column headers |
+| `ALL` | `{"mode":"ALL"}` | All visible stock records |
+| `FILTERED` | `{"mode":"FILTERED","filter":{"warehouseId":"<warehouse UUID>","lowStock":true}}` | Every matching stock record, using the list filters above, including matches beyond the current page |
+| `SELECTED` | `{"mode":"SELECTED","inventoryIds":["<inventory UUID>"]}` | Exactly the distinct inventory row IDs from `InventoryListItemResponse.id` |
+
+`filter` and `inventoryIds` are mutually exclusive and only accepted for the indicated modes. The list endpoint still accepts its existing paging and sort parameters. Export has no paging input and orders by inventory ID ascending. A missing, deleted or otherwise invisible selected row fails the entire download. Roles, IDs, and visibility are checked at the server. An empty filter result returns a workbook with headers and zero rows.
+
+HTTP 200 returns `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet` with `Cache-Control: no-store`. The following response headers are exposed to allowed browser origins:
+
+- `Content-Disposition` supplies the filename `inventory-count-<count_batch_code>.xlsx`.
+- `X-Inventory-Row-Count` is the number of data rows.
+- `X-Inventory-Warehouse-Count` is the number of distinct warehouse IDs in those rows. Each warehouse code/name is in the sheet.
+
+| HTTP | Error |
+| --- | --- |
+| 400 | `BAD_REQUEST` for malformed JSON, UUID or mode |
+| 401 / 403 | Authentication missing or actor lacks export access |
+| 404 | `INVENTORY_NOT_FOUND` when any selected row is unavailable |
+| 422 | `VALIDATION_ERROR` for incompatible or missing mode inputs, unknown variant status, or more than 10,000 supplied IDs |
+| 422 | `INVENTORY_EXPORT_LIMIT_EXCEEDED` when the result exceeds 10,000 rows. Narrow the filter or select a smaller set. No partial workbook is returned. |
+
+#### Workbook v1 contract for BE #118 and AW #67
+
+- Sheet `Instructions`: cell A1 is `template_version` and B1 is text `1`. A2 is `count_batch_code` and B2 is a server-generated text UUID unique to each download. Keep this code when editing or retrying the same workbook. A3 is `exported_at_utc` and B3 is an ISO-8601 UTC timestamp for workbook generation. The download does not create an import batch in the database.
+- Sheet `Inventory`, row 1 exact headers: `warehouse_code`, `warehouse_name`, `sku`, `inventory_id`, `variant_id`, `warehouse_id`, `on_hand`, `reserved`, `available`, `stock_version`, `counted_on_hand`, `reason`. Data starts at row 2. Codes, names, SKU, UUIDs and the decimal stock version are text cells to preserve zeros and precision. On-hand, reserved and available are numeric snapshots, with available computed as on-hand minus reserved.
+- The operator fills `counted_on_hand` (absolute non-negative integer) and `reason` (text). Both start blank. A blank count is unfilled, while numeric `0` is a completed count of zero. The workbook does not prescribe import validation or reason requirements.
+- For #118, resolve each row by warehouse code and SKU and cross-check its three IDs. `stock_version` comes from the inventory row at export. Use current database authorization, balances and versions in preview and confirmation. The worksheet snapshot is informational and can be edited by the file holder.
+- Above the synchronous limit, a background export job would require a separate contract for queuing, result storage and download authorization.
+
+#### Synchronous limit measurement
+
+On 2026-12-03 in Codex Cloud (Temurin 17, MariaDB 11.4, Redis 7.2, 4 CPU quota), the HTTP integration fixture exported 5,000 variants across two warehouses, 10,000 rows total. Three complete downloads took 4,375 ms, 3,777 ms and 2,411 ms, with files of 525,068, 525,064 and 525,067 bytes. Each export used one data query and zero lazy entity fetches. At 10,001 matched rows, the API returned the limit error before generating a file.
+
+The synchronous endpoint holds a bounded row projection, writes the sheet with a 100-row SXSSF window and buffers the compressed response before returning it. Keep the current limit at 10,000 rows based on this fixture. Larger exports are candidates for a background job. This test measures single downloads on synthetic data in the dev/test environment.
+
+Reproduce with `bash ./mvnw -Dapi.version=1.44 -Dtest=InventoryExportIntegrationTest test` on a clean test environment with Docker.
+
+### Physical count import
+
+Routes are under `/api/v1/admin/inventories/count-imports`. The batch ID is the workbook v1 `count_batch_code`. The active `ADMIN` or `SUPER_ADMIN` who first uploads the code owns its job and files. Requests from other admins return 404. `STAFF` returns 403. Count imports require effective `inventory.write`. Authorization reads the current account and roles as well as the bearer token. A deleted warehouse is outside the allowed scope.
+
+| Route | Request and response |
+| --- | --- |
+| `POST /count-imports` | Multipart field `file`. Returns 202 with a `QUEUED` job, or 200 with the existing job for an identical upload already processed. XLSX only. Limits are 10 MiB uploaded, 64 MiB expanded and 10,000 data rows. Invalid archive, workbook version, header, or an empty sheet returns 422. |
+| `GET /count-imports/{batchId}` | Returns the job for polling and page reload. Includes `batchId`, `previewToken`, `status` and, after validation, `summary`. |
+| `GET /count-imports/{batchId}/rows?page=0&size=50` | Returns a paged preview. Size is 1–200. Each line includes `source` with the Excel row number and parsed inputs, server `before` and proposed `after` balances, `delta`, and `errors[]` with `column` and `code`. |
+| `POST /count-imports/{batchId}/commit` | JSON `{"previewToken":"<UUID>"}`. Commits a `READY` job and returns 200 with `COMMITTED`. A committed replay with the same token returns the same job. |
+| `GET /count-imports/{batchId}/result` | Returns an XLSX attachment with the batch status and balances, or the per-row and per-column error details. `Content-Disposition` supplies the filename. |
+
+Uploads stage parsed rows in MariaDB. The background worker validates them against a committed stock snapshot. It clears staging after validation and stores the preview and summary. While queued, rows, commit and result return 409. The final preview state is `READY` or `INVALID`. A job whose owner loses access before background validation can move to `FAILED` and be uploaded again after access is restored.
+
+The API resolves the exact warehouse code and SKU, including leading zeros, then cross-checks the three IDs. Duplicate warehouse/SKU rows are all flagged. It validates the exported stock version against the current version. A missing count is an error. Numeric zero is valid. Counts must be non-negative numeric integers that fit a signed 32-bit value. The reason is text up to 500 characters and is required when the count changes stock. Excel formulas in inputs are rejected. The uploaded balance snapshots are informational and the API calculates preview and delta from database values. The summary counts increases, decreases, unchanged rows and rows with errors. Balance totals cover valid rows.
+
+Confirmation rechecks active admin access, warehouse scope, pair identity, inventory version and reserved balances while holding ordered inventory row locks. The server treats the count as absolute on-hand stock, keeps reserved constant and skips unchanged rows. A stale pair transitions the entire batch to `CONFLICT` and returns HTTP 409 `CONCURRENT_MODIFICATION` with the job in `data`. Repeating that confirmation returns the same conflict. Download the report and use a fresh export to review current stock. When correcting other errors, the owner can re-upload edited bytes for the same uncommitted batch once the preview finishes. This produces a new token. Confirming an obsolete token returns 409. A committed batch rejects edited bytes.
+
+Each changed row writes an `ADJUST` movement with signed delta, `referenceType=INVENTORY_COUNT`, the batch ID in `referenceId`, optional `sourceRow` on movement reads, the current actor and the uploaded reason. The batch status, stock rows and movements commit in one transaction. If a database write fails, the prior ready preview remains available for retry. Existing movement producers leave `sourceRow` unset.
+
 ### GET `/api/v1/admin/inventories/variant/{variantId}`
 
 - Access: `STAFF`, `ADMIN`, `SUPER_ADMIN`
@@ -912,6 +991,18 @@ HTTP 200 returns `ApiResponse<StockMovementResponse>` with the before and after 
 | 422 | `VALIDATION_ERROR` for invalid quantity, unsupported movement type, resulting on-hand overflow, or DTO validation failure. `INVENTORY_NOT_ENOUGH` if the resulting on-hand stock would fall below reserved stock |
 
 The inventory reads expose a per-pair `version`. Compare that value for the same variant and warehouse to detect committed stock changes between reads. Adjustments, holds, releases, order fulfillment and returns all advance the version when they change stock. The inventory update and its movement commit together.
+
+### GET `/api/v1/admin/inventories/reservations`
+
+- `ADMIN` and `SUPER_ADMIN` need effective GLOBAL `inventory.reservations`. For them, `warehouseId` is an optional filter and historical rows with a null warehouse can be returned.
+- `STAFF` can read reservations in active assigned warehouses with effective `inventory.reservations`. Omit `warehouseId` to query all eligible warehouses. With a filter, an out-of-scope, missing or inactive warehouse returns 403. Having no eligible warehouse also returns 403. A malformed UUID returns 400. Historical rows with a null warehouse are outside STAFF scope.
+- SELECT and COUNT use the same warehouse predicate and database snapshot. A valid, authorized filter with no matching reservations returns 200 with empty `items` and the matching pagination metadata.
+- `GET /api/v1/admin/permissions/me/reservation-warehouses` returns `data.global` and `data.warehouseIds`. The active warehouse IDs populate the Reservations filter. The same global or scoped permission is required. After a 403, clear the currently displayed Reservations results. Stock writes continue to require `inventory.write`.
+- Filters (all optional and combined with AND): `orderId`, `warehouseId`, `variantId` (UUIDs), and `status`.
+- Status values: `ACTIVE` corresponds to the stored `PENDING` state. `RELEASED`, `EXPIRED`, and `CANCELLED` keep their stored meanings. Fulfillment and release both write `RELEASED`, so `FULFILLED` is unsupported and returns 400.
+- Pagination: zero-based `page`, default `size=20`. Sort by `createdAt` or `id`, default `createdAt,desc` with `id,desc` as a tie-breaker.
+- Response: `ApiResponse<PagedResponse<AdminReservationResponse>>` with `id`, `orderId`, `orderCode`, `variantId`, `variantSku`, `variantName`, `warehouseId`, `warehouseName`, `quantity`, `status`, `expiresAt`, and `createdAt`.
+- The list contains `ORDER` references. Unmatched manual references have a null `orderId`. Older records may have a null warehouse. `expiresAt` is null for durable holds. Empty or out-of-range pages with a supported offset return 200 with an empty `items` array and pagination metadata. Offsets above 2147483647 (page × effective page size) return 400 `BAD_REQUEST`.
 
 ### POST `/api/v1/admin/inventories/reserve`
 
@@ -1654,6 +1745,7 @@ endpoints all reject CUSTOMER-only accounts:
   - `status`: `UserStatus`
   - `roles`: replace assigned roles. Must be non-empty when provided. `CUSTOMER` is rejected.
   - `reason`: required when the request changes the role set or status
+  - `permissionVersion`: optional version from the role preview. A stale version returns `409 CONCURRENT_MODIFICATION`.
   - **Not updatable** here: `email`, `password`. Update these via dedicated flows.
 - `UserResponse`
   - `id`, `email`, `firstName`, `lastName`, `phoneNumber`
@@ -1703,8 +1795,9 @@ the account and the access token.
 ### Soft-delete behaviour
 
 - `DELETE` performs a soft delete and sets status to `INACTIVE`.
-- Deleted users cannot log in or refresh their session. Staff write operations also
-  validate the caller's current account state when an existing access token is presented.
+- Deleted users cannot log in or refresh their session. Each authenticated request checks
+  the current account state and assigned roles. Locked or deleted callers receive
+  `401 UNAUTHORIZED` on protected routes.
 
 ### Error codes
 
@@ -1984,6 +2077,8 @@ the account and the access token.
 
 This file only documents the current admin-prefixed review API.
 
+The [review image contract](review-media-contract.md) documents the attachment fields and delivery rules under BE #116.
+
 Excluded from this file:
 
 - `GET /api/v1/reviews/pending`
@@ -2044,7 +2139,9 @@ Those legacy moderation endpoints exist in code but are not under `/api/v1/admin
 ### PATCH `/api/v1/admin/reviews/{id}/status`
 
 - Access: `STAFF`, `ADMIN`, `SUPER_ADMIN`
-- Description: approve or reject review
+- Description: approve or reject a pending review
+- Conflict: concurrent moderation can commit only one decision. A later attempt
+  returns `409 REVIEW_ALREADY_MODERATED` and can reload the saved result.
 - Request body:
   - `UpdateReviewStatusRequest`
 - Response:
@@ -2217,6 +2314,38 @@ is intentionally outside the surface of this module.
 - Response:
   - `ApiResponse<AdminCustomerResponse>`
 
+### GET `/api/v1/admin/customers/{customerId}/addresses`
+
+- Access: `STAFF`, `ADMIN`, `SUPER_ADMIN`. The response carries `Cache-Control: no-store`.
+- `customerId` is the Customer profile ID. Missing and soft-deleted profiles return `404 CUSTOMER_NOT_FOUND`.
+- Response: `ApiResponse<List<AddressResponse>>`. Entries are current saved addresses, default first and then newest. Deleted addresses are omitted. A profile with no saved addresses returns `data: []`.
+- The [AddressResponse fields](customer-api-contract.md#4-addresses) match the customer address book. For the address captured at checkout, use `receiverName`, `receiverPhone` and the `shipping*` fields in `GET /api/v1/admin/orders/{id}`. Editing or deleting a saved address leaves those order fields intact.
+
+### GET `/api/v1/admin/customers/{customerId}/summary`
+
+- Access: `STAFF`, `ADMIN`, `SUPER_ADMIN`. The response carries `Cache-Control: no-store`.
+- `customerId` is the Customer profile ID. Missing and soft-deleted profiles return `404 CUSTOMER_NOT_FOUND`.
+- Response: `ApiResponse<CustomerPurchaseSummary>` with the fields below. This endpoint always reads across the customer's lifetime, regardless of admin order filters or pagination.
+
+| Field | Meaning |
+| --- | --- |
+| `customerId`, `period` | Profile ID and lifetime reporting window. `period.type` is `LIFETIME`. `period.asOf` is an ISO date-time with offset. `period.timeZone` identifies the backend timezone used to interpret stored timestamps. |
+| `ordersCreated` | Original orders, including unpaid and cancelled orders. The current exchange workflow creates zero-price replacements. Those replacements are excluded. |
+| `successfulPurchases`, `lastPurchaseAt` | Completed original orders with confirmed full collection and positive value after settled refunds. The latest eligible order's creation time is returned as an ISO date-time with offset. If there are no eligible orders, the field is null. |
+| `netCollected` | Confirmed collections less settled refunds. Includes shipping, surcharges and VAT when included in the amount collected or refunded. Cancelled orders contribute cash still held and are also flagged for reconciliation. |
+| `currency` | `VND` for all monetary fields. PayPal collections contribute their validated VND accounting amount using the stored conversion. Provider-currency amounts never enter the sum. Transactions without verifiable accounting or collection evidence are flagged. |
+| `reconciliation.status` | `PENDING` when any of the items below require reconciliation. Otherwise, `CLEAR`. |
+| `reconciliation.ordersAwaitingCodCollection`, `codAwaitingCollectionAmount` | Count and order amount for delivered or completed COD orders awaiting successful `COD_COLLECTION` evidence. |
+| `reconciliation.pendingRefundAmount` | Requested or processing refunds on confirmed payments. These amounts reduce net collected only after settlement. |
+| `reconciliation.cancelledUnrefundedAmount` | Confirmed cash still held on cancelled orders after settled refunds. It is already included in `netCollected` and can overlap `pendingRefundAmount`. |
+| `reconciliation.unverifiedOrderCount` | Orders with missing or inconsistent payment or refund evidence, such as historical COD marked paid without collection evidence or PayPal without a verifiable conversion. This count can overlap the COD count. |
+
+Totals are zero for a profile without orders. The read groups refunds by payment and uses collection evidence by existence, so multiple audit events and equal-valued refunds do not duplicate a payment. A payment with a completed refund missing its settlement timestamp or with refunds above its collected amount is flagged and held out of net collected. Loyalty #85 uses a separate merchandise-only basis for points.
+
+### GET `/api/v1/admin/customers/analytics/*`
+
+The read-only Customer care API provides `segments`, `repeat-purchases`, and `offer-usage`. It requires effective `customer.read` permission and returns `Cache-Control: no-store`. See the [analytics contract and fixture](customer-care-analytics.md) and [OpenAPI](customer-care-openapi.yaml).
+
 ### PATCH `/api/v1/admin/customers/{id}`
 
 - Access: `ADMIN`, `SUPER_ADMIN`
@@ -2283,3 +2412,7 @@ A badge uses `{ code, label, active, priority, version? }`. Codes must be unique
 ## VAT configuration and order tax estimates (#87)
 
 See [VAT configuration and snapshot contract](checkout-order-operations.md#vat-configuration-and-snapshots) for tax category, revision, assignment, permissions and order estimate routes.
+
+## Loyalty Redemption
+
+Xem [hợp đồng đổi quà và lịch sử điểm](loyalty-redemption-api.md) và [OpenAPI](loyalty-redemption-openapi.yaml).

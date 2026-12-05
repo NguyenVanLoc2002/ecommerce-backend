@@ -49,6 +49,10 @@ public class User extends SoftDeleteEntity {
     @Column(name = "status", length = 50, nullable = false)
     private UserStatus status = UserStatus.ACTIVE;
 
+    @Version
+    @Column(name = "version", nullable = false)
+    private Long version;
+
     @Column(name = "email_verified_at")
     private LocalDateTime emailVerifiedAt;
 

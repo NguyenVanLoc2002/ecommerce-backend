@@ -7,20 +7,24 @@ import com.locnguyen.ecommerce.domains.address.dto.AddressResponse;
 import com.locnguyen.ecommerce.domains.address.dto.CreateAddressRequest;
 import com.locnguyen.ecommerce.domains.address.dto.UpdateAddressRequest;
 import com.locnguyen.ecommerce.domains.address.entity.Address;
+import com.locnguyen.ecommerce.domains.address.enums.AddressType;
 import com.locnguyen.ecommerce.domains.address.mapper.AddressMapper;
 import com.locnguyen.ecommerce.domains.address.repository.AddressRepository;
 import com.locnguyen.ecommerce.domains.addresscatalog.model.AddressCatalogModels.AddressUnits;
 import com.locnguyen.ecommerce.domains.addresscatalog.service.AddressCatalog;
 import com.locnguyen.ecommerce.domains.address.service.AddressService;
 import com.locnguyen.ecommerce.domains.customer.entity.Customer;
+import com.locnguyen.ecommerce.domains.customer.service.CustomerProfileLookup;
 import com.locnguyen.ecommerce.domains.user.service.UserService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Sort;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 @Slf4j
@@ -32,13 +36,26 @@ public class AddressServiceImpl implements AddressService {
     private final AddressCatalog addressCatalog;
     private final AddressMapper addressMapper;
     private final UserService userService;
+    private final CustomerProfileLookup customerProfileLookup;
 
     @Override
     @Transactional(readOnly = true)
     public List<AddressResponse> getMyAddresses() {
         Customer customer = userService.getCurrentCustomer();
+        return findCurrentAddresses(customer.getId());
+    }
+
+    @Override
+    @PreAuthorize("hasAuthority('permission:customer.address.read')")
+    @Transactional(readOnly = true)
+    public List<AddressResponse> getCustomerAddresses(UUID customerId) {
+        customerProfileLookup.requireExistingProfile(customerId);
+        return findCurrentAddresses(customerId);
+    }
+
+    private List<AddressResponse> findCurrentAddresses(UUID customerId) {
         List<Address> addresses = addressRepository.findByCustomerIdAndDeletedFalse(
-                customer.getId(),
+                customerId,
                 Sort.by(Sort.Order.desc("defaultAddress"), Sort.Order.desc("createdAt"))
         );
         return addresses.stream().map(addressMapper::toResponse).toList();
@@ -136,6 +153,14 @@ public class AddressServiceImpl implements AddressService {
         address.setCity(units.provinceName());
         address.setWard(units.wardName());
         address.setDistrict(null);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<AddressResponse> findShippingAddress(UUID customerId, UUID addressId) {
+        return addressRepository.findByIdAndCustomerIdAndDeletedFalse(addressId, customerId)
+                .filter(address -> address.getAddressType() != AddressType.BILLING)
+                .map(addressMapper::toResponse);
     }
 
     private Address findOwnedAddress(UUID addressId) {

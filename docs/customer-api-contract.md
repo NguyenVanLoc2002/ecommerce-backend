@@ -878,6 +878,8 @@ An exchange replacement can appear in the order history with paymentMethod EXCHA
 
 ## 12. Reviews
 
+The [review image contract](review-media-contract.md) documents upload, `mediaAssetIds`, attachment metadata and read permissions under BE #116.
+
 ### DTOs
 
 - `CreateReviewRequest`
@@ -941,13 +943,14 @@ An exchange replacement can appear in the order history with paymentMethod EXCHA
 
 ### GET `/api/v1/reviews/product/{productId}`
 
-- Access: public
-- Description: list approved reviews for one product
+- Access: authenticated
+- Description: list approved, non-deleted reviews for one product
 - Filters:
   - practical filters: `minRating`, `maxRating`
   - the service overrides:
     - `productId` from the path
     - `status=APPROVED`
+    - `isDeleted=false`, `includeDeleted=false`
 - Pagination:
   - `page`, `size`, `sort`
   - controller default: `size=20`
@@ -1029,3 +1032,7 @@ See [Cart shipping and VAT presentation](cart-free-shipping-and-vat.md) for opti
 See [Shipping policy API](shipping-policy.md#api) for versioned publication, live visibility and permissions.
 
 See also [Vietnam province/ward lookup](address-catalog.md) for the independent reference-data APIs.
+
+## Loyalty Redemption
+
+Xem [hợp đồng đổi quà và lịch sử điểm](loyalty-redemption-api.md) và [OpenAPI](loyalty-redemption-openapi.yaml).

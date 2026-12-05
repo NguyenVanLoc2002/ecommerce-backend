@@ -25,22 +25,31 @@ import java.util.UUID;
 @RequestMapping(AppConstants.API_V1 + "/admin/brands")
 @RequiredArgsConstructor
 @SecurityRequirement(name = "bearerAuth")
-@PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN', 'STAFF')")
+@PreAuthorize("denyAll()")
 public class AdminBrandController {
 
     private final BrandService brandService;
 
     @Operation(summary = "List all brands with filter and pagination")
     @GetMapping
+    @PreAuthorize("hasAuthority('permission:brand.read')")
     public ApiResponse<PagedResponse<BrandResponse>> getBrands(
             @ModelAttribute BrandFilter filter,
             @PageableDefault(size = AppConstants.DEFAULT_PAGE_SIZE, sort = "sortOrder") Pageable pageable) {
         return ApiResponse.success(brandService.getBrands(filter, pageable));
     }
 
+    @Operation(summary = "Get the current admin brand by ID")
+    @GetMapping("/{id}")
+    @PreAuthorize("hasAuthority('permission:brand.read')")
+    public ApiResponse<BrandResponse> getBrand(@PathVariable UUID id) {
+        return ApiResponse.success(brandService.getAdminBrandById(id));
+    }
+
     @Operation(summary = "Create brand")
     @ResponseStatus(HttpStatus.CREATED)
     @PostMapping
+    @PreAuthorize("hasAuthority('permission:brand.write')")
     public ApiResponse<BrandResponse> createBrand(
             @Valid @RequestBody CreateBrandRequest request) {
         return ApiResponse.created(brandService.createBrand(request));
@@ -48,6 +57,7 @@ public class AdminBrandController {
 
     @Operation(summary = "Update brand")
     @PatchMapping("/{id}")
+    @PreAuthorize("hasAuthority('permission:brand.write')")
     public ApiResponse<BrandResponse> updateBrand(
             @PathVariable UUID id,
             @Valid @RequestBody UpdateBrandRequest request) {
@@ -56,6 +66,7 @@ public class AdminBrandController {
 
     @Operation(summary = "Delete brand (soft)")
     @DeleteMapping("/{id}")
+    @PreAuthorize("hasAuthority('permission:brand.write')")
     public ApiResponse<Void> deleteBrand(@PathVariable UUID id) {
         brandService.deleteBrand(id);
         return ApiResponse.noContent();

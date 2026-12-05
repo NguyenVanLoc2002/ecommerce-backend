@@ -33,6 +33,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
@@ -57,6 +58,23 @@ public class InventoryServiceImpl implements InventoryService {
                 pageable
         );
         return PagedResponse.of(page.map(inventoryMapper::toListItemResponse));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Page<OrderHoldListItem> findOrderHolds(
+            String orderCode, UUID warehouseId, UUID variantId, ReservationStatus status, Pageable pageable) {
+        return reservationRepository.findOrderHolds(orderCode, warehouseId, variantId, status, pageable);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Page<OrderHoldListItem> findScopedOrderHolds(
+            String orderCode, Set<UUID> warehouseIds, UUID variantId, ReservationStatus status, Pageable pageable) {
+        if (warehouseIds.isEmpty()) {
+            throw new AppException(ErrorCode.FORBIDDEN);
+        }
+        return reservationRepository.findScopedOrderHolds(orderCode, warehouseIds, variantId, status, pageable);
     }
 
     @Transactional(readOnly = true)
@@ -464,20 +482,8 @@ public class InventoryServiceImpl implements InventoryService {
         // Flush each stock change so the version advances even when a later change offsets it.
         inventoryRepository.flush();
 
-        StockMovement movement = new StockMovement();
-        movement.setVariant(inventory.getVariant());
-        movement.setWarehouse(inventory.getWarehouse());
-        movement.setMovementType(type);
-        movement.setQuantity(quantity);
-        movement.setReferenceType(referenceType);
-        movement.setReferenceId(referenceId);
-        movement.setNote(note);
-        movement.setBeforeOnHand(before.onHand());
-        movement.setBeforeReserved(before.reserved());
-        movement.setBeforeAvailable(before.onHand() - before.reserved());
-        movement.setAfterOnHand(inventory.getOnHand());
-        movement.setAfterReserved(inventory.getReserved());
-        movement.setAfterAvailable(inventory.getAvailable());
+        StockMovement movement = StockMovement.capture(inventory, type, quantity, before.onHand(),
+                before.reserved(), note, referenceType, referenceId);
         return stockMovementRepository.save(movement);
     }
 

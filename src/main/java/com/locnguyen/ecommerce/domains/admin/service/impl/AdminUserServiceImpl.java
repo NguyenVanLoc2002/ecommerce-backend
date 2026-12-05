@@ -9,6 +9,8 @@ import com.locnguyen.ecommerce.common.utils.SecurityUtils;
 import com.locnguyen.ecommerce.domains.admin.dto.CreateUserRequest;
 import com.locnguyen.ecommerce.domains.admin.dto.UpdateUserRequest;
 import com.locnguyen.ecommerce.domains.admin.service.AdminUserService;
+import com.locnguyen.ecommerce.domains.admin.service.StaffDelegation;
+import com.locnguyen.ecommerce.domains.admin.service.StaffPermissionManagement;
 import com.locnguyen.ecommerce.domains.auditlog.enums.AuditAction;
 import com.locnguyen.ecommerce.domains.auditlog.service.AuditLogService;
 import com.locnguyen.ecommerce.domains.auth.dto.UserResponse;
@@ -18,6 +20,9 @@ import com.locnguyen.ecommerce.domains.user.entity.Role;
 import com.locnguyen.ecommerce.domains.user.entity.User;
 import com.locnguyen.ecommerce.domains.user.enums.RoleName;
 import com.locnguyen.ecommerce.domains.user.enums.UserStatus;
+import com.locnguyen.ecommerce.domains.user.permission.service.EffectivePermissions;
+import com.locnguyen.ecommerce.domains.user.permission.service.WarehouseAssignments;
+import com.locnguyen.ecommerce.domains.user.permission.PermissionModel.Rule;
 import com.locnguyen.ecommerce.domains.user.repository.RoleRepository;
 import com.locnguyen.ecommerce.domains.user.repository.UserRepository;
 import com.locnguyen.ecommerce.domains.user.specification.UserSpecification;
@@ -33,7 +38,6 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
-import java.util.stream.Stream;
 
 @Service
 @RequiredArgsConstructor
@@ -45,6 +49,8 @@ public class AdminUserServiceImpl implements AdminUserService {
     private final UserMapper userMapper;
     private final AuditLogService auditLogService;
     private final ObjectMapper objectMapper;
+    private final EffectivePermissions permissions;
+    private final WarehouseAssignments assignments;
 
     @Override
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -53,8 +59,8 @@ public class AdminUserServiceImpl implements AdminUserService {
         requireAtLeastOneSystemRole(request.getRoles());
 
         Actor actor = lockAndLoadActor();
-        requireDelegation(actor, request.getRoles());
-        requireReason(request.getReason());
+        StaffDelegation.requireTargetRoles(actor.role(), request.getRoles());
+        StaffDelegation.requireReason(request.getReason());
 
         String email = request.getEmail().trim().toLowerCase(Locale.ROOT);
         if (userRepository.existsByEmail(email)) {
@@ -78,7 +84,7 @@ public class AdminUserServiceImpl implements AdminUserService {
 
         user = userRepository.save(user);
 
-        audit(AuditAction.USER_CREATED, actor, user, null, request.getReason());
+        audit(AuditAction.USER_CREATED, actor, user, null, request.getReason(), List.of());
 
         return userMapper.toUserResponse(user);
     }
@@ -125,12 +131,15 @@ public class AdminUserServiceImpl implements AdminUserService {
                 throw new AppException(ErrorCode.FORBIDDEN, "You cannot change your own roles or status");
             }
         } else {
-            requireDelegation(actor, existingRoles);
-            requireDelegation(actor, nextRoles);
+            StaffDelegation.requireTargetRoles(actor.role(), existingRoles);
+            StaffDelegation.requireTargetRoles(actor.role(), nextRoles);
+        }
+        if (request.getPermissionVersion() != null) {
+            StaffPermissionManagement.checkVersion(request.getPermissionVersion(), permissions.requireStaffAccount(id).version());
         }
         if (rolesChanged || statusChanged) {
             guardLastSuperAdmin(user, nextRoles, nextStatus);
-            requireReason(request.getReason());
+            StaffDelegation.requireReason(request.getReason());
         }
 
         if (request.getFirstName() != null) {
@@ -147,16 +156,23 @@ public class AdminUserServiceImpl implements AdminUserService {
             }
             user.setPhoneNumber(newPhone);
         }
+        List<Rule> revokedOverrides = List.of();
         if (rolesChanged) {
             user.setRoles(resolveRoles(nextRoles));
+            revokedOverrides = permissions.roleChanged(id, nextRoles);
+        } else if (statusChanged) {
+            permissions.accountChanged(id);
         }
         if (statusChanged) {
             user.setStatus(nextStatus);
         }
 
+        if (rolesChanged || statusChanged) {
+            assignments.accountChanged(id, nextStatus == UserStatus.ACTIVE, nextRoles, request.getReason().strip());
+        }
         user = userRepository.save(user);
         audit(AuditAction.USER_UPDATED, actor, user, before,
-                rolesChanged || statusChanged ? request.getReason() : null);
+                rolesChanged || statusChanged ? request.getReason() : null, revokedOverrides);
         return userMapper.toUserResponse(user);
     }
 
@@ -170,15 +186,17 @@ public class AdminUserServiceImpl implements AdminUserService {
         }
 
         Set<RoleName> roles = roleNames(user.getRoles());
-        requireDelegation(actor, roles);
+        StaffDelegation.requireTargetRoles(actor.role(), roles);
         guardLastSuperAdmin(user, roles, UserStatus.INACTIVE);
-        requireReason(reason);
+        StaffDelegation.requireReason(reason);
         AccountState before = accountState(user);
 
         user.setStatus(UserStatus.INACTIVE);
         user.softDelete(actor.email());
         userRepository.save(user);
-        audit(AuditAction.USER_DISABLED, actor, user, before, reason);
+        permissions.accountChanged(id);
+        assignments.accountChanged(id, false, roles, reason.strip());
+        audit(AuditAction.USER_DISABLED, actor, user, before, reason, List.of());
     }
 
     private Actor lockAndLoadActor() {
@@ -194,27 +212,8 @@ public class AdminUserServiceImpl implements AdminUserService {
         User user = userRepository.findByEmailAndDeletedFalse(username)
                 .filter(candidate -> candidate.getStatus() == UserStatus.ACTIVE)
                 .orElseThrow(() -> new AppException(ErrorCode.FORBIDDEN));
-        Set<RoleName> persistedRoles = roleNames(user.getRoles());
-        RoleName actorRole = Stream.of(RoleName.SUPER_ADMIN, RoleName.ADMIN)
-                .filter(persistedRoles::contains)
-                .filter(role -> SecurityUtils.hasRole(role.name()))
-                .findFirst()
-                .orElseThrow(() -> new AppException(ErrorCode.FORBIDDEN));
+        RoleName actorRole = StaffDelegation.explicitAdministrativeRole(roleNames(user.getRoles()));
         return new Actor(user.getId(), user.getEmail(), actorRole);
-    }
-
-    private void requireDelegation(Actor actor, Set<RoleName> roles) {
-        if (actor.role() == RoleName.ADMIN
-                && roles.stream().anyMatch(role -> role != RoleName.STAFF && role != RoleName.CUSTOMER)) {
-            throw new AppException(ErrorCode.FORBIDDEN, "Roles exceed your delegation scope");
-        }
-    }
-
-    private void requireReason(String reason) {
-        if (reason == null || reason.isBlank() || reason.strip().length() > 500) {
-            throw new AppException(ErrorCode.VALIDATION_ERROR,
-                    "A change reason between 1 and 500 characters is required");
-        }
     }
 
     private AccountState accountState(User user) {
@@ -222,10 +221,12 @@ public class AdminUserServiceImpl implements AdminUserService {
                 user.getStatus(), user.isDeleted());
     }
 
-    private void audit(AuditAction action, Actor actor, User target, AccountState before, String reason) {
+    private void audit(AuditAction action, Actor actor, User target, AccountState before, String reason,
+                       List<Rule> revokedOverrides) {
         try {
             String details = objectMapper.writeValueAsString(
-                    new AccountChange(actor.id(), before, accountState(target), reason == null ? null : reason.strip()));
+                    new AccountChange(actor.id(), before, accountState(target), reason == null ? null : reason.strip(),
+                            revokedOverrides));
             auditLogService.logInTransaction(action, "USER", target.getId().toString(), details);
         } catch (JsonProcessingException exception) {
             throw new AppException(ErrorCode.INTERNAL_SERVER_ERROR, exception);
@@ -236,7 +237,8 @@ public class AdminUserServiceImpl implements AdminUserService {
 
     private record AccountState(List<RoleName> roles, UserStatus status, boolean deleted) {}
 
-    private record AccountChange(UUID actorId, AccountState before, AccountState after, String reason) {}
+    private record AccountChange(UUID actorId, AccountState before, AccountState after, String reason,
+                                 List<Rule> revokedOverrides) {}
 
     private User findSystemUserOrThrow(UUID id) {
         User user = userRepository.findByIdAndDeletedFalse(id)

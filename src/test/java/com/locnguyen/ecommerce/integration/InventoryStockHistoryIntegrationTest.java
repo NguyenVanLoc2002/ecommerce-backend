@@ -13,6 +13,8 @@ import com.locnguyen.ecommerce.domains.product.enums.ProductStatus;
 import com.locnguyen.ecommerce.domains.product.repository.ProductRepository;
 import com.locnguyen.ecommerce.domains.productvariant.entity.ProductVariant;
 import com.locnguyen.ecommerce.domains.productvariant.repository.ProductVariantRepository;
+import com.locnguyen.ecommerce.domains.user.repository.RoleRepository;
+import com.locnguyen.ecommerce.domains.user.repository.UserRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -79,6 +81,8 @@ class InventoryStockHistoryIntegrationTest {
 
     @Autowired private TestRestTemplate http;
     @Autowired private JwtTokenProvider tokens;
+    @Autowired private UserRepository users;
+    @Autowired private RoleRepository roles;
     @Autowired private ProductRepository products;
     @Autowired private ProductVariantRepository variants;
     @Autowired private WarehouseRepository warehouses;
@@ -87,8 +91,18 @@ class InventoryStockHistoryIntegrationTest {
     @Autowired private TransactionTemplate transactions;
     @Autowired private JdbcTemplate jdbc;
 
+    private String actorEmail(String role) {
+        return switch (role) {
+            case "ADMIN" -> ACTOR;
+            default -> "inventory-qc-" + role.toLowerCase(java.util.Locale.ROOT) + "@example.test";
+        };
+    }
+
     @BeforeEach
     void configureHttpClient() {
+        for (String role : List.of("CUSTOMER", "STAFF", "ADMIN", "SUPER_ADMIN")) {
+            HttpAccountFixture.ensureAccount(users, roles, actorEmail(role), role);
+        }
         var factory = new JdkClientHttpRequestFactory();
         factory.setReadTimeout(Duration.ofSeconds(20));
         http.getRestTemplate().setRequestFactory(factory);
@@ -294,6 +308,69 @@ class InventoryStockHistoryIntegrationTest {
     }
 
     @Test
+    void reservationPagesFilterSameVariantAcrossWarehousesAndPreserveStock() {
+        StockPair first = createPair(10);
+        StockPair second = createPair(variants.findById(first.variantId()).orElseThrow(), 20);
+        reserve(first, 2, "first");
+        reserve(second, 3, "second");
+        String route = INVENTORIES + "/reservations";
+        String variant = route + "?variantId=" + first.variantId();
+        String active = variant + "&status=ACTIVE&size=1&sort=createdAt,desc";
+        JsonNode page0 = success(request(HttpMethod.GET, active, "ADMIN", null));
+        JsonNode page1 = success(request(HttpMethod.GET, active + "&page=1", "SUPER_ADMIN", null));
+        assertThat(page0.path("totalItems").asLong()).isEqualTo(2);
+        assertThat(page0.path("totalPages").asInt()).isEqualTo(2);
+        assertThat(page0.path("hasNext").asBoolean()).isTrue();
+        assertThat(page1.path("hasPrevious").asBoolean()).isTrue();
+        assertThat(List.of(page0.path("items").get(0).path("warehouseId").asText(),
+                page1.path("items").get(0).path("warehouseId").asText()))
+                .containsExactlyInAnyOrder(first.warehouseId().toString(), second.warehouseId().toString());
+
+        JsonNode beyond = success(request(HttpMethod.GET, active + "&page=2", "ADMIN", null));
+        assertThat(beyond.path("items")).isEmpty();
+        assertThat(beyond.path("totalItems").asLong()).isEqualTo(2);
+
+        String largePage = variant + "&status=ACTIVE&size=20";
+        long lastSupportedPage = Integer.MAX_VALUE / 20;
+        JsonNode largeEmpty = success(request(HttpMethod.GET, largePage + "&page=" + lastSupportedPage, "ADMIN", null));
+        assertThat(largeEmpty.path("items")).isEmpty();
+        assertThat(largeEmpty.path("totalItems").asLong()).isEqualTo(2);
+        assertError(request(HttpMethod.GET, largePage + "&page=" + (lastSupportedPage + 1), "ADMIN", null),
+                HttpStatus.BAD_REQUEST, "BAD_REQUEST");
+
+        String byWarehouse = variant + "&warehouseId=" + first.warehouseId();
+        JsonNode firstPage = success(request(HttpMethod.GET, byWarehouse + "&status=ACTIVE", "ADMIN", null));
+        assertThat(firstPage.path("totalItems").asLong()).isEqualTo(1);
+        JsonNode row = firstPage.path("items").get(0);
+        assertThat(row.path("orderCode").asText()).isEqualTo(reference(first, "first"));
+        assertThat(row.path("orderId").isNull()).isTrue();
+        assertThat(row.path("warehouseName").asText()).startsWith("Warehouse ");
+        assertThat(row.path("variantSku").asText()).startsWith("STOCK-");
+        assertThat(row.path("variantName").asText()).isEqualTo("Default");
+        assertThat(row.path("quantity").asInt()).isEqualTo(2);
+        assertThat(row.path("status").asText()).isEqualTo("ACTIVE");
+        assertThat(row.path("createdAt").asText()).isNotBlank();
+
+        assertStock(first, new Balance(10, 2), 1);
+        assertStock(second, new Balance(20, 3), 1);
+        inventoryService.releaseStock("ORDER", reference(first, "first"));
+        JsonNode released = success(request(HttpMethod.GET, variant + "&status=RELEASED", "ADMIN", null));
+        assertThat(released.path("totalItems").asLong()).isEqualTo(1);
+        assertThat(released.path("items").get(0).path("id").asText()).isEqualTo(row.path("id").asText());
+        assertThat(success(request(HttpMethod.GET, byWarehouse + "&status=ACTIVE", "ADMIN", null)).path("items"))
+                .isEmpty();
+
+        assertThat(request(HttpMethod.GET, route, null, null).getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        assertThat(request(HttpMethod.GET, route, "CUSTOMER", null).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(request(HttpMethod.GET, route, "STAFF", null).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(request(HttpMethod.GET, byWarehouse, "STAFF", null).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        for (String invalid : List.of("orderId=invalid", "status=FULFILLED", "sort=referenceId,asc")) {
+            assertError(request(HttpMethod.GET, route + "?" + invalid, "ADMIN", null),
+                    HttpStatus.BAD_REQUEST, "BAD_REQUEST");
+        }
+    }
+
+    @Test
     void failedMovementInsertRollsBackStockAndVersion() {
         StockPair pair = createPair(10);
         jdbc.execute("""
@@ -365,7 +442,7 @@ class InventoryStockHistoryIntegrationTest {
     private ResponseEntity<JsonNode> request(HttpMethod method, String path, String role, Object payload) {
         var headers = new HttpHeaders();
         if (role != null) {
-            headers.setBearerAuth(tokens.generateAccessToken(ACTOR, List.of(role)));
+            headers.setBearerAuth(tokens.generateAccessToken(actorEmail(role), List.of(role)));
         }
         return http.exchange(path, method, new HttpEntity<>(payload, headers), JsonNode.class);
     }

@@ -230,12 +230,12 @@ public class CatalogAssetServiceImpl implements CatalogAssetService {
         if (purpose == CatalogUploadPurpose.CATEGORY_IMAGE
                 || purpose == CatalogUploadPurpose.BRAND_LOGO
                 || purpose == CatalogUploadPurpose.CARRIER_LOGO) {
-            if (!SecurityUtils.hasAnyRole("STAFF", "ADMIN", "SUPER_ADMIN")) {
+            if (!SecurityUtils.hasPermission("catalog.upload.write")) {
                 throw new AppException(ErrorCode.FORBIDDEN, "You are not allowed to upload this asset purpose");
             }
             return;
         }
-        if (!SecurityUtils.hasAnyRole("ADMIN", "SUPER_ADMIN")) {
+        if (!SecurityUtils.hasPermission("catalog.upload.product")) {
             throw new AppException(ErrorCode.FORBIDDEN, "You are not allowed to upload this asset purpose");
         }
     }

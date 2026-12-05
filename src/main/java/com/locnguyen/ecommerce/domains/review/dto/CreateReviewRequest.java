@@ -5,11 +5,14 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 
+import java.util.List;
 import java.util.UUID;
 @Getter
 @Setter
 @NoArgsConstructor
 public class CreateReviewRequest {
+
+    public static final int MAX_MEDIA_ASSETS = 8;
 
     @NotNull(message = "Order item ID is required")
     private UUID orderItemId;
@@ -21,4 +24,7 @@ public class CreateReviewRequest {
 
     @Size(max = 2000, message = "Comment must not exceed 2000 characters")
     private String comment;
+
+    @Size(max = MAX_MEDIA_ASSETS, message = "Too many review images")
+    private List<@NotNull UUID> mediaAssetIds;
 }
