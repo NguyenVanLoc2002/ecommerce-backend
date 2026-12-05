@@ -1486,6 +1486,235 @@ class MockPaymentCommerceLifecycleIntegrationTest {
         assertThat(adminHttp(staff, "GET", path, null, 404).path("code").asText()).isEqualTo("CUSTOMER_NOT_FOUND");
     }
 
+    @Test
+    void customerAnalyticsSegmentsUseVietnamDatesReconciledOrdersAndDatabaseFilters() throws Exception {
+        LocalDate today = LocalDate.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh"));
+        var newCustomer = analyticsMember(3000);
+        var active = analyticsMember(3001);
+        var frequent = analyticsMember(3002);
+        var atRisk = analyticsMember(3003);
+        var atRiskBoundary = analyticsMember(3004);
+        var dormant = analyticsMember(3005);
+        var awaitingCod = analyticsMember(3006);
+        var gold = analyticsMember(2999);
+        var deleted = analyticsMember(3007);
+        var removedAccount = analyticsMember(3008);
+
+        analyticsPurchase(newCustomer, "120000", analyticsDay(today.minusDays(30)), PaymentRecordStatus.PAID);
+        analyticsPurchase(active, "120000", analyticsDay(today.minusDays(90)), PaymentRecordStatus.PAID);
+        analyticsPurchase(atRisk, "120000", analyticsDay(today.minusDays(91)), PaymentRecordStatus.PAID);
+        analyticsPurchase(atRiskBoundary, "120000", analyticsDay(today.minusDays(180)), PaymentRecordStatus.PAID);
+        analyticsPurchase(dormant, "120000", analyticsDay(today.minusDays(181)), PaymentRecordStatus.PAID);
+        analyticsPurchase(gold, "9000000", analyticsDay(today.minusDays(30)), PaymentRecordStatus.PAID);
+
+        analyticsPurchase(frequent, "1000000", analyticsDay(today.minusDays(3)), PaymentRecordStatus.PAID);
+        analyticsPurchase(frequent, "1000000", analyticsDay(today.minusDays(2)), PaymentRecordStatus.PAID);
+        var partial = analyticsPurchase(frequent, "1200000", analyticsDay(today.minusDays(1)),
+                PaymentRecordStatus.PARTIALLY_REFUNDED);
+        recordSummaryRefund(partial, RefundStatus.COMPLETED, "200000");
+        var pending = recordSummaryRefund(partial, RefundStatus.PENDING, "100000");
+        var fullyRefunded = analyticsPurchase(frequent, "60000", analyticsDay(today.minusDays(1)), PaymentRecordStatus.REFUNDED);
+        recordSummaryRefund(fullyRefunded, RefundStatus.COMPLETED, "60000");
+        summaryOrder(frequent, "500000", PaymentMethod.COD, OrderStatus.CANCELLED);
+        var replacement = summaryOrder(frequent, "0", PaymentMethod.EXCHANGE, OrderStatus.COMPLETED);
+        jdbc.sql("UPDATE orders SET replacement_for_order_id = ? WHERE id = ?")
+                .params(partial.getOrder().getId().toString(), replacement.getId().toString()).update();
+
+        var cod = summaryOrder(awaitingCod, "80000", PaymentMethod.COD, OrderStatus.COMPLETED);
+        summaryPayment(cod, PaymentRecordStatus.PAID, null, null, null);
+        adminHttp(staffToken("ADMIN"), "DELETE", "/customers/" + deleted.customer().getId(), null, 200);
+        jdbc.sql("UPDATE users SET is_deleted = TRUE WHERE id = ?")
+                .param(removedAccount.customer().getUser().getId().toString()).update();
+
+        String path = "/customers/analytics/segments";
+        var staff = staffToken("STAFF");
+        var response = HttpClient.newHttpClient().send(adminRequest(staff, "GET", path + "?tier=DIAMOND", null),
+                HttpResponse.BodyHandlers.ofString());
+        assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+        assertThat(response.headers().firstValue("Cache-Control")).contains("no-store");
+        var result = objectMapper.readTree(response.body()).path("data");
+        assertThat(result.at("/metadata/timeZone").asText()).isEqualTo("Asia/Ho_Chi_Minh");
+        assertThat(result.at("/metadata/policyVersion").asText()).isEqualTo("v1");
+        var customers = result.at("/customers/items");
+        assertThat(customers).hasSize(7);
+        assertSegment(customers, newCustomer, "NEW_CUSTOMER", 30);
+        assertSegment(customers, active, "ACTIVE", 90);
+        assertSegment(customers, atRisk, "AT_RISK", 91);
+        assertSegment(customers, atRiskBoundary, "AT_RISK", 180);
+        assertSegment(customers, dormant, "DORMANT", 181);
+        var frequentRow = assertSegment(customers, frequent, "FREQUENT", 1);
+        assertThat(frequentRow.path("reason").asText()).isEqualTo("FREQUENCY_AND_RECENCY_MET");
+        assertThat(frequentRow.path("labels")).extracting(JsonNode::asText).containsExactly("HIGH_VALUE");
+        assertThat(frequentRow.path("successfulPurchasesInWindow").asLong()).isEqualTo(3);
+        assertThat(frequentRow.path("netCollectedInWindow").decimalValue()).isEqualByComparingTo("3000000");
+        assertThat(frequentRow.path("dataStatus").asText()).isEqualTo("PENDING_RECONCILIATION");
+        assertThat(frequentRow.has("email")).isFalse();
+        assertThat(frequentRow.has("phoneNumber")).isFalse();
+        var unmatched = analyticsCustomer(customers, awaitingCod);
+        assertThat(unmatched.path("segment").asText()).isEqualTo("NO_PURCHASE");
+        assertThat(unmatched.path("lastPurchaseAt").isNull()).isTrue();
+        assertThat(unmatched.path("netCollectedLifetime").decimalValue()).isZero();
+        assertThat(unmatched.path("dataStatus").asText()).isEqualTo("PENDING_RECONCILIATION");
+
+        String filter = "?tier=DIAMOND&sortBy=LAST_PURCHASE_AT&size=1";
+        var firstPage = adminHttp(staff, "GET", path + filter, null, 200).at("/data/customers");
+        assertThat(firstPage.at("/items/0/customerId").asText()).isEqualTo(frequent.customer().getId().toString());
+        assertThat(firstPage.path("totalItems").asLong()).isEqualTo(7);
+        var nextPage = adminHttp(staff, "GET", path + filter + "&page=1", null, 200).at("/data/customers");
+        assertThat(nextPage.at("/items/0/customerId").asText()).isEqualTo(newCustomer.customer().getId().toString());
+        var pastEnd = adminHttp(staff, "GET", path + filter + "&page=100", null, 200).at("/data/customers");
+        assertThat(pastEnd.path("items")).isEmpty();
+        assertThat(pastEnd.path("totalItems").asLong()).isEqualTo(7);
+        var filtered = adminHttp(staff, "GET", path + "?tier=DIAMOND&segment=FREQUENT&highValue=true"
+                + "&minSuccessfulPurchases=3&maxSuccessfulPurchases=3&minNetCollected=3000000"
+                + "&lastPurchaseFrom=" + today.minusDays(1) + "&lastPurchaseTo=" + today, null, 200).at("/data/customers");
+        assertThat(filtered.path("totalItems").asLong()).isEqualTo(1);
+        assertThat(filtered.at("/items/0/customerId").asText()).isEqualTo(frequent.customer().getId().toString());
+
+        paymentRefundService.completeRefund(pending.getRefundCode(), UUID.randomUUID().toString());
+        var updated = adminHttp(staff, "GET", path + "?tier=DIAMOND&segment=FREQUENT", null, 200)
+                .at("/data/customers/items/0");
+        assertThat(updated.path("netCollectedInWindow").decimalValue()).isEqualByComparingTo("2900000");
+        assertThat(updated.path("labels")).isEmpty();
+        assertThat(updated.path("dataStatus").asText()).isEqualTo("COMPLETE");
+    }
+
+    @Test
+    void customerAnalyticsCohortsExcludeObservationEndAndRecomputeAfterSettlement() throws Exception {
+        String path = "/customers/analytics/repeat-purchases";
+        String staff = staffToken("STAFF");
+        LocalDate today = LocalDate.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh"));
+        LocalDate initialDay = today.minusDays(135);
+        LocalDateTime first = analyticsDay(initialDay);
+        var repeated = createFixture();
+        var boundary = createFixture();
+        var atEnd = createFixture();
+        var observing = createFixture();
+        var refunded = createFixture();
+
+        analyticsPurchase(repeated, "100000", first, PaymentRecordStatus.PAID);
+        analyticsPurchase(repeated, "200000", first, PaymentRecordStatus.PAID);
+        analyticsPurchase(repeated, "300000", first.plusDays(10), PaymentRecordStatus.PAID);
+        analyticsPurchase(boundary, "100000", first, PaymentRecordStatus.PAID);
+        analyticsPurchase(boundary, "200000", first.plusDays(90), PaymentRecordStatus.PAID);
+        analyticsPurchase(atEnd, "100000", first.plusDays(1), PaymentRecordStatus.PAID);
+        analyticsPurchase(observing, "100000", analyticsDay(today.minusDays(20)), PaymentRecordStatus.PAID);
+
+        var original = analyticsPurchase(refunded, "100000", first, PaymentRecordStatus.PAID);
+        var refund = recordSummaryRefund(original, RefundStatus.PENDING, "100000");
+        analyticsPurchase(refunded, "200000", first.plusDays(5), PaymentRecordStatus.PAID);
+
+        String report = path + "?period=CUSTOM&from=" + initialDay + "&to=" + initialDay.plusDays(1);
+        var initial = adminHttp(staff, "GET", report, null, 200).path("data");
+        assertThat(initial.at("/total/numerator").asLong()).isEqualTo(2);
+        assertThat(initial.at("/total/denominator").asLong()).isEqualTo(3);
+        assertThat(initial.at("/total/ratePercent").decimalValue()).isEqualByComparingTo("66.67");
+        assertThat(initial.at("/total/observing").asLong()).isZero();
+        assertThat(initial.at("/total/dataStatus").asText()).isEqualTo("PENDING_RECONCILIATION");
+        assertThat(initial.at("/cohorts/0/month").asText()).isEqualTo(java.time.YearMonth.from(initialDay).toString());
+
+        paymentRefundService.completeRefund(refund.getRefundCode(), UUID.randomUUID().toString());
+        var updated = adminHttp(staff, "GET", report, null, 200).at("/data/total");
+        assertThat(updated.path("numerator").asLong()).isEqualTo(1);
+        assertThat(updated.path("denominator").asLong()).isEqualTo(2);
+        assertThat(updated.path("ratePercent").decimalValue()).isEqualByComparingTo("50");
+        assertThat(updated.path("dataStatus").asText()).isEqualTo("COMPLETE");
+
+        var immature = adminHttp(staff, "GET", path + "?period=CUSTOM&from=" + today.minusDays(20)
+                + "&to=" + today.minusDays(19), null, 200).at("/data/total");
+        assertThat(immature.path("denominator").asLong()).isZero();
+        assertThat(immature.path("observing").asLong()).isEqualTo(1);
+        assertThat(immature.path("ratePercent").isNull()).isTrue();
+        var noEligible = adminHttp(staff, "GET", path + "?period=MONTH&from=2000-01-01", null, 200).at("/data/total");
+        assertThat(noEligible.path("dataStatus").asText()).isEqualTo("NO_ELIGIBLE_CUSTOMERS");
+        assertThat(noEligible.path("ratePercent").isNull()).isTrue();
+        var zero = adminHttp(staff, "GET", path + "?period=CUSTOM&from=" + initialDay.plusDays(1)
+                + "&to=" + initialDay.plusDays(2), null, 200).at("/data/total");
+        assertThat(zero.path("denominator").asLong()).isEqualTo(1);
+        assertThat(zero.path("ratePercent").decimalValue()).isZero();
+        var quarter = adminHttp(staff, "GET", path + "?period=QUARTER&from=2000-10-01", null, 200).at("/data/period");
+        assertThat(quarter.path("to").asText()).isEqualTo("2001-01-01");
+    }
+
+    @Test
+    void customerAnalyticsRequiresEffectivePermissionAndKeepsUnavailableOfferRatesNull() throws Exception {
+        String root = "/customers/analytics";
+        String program = UUID.randomUUID().toString();
+        String offerPath = root + "/offer-usage?programId=" + program;
+        String segmentsPath = root + "/segments";
+        String repeatPath = root + "/repeat-purchases?period=MONTH&from=2000-01-01";
+        var customerUser = createFixture().customer().getUser();
+        String customer = tokenProvider.generateAccessToken(customerUser.getEmail(), List.of("CUSTOMER"));
+        for (String path : List.of(offerPath, segmentsPath, repeatPath)) {
+            adminHttp(customer, "GET", path, null, 403);
+            adminHttp("", "GET", path, null, 401);
+        }
+
+        String email = "analytics-denied-" + UUID.randomUUID() + "@staff-fixture.example.test";
+        HttpAccountFixture.ensureAccount(userRepository, roleRepository, email, "STAFF");
+        var staffUser = userRepository.findByEmail(email).orElseThrow();
+        String token = tokenProvider.generateAccessToken(email, List.of("STAFF"));
+        var offer = adminHttp(token, "GET", offerPath, null, 200).path("data");
+        assertThat(offer.path("programId").asText()).isEqualTo(program);
+        assertThat(offer.path("dataStatus").asText()).isEqualTo("DATA_UNAVAILABLE");
+        assertThat(offer.path("observationDays").asInt()).isEqualTo(30);
+        for (String metric : List.of("numerator", "denominator", "ratePercent")) {
+            assertThat(offer.path(metric).isNull()).isTrue();
+        }
+        adminHttp(token, "GET", segmentsPath + "?size=101", null, 422);
+        adminHttp(token, "GET", segmentsPath + "?sortBy=email", null, 400);
+        adminHttp(token, "GET", segmentsPath + "?minNetCollected=1e39", null, 400);
+        adminHttp(token, "GET", segmentsPath + "?maxNetCollected=0.001", null, 400);
+        adminHttp(token, "GET", segmentsPath + "?minSuccessfulPurchases=3&maxSuccessfulPurchases=2", null, 400);
+        adminHttp(token, "GET", root + "/repeat-purchases?period=QUARTER&from=2026-02-01", null, 400);
+
+        String manager = staffToken("SUPER_ADMIN");
+        String permissionsPath = "/users/" + staffUser.getId() + "/permissions";
+        var revision = adminHttp(manager, "GET", permissionsPath, null, 200).at("/data/version").asText();
+        adminHttp(manager, "PUT", permissionsPath + "/customer.read/override", """
+                {"scope":{"type":"GLOBAL","key":""},"mode":"DENY","version":"%s","reason":"Constrain customer access"}
+                """.formatted(revision), 200);
+        for (String path : List.of(offerPath, segmentsPath, repeatPath)) {
+            adminHttp(token, "GET", path, null, 403);
+        }
+    }
+
+    private CommerceFixture analyticsMember(long points) {
+        var fixture = createFixture();
+        fixture.customer().setQualifyingPoints(points);
+        customerRepository.saveAndFlush(fixture.customer());
+        return fixture;
+    }
+
+    private LocalDateTime analyticsDay(LocalDate date) {
+        return date.atStartOfDay(java.time.ZoneId.of("Asia/Ho_Chi_Minh"))
+                .withZoneSameInstant(java.time.ZoneId.systemDefault()).toLocalDateTime();
+    }
+
+    private Payment analyticsPurchase(CommerceFixture fixture, String amount, LocalDateTime date, PaymentRecordStatus status) {
+        var order = summaryOrder(fixture, amount, PaymentMethod.ONLINE, OrderStatus.COMPLETED);
+        var payment = summaryPayment(order, status, null, null, null);
+        recordSummaryCollection(payment, PaymentProviderType.MOMO, "WEBHOOK");
+        setSummaryOrderDate(order, date);
+        return payment;
+    }
+
+    private JsonNode assertSegment(JsonNode customers, CommerceFixture fixture, String segment, long age) {
+        var row = analyticsCustomer(customers, fixture);
+        assertThat(row.path("segment").asText()).isEqualTo(segment);
+        assertThat(row.path("daysSinceLastPurchase").asLong()).isEqualTo(age);
+        return row;
+    }
+
+    private JsonNode analyticsCustomer(JsonNode customers, CommerceFixture fixture) {
+        for (JsonNode row : customers) {
+            if (row.path("customerId").asText().equals(fixture.customer().getId().toString())) {
+                return row;
+            }
+        }
+        throw new AssertionError("Customer not found in analytics page: " + fixture.customer().getId());
+    }
+
     private Order summaryOrder(CommerceFixture fixture, String amount, PaymentMethod method, OrderStatus status) {
         var order = new Order();
         order.setCustomer(fixture.customer());

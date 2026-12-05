@@ -11,6 +11,15 @@ import org.springframework.stereotype.Component;
 public class MembershipPolicy {
     private final MembershipProperties properties;
 
+    public QualifyingRange qualifyingRange(Tier tier) {
+        return switch (tier) {
+            case BRONZE -> new QualifyingRange(null, properties.silverThreshold());
+            case SILVER -> new QualifyingRange(properties.silverThreshold(), properties.goldThreshold());
+            case GOLD -> new QualifyingRange(properties.goldThreshold(), properties.diamondThreshold());
+            case DIAMOND -> new QualifyingRange(properties.diamondThreshold(), null);
+        };
+    }
+
     public MembershipProgress progress(long available, long qualifying) {
         if (qualifying >= properties.diamondThreshold()) {
             return new MembershipProgress(available, qualifying, Tier.DIAMOND, null, 0, 100);
@@ -31,4 +40,6 @@ public class MembershipPolicy {
         int percent = (int) ((qualifying - threshold) * 100 / (nextThreshold - threshold));
         return new MembershipProgress(available, qualifying, tier, next, nextThreshold - qualifying, percent);
     }
+
+    public record QualifyingRange(Long minInclusive, Long maxExclusive) {}
 }
