@@ -27,8 +27,14 @@ paths:
           schema: { type: string, format: date }
         - { name: minSuccessfulPurchases, in: query, schema: { type: integer, format: int64, minimum: 0 } }
         - { name: maxSuccessfulPurchases, in: query, schema: { type: integer, format: int64, minimum: 0 } }
-        - { name: minNetCollected, in: query, schema: { type: number, minimum: 0 } }
-        - { name: maxNetCollected, in: query, schema: { type: number, minimum: 0 } }
+        - name: minNetCollected
+          in: query
+          description: Up to 38 integer digits and 2 decimal places.
+          schema: { type: number, minimum: 0 }
+        - name: maxNetCollected
+          in: query
+          description: Up to 38 integer digits and 2 decimal places.
+          schema: { type: number, minimum: 0 }
         - name: sortBy
           in: query
           schema:

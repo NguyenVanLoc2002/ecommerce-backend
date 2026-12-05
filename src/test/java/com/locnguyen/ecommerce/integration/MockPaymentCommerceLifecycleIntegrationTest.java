@@ -1663,6 +1663,8 @@ class MockPaymentCommerceLifecycleIntegrationTest {
         }
         adminHttp(token, "GET", segmentsPath + "?size=101", null, 422);
         adminHttp(token, "GET", segmentsPath + "?sortBy=email", null, 400);
+        adminHttp(token, "GET", segmentsPath + "?minNetCollected=1e39", null, 400);
+        adminHttp(token, "GET", segmentsPath + "?maxNetCollected=0.001", null, 400);
         adminHttp(token, "GET", segmentsPath + "?minSuccessfulPurchases=3&maxSuccessfulPurchases=2", null, 400);
         adminHttp(token, "GET", root + "/repeat-purchases?period=QUARTER&from=2026-02-01", null, 400);
 

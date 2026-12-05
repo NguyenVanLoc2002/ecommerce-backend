@@ -1,5 +1,6 @@
 package com.locnguyen.ecommerce.domains.admin.controller;
 
+import com.locnguyen.ecommerce.common.config.CustomerCarePolicy;
 import com.locnguyen.ecommerce.common.constants.AppConstants;
 import com.locnguyen.ecommerce.common.exception.AppException;
 import com.locnguyen.ecommerce.common.exception.ErrorCode;
@@ -109,10 +110,18 @@ public class AdminCustomerAnalyticsController {
                                 BigDecimal minNet, BigDecimal maxNet) {
         validateDate(from);
         validateDate(to);
+        validateMoney(minNet);
+        validateMoney(maxNet);
         if ((from != null && to != null && !to.isAfter(from))
                 || (minPurchases != null && maxPurchases != null && minPurchases > maxPurchases)
                 || (minNet != null && maxNet != null && minNet.compareTo(maxNet) > 0)) {
             throw new AppException(ErrorCode.BAD_REQUEST, "Invalid purchase filter range");
+        }
+    }
+
+    private void validateMoney(BigDecimal amount) {
+        if (amount != null && !CustomerCarePolicy.supportsMoney(amount)) {
+            throw new AppException(ErrorCode.BAD_REQUEST, "Amount must have at most 38 integer digits and 2 decimal places");
         }
     }
 
