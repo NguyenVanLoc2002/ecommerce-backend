@@ -101,6 +101,7 @@ returns -> payment
 returns -> product
 returns -> productvariant
 returns -> shipment
+returns -> storedasset
 returns -> user
 review -> auditlog
 review -> brand
@@ -109,6 +110,7 @@ review -> notification
 review -> order
 review -> product
 review -> productvariant
+review -> storedasset
 review -> user
 shipment -> auditlog
 shipment -> carrier
