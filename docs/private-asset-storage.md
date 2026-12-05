@@ -47,4 +47,4 @@ Review and Returns depend on the Stored Asset module's public services for attac
 
 ## Test commands
 
-`./mvnw -Dtest=PrivateAssetFormatTest,ModularArchitectureTest test` runs the fast tests. Set `RUN_PRIVATE_ASSET_IT=true` and run `./mvnw -Dtest=PrivateAssetIntegrationTest test` for MariaDB, Redis, SeaweedFS and ClamAV via Testcontainers. The suite uses only synthetic accounts, a generated one-second color clip and generated PDFs. The ClamAV container adds a synthetic hash signature to verify quarantine without a harmful sample. Use the repo's Docker API override when required by the local daemon.
+`./mvnw -Dtest=PrivateAssetFormatTest,ModularArchitectureTest test` runs the fast tests. The regular Maven `verify` gate includes `PrivateAssetIntegrationTest`, which uses MariaDB, Redis, SeaweedFS and ClamAV via Testcontainers. Run it on its own with `./mvnw -Dtest=PrivateAssetIntegrationTest test`. It uses synthetic accounts, a generated one-second color clip and generated PDFs. The ClamAV container adds a synthetic hash signature to verify quarantine without a harmful sample. Use the repo's Docker API override when required by the local daemon.
