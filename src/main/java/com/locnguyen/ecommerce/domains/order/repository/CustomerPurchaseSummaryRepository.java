@@ -14,15 +14,10 @@ public class CustomerPurchaseSummaryRepository {
 
     private final JdbcClient jdbc;
 
-    // Payments are one per order. Reduce refund rows before joining and use a semijoin for collection evidence.
-    public Totals summarize(UUID customerId, LocalDateTime asOf) {
-        return jdbc.sql("""
-                WITH customer_orders AS (
-                    SELECT id, status, created_at, total_amount, payment_method, payment_status
-                    FROM orders
-                    WHERE customer_id = :customerId AND created_at <= :asOf
-                      AND replacement_for_order_id IS NULL
-                ), refunds_by_payment AS (
+    // Payments are one per order. Reduce refunds before joining and use a semijoin for collection evidence.
+    // Both reports supply customer_orders and an evidence cutoff before evaluating these rules.
+    static final String PURCHASE_EVIDENCE = """
+                , refunds_by_payment AS (
                     SELECT r.payment_id,
                            SUM(CASE WHEN r.status = 'COMPLETED' AND r.refunded_at <= :asOf
                                     THEN r.amount ELSE 0 END) AS settled,
@@ -97,6 +92,17 @@ public class CustomerPurchaseSummaryRepository {
                     SELECT *, status = 'COMPLETED' AND payment_amount = total_amount AND net > 0 AS successful
                     FROM balances
                 )
+            """;
+
+    public Totals summarize(UUID customerId, LocalDateTime asOf) {
+        return jdbc.sql("""
+                WITH customer_orders AS (
+                    SELECT id, status, created_at, total_amount, payment_method, payment_status
+                    FROM orders
+                    WHERE customer_id = :customerId AND created_at <= :asOf
+                      AND replacement_for_order_id IS NULL
+                )
+                """ + PURCHASE_EVIDENCE + """
                 SELECT COUNT(*) AS orders_created,
                        COUNT(CASE WHEN successful THEN 1 END) AS successful_purchases,
                        MAX(CASE WHEN successful THEN created_at END) AS last_purchase_at,

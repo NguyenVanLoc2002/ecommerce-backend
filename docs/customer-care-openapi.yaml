@@ -1,0 +1,233 @@
+openapi: 3.0.3
+info:
+  title: Customer Care Analytics
+  version: '1.0'
+servers:
+  - url: /api/v1/admin/customers/analytics
+security:
+  - bearerAuth: []
+paths:
+  /segments:
+    get:
+      operationId: listCustomerSegments
+      summary: List customer purchase segments
+      parameters:
+        - { name: segment, in: query, schema: { $ref: '#/components/schemas/Segment' } }
+        - { name: highValue, in: query, schema: { type: boolean } }
+        - name: tier
+          in: query
+          schema: { type: string, enum: [BRONZE, SILVER, GOLD, DIAMOND] }
+        - name: lastPurchaseFrom
+          in: query
+          description: Inclusive Vietnam date.
+          schema: { type: string, format: date }
+        - name: lastPurchaseTo
+          in: query
+          description: Exclusive Vietnam date.
+          schema: { type: string, format: date }
+        - { name: minSuccessfulPurchases, in: query, schema: { type: integer, format: int64, minimum: 0 } }
+        - { name: maxSuccessfulPurchases, in: query, schema: { type: integer, format: int64, minimum: 0 } }
+        - { name: minNetCollected, in: query, schema: { type: number, minimum: 0 } }
+        - { name: maxNetCollected, in: query, schema: { type: number, minimum: 0 } }
+        - name: sortBy
+          in: query
+          schema:
+            type: string
+            enum: [CUSTOMER_CREATED_AT, LAST_PURCHASE_AT, SUCCESSFUL_PURCHASES, NET_COLLECTED]
+            default: CUSTOMER_CREATED_AT
+        - { name: direction, in: query, schema: { type: string, enum: [ASC, DESC], default: DESC } }
+        - { name: page, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+        - { name: size, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+      responses:
+        '200':
+          description: Reconciled purchase evidence and customer segments
+          headers:
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: '#/components/schemas/ApiResponse' }
+                  - properties:
+                      data: { $ref: '#/components/schemas/SegmentPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { description: Pagination or monetary/count bounds failed validation. }
+  /repeat-purchases:
+    get:
+      operationId: reportRepeatPurchases
+      summary: Report repeat purchases by first-purchase cohort
+      parameters:
+        - { name: period, in: query, required: true, schema: { $ref: '#/components/schemas/PeriodType' } }
+        - name: from
+          in: query
+          required: true
+          description: Inclusive date. Month and quarter reports require the first day of the selected period.
+          schema: { type: string, format: date }
+        - name: to
+          in: query
+          description: Exclusive date. Required for CUSTOM only.
+          schema: { type: string, format: date }
+      responses:
+        '200':
+          description: Overall result and monthly cohort buckets
+          headers:
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: '#/components/schemas/ApiResponse' }
+                  - properties:
+                      data: { $ref: '#/components/schemas/RepeatPurchaseReport' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /offer-usage:
+    get:
+      operationId: reportOfferUsage
+      summary: Report availability of the received-to-used rate for an offer program
+      parameters:
+        - { name: programId, in: query, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Offer source availability and rate fields
+          headers:
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: '#/components/schemas/ApiResponse' }
+                  - properties:
+                      data: { $ref: '#/components/schemas/OfferUsageReport' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
+  headers:
+    NoStore:
+      schema: { type: string, example: no-store }
+  responses:
+    BadRequest: { description: Malformed or inconsistent parameters. }
+    Unauthenticated: { description: A valid bearer token is required. }
+    Forbidden: { description: The account lacks effective customer.read permission. }
+  schemas:
+    ApiResponse:
+      type: object
+      required: [success, code, message, data, timestamp]
+      properties:
+        success: { type: boolean }
+        code: { type: string }
+        message: { type: string }
+        data: { type: object }
+        timestamp: { type: string, format: date-time }
+    Metadata:
+      type: object
+      required: [calculatedAt, timeZone, policyVersion, currency]
+      properties:
+        calculatedAt: { type: string, format: date-time }
+        timeZone: { type: string, example: Asia/Ho_Chi_Minh }
+        policyVersion: { type: string, example: v1 }
+        currency: { type: string, enum: [VND] }
+    Segment:
+      type: string
+      enum: [NO_PURCHASE, NEW_CUSTOMER, FREQUENT, ACTIVE, AT_RISK, DORMANT]
+    DataStatus:
+      type: string
+      enum: [COMPLETE, PENDING_RECONCILIATION, OBSERVATION_IN_PROGRESS, NO_ELIGIBLE_CUSTOMERS, DATA_UNAVAILABLE]
+    PeriodType:
+      type: string
+      enum: [MONTH, QUARTER, CUSTOM]
+    SegmentCustomer:
+      type: object
+      required: [customerId, segment, reason, labels, successfulPurchasesLifetime, lastPurchaseAt, daysSinceLastPurchase, netCollectedLifetime, successfulPurchasesInWindow, netCollectedInWindow, dataStatus]
+      properties:
+        customerId: { type: string, format: uuid }
+        segment: { $ref: '#/components/schemas/Segment' }
+        reason:
+          type: string
+          enum: [NO_CONFIRMED_PURCHASE, FIRST_PURCHASE_RECENT, FREQUENCY_AND_RECENCY_MET, RECENT_PURCHASE, PURCHASE_OUTSIDE_ACTIVE_WINDOW, PURCHASE_OUTSIDE_RECENT_WINDOW]
+        labels:
+          type: array
+          items: { type: string, enum: [HIGH_VALUE] }
+        successfulPurchasesLifetime: { type: integer, format: int64 }
+        lastPurchaseAt: { type: string, format: date-time, nullable: true }
+        daysSinceLastPurchase: { type: integer, format: int64, nullable: true }
+        netCollectedLifetime: { type: number }
+        successfulPurchasesInWindow: { type: integer, format: int64 }
+        netCollectedInWindow: { type: number }
+        dataStatus: { $ref: '#/components/schemas/DataStatus' }
+    SegmentPage:
+      type: object
+      required: [metadata, windowStart, thresholds, customers]
+      properties:
+        metadata: { $ref: '#/components/schemas/Metadata' }
+        windowStart: { type: string, format: date-time }
+        thresholds:
+          type: object
+          required: [newCustomerDays, activeDays, purchaseWindowDays, frequentPurchases, highValueVnd]
+          properties:
+            newCustomerDays: { type: integer, example: 30 }
+            activeDays: { type: integer, example: 90 }
+            purchaseWindowDays: { type: integer, example: 180 }
+            frequentPurchases: { type: integer, example: 3 }
+            highValueVnd: { type: number, example: 3000000 }
+        customers:
+          type: object
+          required: [items, page, size, totalItems, totalPages, hasNext, hasPrevious]
+          properties:
+            items:
+              type: array
+              items: { $ref: '#/components/schemas/SegmentCustomer' }
+            page: { type: integer }
+            size: { type: integer }
+            totalItems: { type: integer, format: int64 }
+            totalPages: { type: integer }
+            hasNext: { type: boolean }
+            hasPrevious: { type: boolean }
+    RepeatRate:
+      type: object
+      required: [numerator, denominator, observing, ratePercent, dataStatus]
+      properties:
+        numerator: { type: integer, format: int64 }
+        denominator: { type: integer, format: int64 }
+        observing: { type: integer, format: int64 }
+        ratePercent: { type: number, nullable: true, minimum: 0, maximum: 100 }
+        dataStatus: { $ref: '#/components/schemas/DataStatus' }
+    RepeatPurchaseReport:
+      type: object
+      required: [metadata, period, observationDays, total, cohorts]
+      properties:
+        metadata: { $ref: '#/components/schemas/Metadata' }
+        period:
+          type: object
+          required: [type, from, to]
+          properties:
+            type: { $ref: '#/components/schemas/PeriodType' }
+            from: { type: string, format: date }
+            to: { type: string, format: date }
+        observationDays: { type: integer, example: 90 }
+        total: { $ref: '#/components/schemas/RepeatRate' }
+        cohorts:
+          type: array
+          items:
+            type: object
+            required: [month, result]
+            properties:
+              month: { type: string, example: '2026-04' }
+              result: { $ref: '#/components/schemas/RepeatRate' }
+    OfferUsageReport:
+      type: object
+      required: [metadata, programId, observationDays, dataStatus, numerator, denominator, ratePercent]
+      properties:
+        metadata: { $ref: '#/components/schemas/Metadata' }
+        programId: { type: string, format: uuid }
+        observationDays: { type: integer, example: 30 }
+        dataStatus: { type: string, enum: [DATA_UNAVAILABLE] }
+        numerator: { type: integer, format: int64, nullable: true }
+        denominator: { type: integer, format: int64, nullable: true }
+        ratePercent: { type: number, nullable: true, minimum: 0, maximum: 100 }

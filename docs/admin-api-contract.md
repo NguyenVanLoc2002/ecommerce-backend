@@ -2342,6 +2342,10 @@ is intentionally outside the surface of this module.
 
 Totals are zero for a profile without orders. The read groups refunds by payment and uses collection evidence by existence, so multiple audit events and equal-valued refunds do not duplicate a payment. A payment with a completed refund missing its settlement timestamp or with refunds above its collected amount is flagged and held out of net collected. Loyalty #85 uses a separate merchandise-only basis for points.
 
+### GET `/api/v1/admin/customers/analytics/*`
+
+The read-only Customer care API provides `segments`, `repeat-purchases`, and `offer-usage`. It requires effective `customer.read` permission and returns `Cache-Control: no-store`. See the [analytics contract and fixture](customer-care-analytics.md) and [OpenAPI](customer-care-openapi.yaml).
+
 ### PATCH `/api/v1/admin/customers/{id}`
 
 - Access: `ADMIN`, `SUPER_ADMIN`
