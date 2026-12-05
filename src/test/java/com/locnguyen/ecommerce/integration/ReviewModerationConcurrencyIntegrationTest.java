@@ -45,7 +45,7 @@ import java.util.concurrent.TimeUnit;
 import static org.assertj.core.api.Assertions.assertThat;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-        properties = "server.address=127.0.0.1")
+        properties = {"server.address=127.0.0.1", "spring.jpa.open-in-view=false"})
 @ActiveProfiles("test")
 @Testcontainers
 class ReviewModerationConcurrencyIntegrationTest {

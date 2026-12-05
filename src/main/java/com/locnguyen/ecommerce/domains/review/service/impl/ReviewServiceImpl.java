@@ -75,6 +75,7 @@ public class ReviewServiceImpl implements ReviewService {
     @Transactional
     public ReviewResponse createReview(Customer customer, CreateReviewRequest request) {
         OrderItem orderItem = eligibleOrderItem(customer.getId(), request.getOrderItemId(), true);
+        Customer author = orderItem.getOrder().getCustomer();
         var videoIds = request.getVideoAssetIds() == null ? List.<UUID>of() : request.getVideoAssetIds();
         int imageCount = request.getMediaAssetIds() == null ? 0 : request.getMediaAssetIds().size();
         if (imageCount + videoIds.size() > CreateReviewRequest.MAX_MEDIA_ASSETS) {
@@ -83,7 +84,7 @@ public class ReviewServiceImpl implements ReviewService {
 
         // 5. Persist review
         Review review = new Review();
-        review.setCustomer(customer);
+        review.setCustomer(author);
         review.setProduct(orderItem.getVariant().getProduct());
         review.setVariant(orderItem.getVariant());
         review.setOrderItem(orderItem);
@@ -92,13 +93,13 @@ public class ReviewServiceImpl implements ReviewService {
         review.setStatus(ReviewStatus.PENDING);
 
         review = reviewRepository.save(review);
-        reviewMedia.attach(request.getMediaAssetIds(), review.getId(), customer.getId(), orderItem.getId());
-        privateAssets.attach(new AssetScope(customer.getId(), AssetPurpose.REVIEW_VIDEO, orderItem.getId(), false),
+        reviewMedia.attach(request.getMediaAssetIds(), review.getId(), author.getId(), orderItem.getId());
+        privateAssets.attach(new AssetScope(author.getId(), AssetPurpose.REVIEW_VIDEO, orderItem.getId(), false),
                 review.getId(), videoIds, imageCount);
 
         // 6. Notify customer that review is under moderation
         notificationService.send(
-                customer,
+                author,
                 NotificationType.REVIEW_SUBMITTED,
                 "Review submitted",
                 "Your review for \"" + orderItem.getProductName() + "\" has been submitted and is under review.",
@@ -107,7 +108,7 @@ public class ReviewServiceImpl implements ReviewService {
         );
 
         log.info("Review submitted: id={} customerId={} orderItemId={} rating={}",
-                review.getId(), customer.getId(), orderItem.getId(), request.getRating());
+                review.getId(), author.getId(), orderItem.getId(), request.getRating());
         auditLogService.log(AuditAction.REVIEW_SUBMITTED, "REVIEW", String.valueOf(review.getId()),
                 "orderItemId=" + orderItem.getId() + " rating=" + request.getRating());
 

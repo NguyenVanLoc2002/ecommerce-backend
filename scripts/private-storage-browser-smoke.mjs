@@ -18,6 +18,14 @@ assert(
     || mode === 's3-compatible' && storage.protocol === 'http:' && storage.hostname === '127.0.0.1',
   'Expected the Cloudflare R2 S3 endpoint, or explicit loopback S3-compatible mode',
 );
+
+async function anonymousReadDenied(response) {
+  if ([401, 403, 404].includes(response.status)) return true;
+  if (mode !== 'r2' || response.status !== 400) return false;
+  const body = await response.text();
+  return body.includes('<Code>InvalidArgument</Code>') && body.includes('<Message>Authorization</Message>');
+}
+
 const fixture = JSON.parse(await readFile(process.env.STORAGE_SMOKE_FIXTURE, 'utf8'));
 const videoFixture = (await readFile(new URL('../src/test/resources/storage/private-review.mp4', import.meta.url))).toString('base64');
 const { chromium } = await import(pathToFileURL(process.env.STORAGE_SMOKE_PLAYWRIGHT_MODULE));
@@ -62,6 +70,23 @@ await new Promise((resolve, reject) => server.once('error', reject).listen(uiPor
 let browser;
 let step = 'browser startup';
 try {
+  if (mode === 'r2') {
+    step = 'R2 PUT CORS preflight';
+    const preflight = await fetch(`${storage.origin}/${bucket}/private/staging/smoke-preflight`, {
+      method: 'OPTIONS',
+      headers: {
+        Origin: ui,
+        'Access-Control-Request-Method': 'PUT',
+        'Access-Control-Request-Headers': 'content-type',
+      },
+      redirect: 'error',
+    });
+    assert.ok(preflight.ok, `QC: bucket preflight returned HTTP ${preflight.status}`);
+    assert.equal(preflight.headers.get('Access-Control-Allow-Origin'), ui, 'QC: exact smoke origin required');
+    assert.ok(preflight.headers.get('Access-Control-Allow-Methods')?.split(',').map(value => value.trim()).includes('PUT'),
+      'QC: direct PUT must be allowed');
+  }
+  step = 'browser startup';
   browser = await chromium.launch({ executablePath: process.env.STORAGE_SMOKE_CHROMIUM });
   const context = await browser.newContext();
   const page = await context.newPage();
@@ -249,7 +274,7 @@ try {
 
   step = 'raw provider anonymity';
   const anonymous = await fetch(`${storage.origin}/${bucket}/private/assets/${result.videoId}`, { redirect: 'error' });
-  assert.ok([401, 403, 404].includes(anonymous.status));
+  assert.ok(await anonymousReadDenied(anonymous), 'QC: raw object must require authorization');
   console.log('PASS anonymous object read denied');
 
   step = 'native Chromium playback with authorized Range';
