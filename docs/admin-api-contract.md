@@ -984,11 +984,11 @@ HTTP 200 returns `ApiResponse<StockMovementResponse>` with the before and after 
 
 | HTTP | Error |
 | --- | --- |
-| 400 | `BAD_REQUEST` for malformed payloads or unknown enum values, including `ADJUSTMENT` |
+| 400 | `BAD_REQUEST` for malformed payloads, quantities outside the signed 32-bit JSON integer format, or invalid enum names such as `ADJUSTMENT`. Numeric enum ordinals are rejected |
 | 401 / 403 | Authentication required or role lacks write access |
 | 404 | `PRODUCT_VARIANT_NOT_FOUND`, `WAREHOUSE_NOT_FOUND` or `INVENTORY_NOT_FOUND` |
 | 409 | `CONCURRENT_MODIFICATION` for optimistic lock conflicts or `CONFLICT` for a database constraint conflict |
-| 422 | `VALIDATION_ERROR` for invalid quantity, unsupported movement type, overflow, or DTO validation failure. `INVENTORY_NOT_ENOUGH` if the resulting on-hand stock would fall below reserved stock |
+| 422 | `VALIDATION_ERROR` for invalid quantity, unsupported movement type, resulting on-hand overflow, or DTO validation failure. `INVENTORY_NOT_ENOUGH` if the resulting on-hand stock would fall below reserved stock |
 
 The inventory reads expose a per-pair `version`. Compare that value for the same variant and warehouse to detect committed stock changes between reads. Adjustments, holds, releases, order fulfillment and returns all advance the version when they change stock. The inventory update and its movement commit together.
 
