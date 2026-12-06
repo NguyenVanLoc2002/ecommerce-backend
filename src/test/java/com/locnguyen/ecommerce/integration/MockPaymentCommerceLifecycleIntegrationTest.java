@@ -1679,6 +1679,260 @@ class MockPaymentCommerceLifecycleIntegrationTest {
         }
     }
 
+    @Test
+    void customerOfferReceiptIsPrivateAndConcurrentReplaysKeepTheOriginalEvidence() throws Exception {
+        var owner = createFixture();
+        var another = createFixture();
+        var promotion = offerProgram();
+        var voucher = offerVoucher(promotion);
+        var offerId = UUID.randomUUID();
+        var path = "/promotions/" + promotion.getId();
+        var issuePath = path + "/customer-offers/" + offerId;
+        var reportPath = "/customers/analytics/offer-usage?programId=" + promotion.getId();
+        var admin = staffToken("ADMIN");
+        var staff = staffToken("STAFF");
+        var ownerToken = offerCustomerToken(owner);
+        var anotherToken = offerCustomerToken(another);
+        var issue = """
+                {"voucherId":"%s","customerId":"%s"}
+                """.formatted(voucher.getId(), owner.customer().getId());
+
+        assertThat(adminHttp(staff, "GET", reportPath, null, 200).at("/data/dataStatus").asText())
+                .isEqualTo("DATA_UNAVAILABLE");
+        adminHttp(staff, "PUT", path + "/offer-source", "{\"available\":true}", 403);
+        adminHttp(admin, "PUT", path + "/offer-source", "{\"available\":true}", 200);
+        adminHttp(staff, "PUT", issuePath, issue, 403);
+        assertOfferRate(adminHttp(staff, "GET", reportPath, null, 200), "NO_ELIGIBLE_CUSTOMERS", 0, 0, null);
+
+        var client = HttpClient.newHttpClient();
+        var issueA = client.sendAsync(adminRequest(admin, "PUT", issuePath, issue), HttpResponse.BodyHandlers.ofString());
+        var issueB = client.sendAsync(adminRequest(admin, "PUT", issuePath, issue), HttpResponse.BodyHandlers.ofString());
+        assertThat(issueA.get().statusCode()).as(issueA.get().body()).isEqualTo(200);
+        assertThat(issueB.get().statusCode()).as(issueB.get().body()).isEqualTo(200);
+        JsonNode grant = objectMapper.readTree(issueA.get().body()).path("data");
+        assertThat(grant.path("status").asText()).isEqualTo("ISSUED");
+        assertThat(grant.path("issuedAt"))
+                .isEqualTo(objectMapper.readTree(issueB.get().body()).at("/data/issuedAt"));
+        adminHttp(admin, "PUT", issuePath, issue.replace(owner.customer().getId().toString(),
+                another.customer().getId().toString()), 409);
+
+        String inbox = "/account/customer-offers";
+        String receipt = inbox + "/" + offerId + "/receipt";
+        assertThat(offerCustomerHttp(ownerToken, "GET", inbox, 200).at("/data/items/0/id").asText())
+                .isEqualTo(offerId.toString());
+        assertThat(offerCustomerHttp(ownerToken, "GET", inbox, 200).at("/data/items/0").has("voucherCode")).isFalse();
+        assertThat(offerCustomerHttp(anotherToken, "GET", inbox, 200).at("/data/items")).isEmpty();
+        offerCustomerHttp(anotherToken, "PUT", receipt, 404);
+        assertOfferRate(adminHttp(staff, "GET", reportPath, null, 200), "NO_ELIGIBLE_CUSTOMERS", 0, 0, null);
+
+        var receiptA = client.sendAsync(offerCustomerRequest(ownerToken, "PUT", receipt), HttpResponse.BodyHandlers.ofString());
+        var receiptB = client.sendAsync(offerCustomerRequest(ownerToken, "PUT", receipt), HttpResponse.BodyHandlers.ofString());
+        assertThat(receiptA.get().statusCode()).as(receiptA.get().body()).isEqualTo(200);
+        assertThat(receiptB.get().statusCode()).as(receiptB.get().body()).isEqualTo(200);
+        var recorded = objectMapper.readTree(receiptA.get().body()).path("data");
+        assertThat(recorded.path("voucherCode").asText()).isEqualTo(voucher.getCode());
+        assertThat(recorded.path("receivedAt").asText()).isNotBlank();
+        assertThat(recorded.path("receivedAt"))
+                .isEqualTo(objectMapper.readTree(receiptB.get().body()).at("/data/receivedAt"));
+        assertOfferRate(adminHttp(staff, "GET", reportPath, null, 200), "OBSERVATION_IN_PROGRESS", 0, 0, null);
+
+        var revoke = adminHttp(admin, "PUT", issuePath + "/revocation", null, 200);
+        assertThat(revoke.at("/data/status").asText()).isEqualTo("REVOKED");
+        assertThat(revoke.at("/data/revokedAt"))
+                .isEqualTo(adminHttp(admin, "PUT", issuePath + "/revocation", null, 200).at("/data/revokedAt"));
+        offerCustomerHttp(ownerToken, "PUT", receipt, 409);
+
+        UUID racingOfferId = UUID.randomUUID();
+        String racingGrant = path + "/customer-offers/" + racingOfferId;
+        adminHttp(admin, "PUT", racingGrant, issue, 200);
+        var acknowledge = client.sendAsync(offerCustomerRequest(ownerToken, "PUT", inbox + "/" + racingOfferId + "/receipt"),
+                HttpResponse.BodyHandlers.ofString());
+        var concurrentRevocation = client.sendAsync(adminRequest(admin, "PUT", racingGrant + "/revocation", null),
+                HttpResponse.BodyHandlers.ofString());
+        assertThat(concurrentRevocation.get().statusCode()).as(concurrentRevocation.get().body()).isEqualTo(200);
+        assertThat(acknowledge.get().statusCode()).as(acknowledge.get().body()).isIn(200, 409);
+        var finalGrant = adminHttp(admin, "PUT", racingGrant, issue, 200).path("data");
+        assertThat(finalGrant.path("status").asText()).isEqualTo("REVOKED");
+        if (acknowledge.get().statusCode() == 200) {
+            assertThat(java.time.Instant.parse(finalGrant.path("receivedAt").asText()))
+                    .isBeforeOrEqualTo(java.time.Instant.parse(finalGrant.path("revokedAt").asText()));
+        } else {
+            assertThat(finalGrant.path("receivedAt").isNull() || finalGrant.path("receivedAt").isMissingNode()).isTrue();
+        }
+
+        adminHttp(admin, "PUT", path + "/offer-source", "{\"available\":false}", 200);
+        JsonNode outage = adminHttp(staff, "GET", reportPath, null, 200).path("data");
+        assertThat(outage.path("dataStatus").asText()).isEqualTo("DATA_UNAVAILABLE");
+        assertThat(outage.path("denominator").isNull()).isTrue();
+        assertThat(outage.path("numerator").isNull()).isTrue();
+        assertThat(outage.path("ratePercent").isNull()).isTrue();
+        adminHttp(admin, "PUT", path + "/offer-source", "{\"available\":true}", 200);
+        assertOfferRate(adminHttp(staff, "GET", reportPath, null, 200), "OBSERVATION_IN_PROGRESS", 0, 0, null);
+    }
+
+    @Test
+    void customerOfferRateDeduplicatesMatureReceiptsAndReconcilesRedemptionEvidence() throws Exception {
+        var promotion = offerProgram();
+        var voucher = offerVoucher(promotion);
+        var secondVoucher = offerVoucher(promotion);
+        var thirtyDayVoucher = offerVoucher(promotion);
+        var first = createFixture();
+        var boundaries = createFixture();
+        var cod = createFixture();
+        var issuedOnly = createFixture();
+        var immature = createFixture();
+        var refunded = createFixture();
+        var excluded = createFixture();
+        LocalDate receiptDay = LocalDate.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh")).minusDays(35);
+        LocalDateTime start = receiptDay.atStartOfDay().minusHours(7);
+        String report = "/customers/analytics/offer-usage?programId=" + promotion.getId();
+        String staff = staffToken("STAFF");
+        adminHttp(staffToken("ADMIN"), "PUT", "/promotions/" + promotion.getId() + "/offer-source",
+                "{\"available\":true}", 200);
+
+        seedOfferGrant(first, voucher, start, start.plusDays(3), null);
+        seedOfferGrant(first, secondVoucher, start, start.plusDays(4), null);
+        seedOfferGrant(boundaries, voucher, start, start.plusDays(60), start.plusDays(2));
+        seedOfferGrant(boundaries, secondVoucher, start, start.plusDays(5), null);
+        seedOfferGrant(boundaries, thirtyDayVoucher, start, start.plusDays(60), null);
+        seedOfferGrant(cod, voucher, start, start.plusDays(7), null);
+        seedOfferGrant(refunded, voucher, start, start.plusDays(7), null);
+        seedOfferGrant(excluded, voucher, start, start.plusDays(7), null);
+        seedOfferGrant(immature, voucher, start.plusDays(31), start.plusDays(60), null);
+        jdbc.sql("""
+                INSERT INTO customer_offer_grants
+                    (id, program_id, voucher_id, customer_id, issued_by, issued_at, expires_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """).params(UUID.randomUUID().toString(), promotion.getId().toString(), voucher.getId().toString(),
+                issuedOnly.customer().getId().toString(), issuedOnly.customer().getUser().getId().toString(),
+                start, start.plusDays(3)).update();
+
+        var firstPurchase = voucherPurchase(first, voucher, start);
+        var secondPurchase = voucherPurchase(first, secondVoucher, start.plusDays(2));
+        for (var partial : List.of(firstPurchase, secondPurchase)) {
+            var partialRefund = recordSummaryRefund(partial, RefundStatus.PENDING, "1000");
+            paymentRefundService.completeRefund(partialRefund.getRefundCode(), UUID.randomUUID().toString());
+        }
+        voucherPurchase(boundaries, voucher, start.minusNanos(1000));
+        voucherPurchase(boundaries, voucher, start.plusDays(2));
+        voucherPurchase(boundaries, thirtyDayVoucher, start.plusDays(30));
+        voucherPurchase(boundaries, secondVoucher, start.plusDays(5));
+        var cancelled = summaryOrder(boundaries, "100000", PaymentMethod.ONLINE, OrderStatus.CANCELLED);
+        setSummaryOrderDate(cancelled, orderTime(start.plusDays(1)));
+        linkVoucherUsage(boundaries, secondVoucher, cancelled);
+        var unverified = summaryOrder(cod, "100000", PaymentMethod.COD, OrderStatus.COMPLETED);
+        summaryPayment(unverified, PaymentRecordStatus.PAID, null, null, null);
+        setSummaryOrderDate(unverified, orderTime(start.plusDays(1)));
+        linkVoucherUsage(cod, voucher, unverified);
+        voucherPurchase(issuedOnly, voucher, start.plusDays(1));
+        voucherPurchase(immature, voucher, start.plusDays(32));
+        voucherPurchase(excluded, voucher, start.plusDays(1));
+        jdbc.sql("UPDATE users SET is_deleted = TRUE WHERE id = ?")
+                .param(excluded.customer().getUser().getId().toString()).update();
+        var reversible = voucherPurchase(refunded, voucher, start.plusDays(1));
+        var refund = recordSummaryRefund(reversible, RefundStatus.PENDING, "100000");
+
+        assertOfferRate(adminHttp(staff, "GET", report, null, 200), "PENDING_RECONCILIATION", 2, 4, "50");
+        String cohort = report + "&period=CUSTOM&from=" + receiptDay + "&to=" + receiptDay.plusDays(1);
+        assertOfferRate(adminHttp(staff, "GET", cohort, null, 200), "PENDING_RECONCILIATION", 2, 4, "50");
+        assertOfferRate(adminHttp(staff, "GET", report + "&period=MONTH&from=2000-01-01", null, 200),
+                "NO_ELIGIBLE_CUSTOMERS", 0, 0, null);
+        adminHttp(staff, "GET", report + "&from=" + receiptDay, null, 400);
+        adminHttp(staff, "GET", report + "&period=QUARTER&from=2026-02-01", null, 400);
+        paymentRefundService.completeRefund(refund.getRefundCode(), UUID.randomUUID().toString());
+        assertOfferRate(adminHttp(staff, "GET", cohort, null, 200), "PENDING_RECONCILIATION", 1, 4, "25");
+
+        var zeroProgram = offerProgram();
+        var zeroVoucher = offerVoucher(zeroProgram);
+        adminHttp(staffToken("ADMIN"), "PUT", "/promotions/" + zeroProgram.getId() + "/offer-source",
+                "{\"available\":true}", 200);
+        seedOfferGrant(boundaries, zeroVoucher, start, start.plusDays(7), null);
+        assertOfferRate(adminHttp(staff, "GET", "/customers/analytics/offer-usage?programId=" + zeroProgram.getId(), null, 200),
+                "COMPLETE", 0, 1, "0");
+    }
+
+    private Promotion offerProgram() {
+        var promotion = new Promotion();
+        promotion.setName("Customer care fixture");
+        promotion.setDiscountType(DiscountType.FIXED_AMOUNT);
+        promotion.setDiscountValue(new BigDecimal("1000"));
+        promotion.setStartDate(LocalDateTime.now().minusDays(80));
+        promotion.setEndDate(LocalDateTime.now().plusDays(30));
+        return promotionRepository.saveAndFlush(promotion);
+    }
+
+    private Voucher offerVoucher(Promotion promotion) {
+        var voucher = new Voucher();
+        voucher.setPromotion(promotion);
+        voucher.setCode("OFFER-" + UUID.randomUUID());
+        voucher.setStartDate(promotion.getStartDate());
+        voucher.setEndDate(promotion.getEndDate());
+        return voucherRepository.saveAndFlush(voucher);
+    }
+
+    private String offerCustomerToken(CommerceFixture fixture) {
+        return tokenProvider.generateAccessToken(fixture.customer().getUser().getEmail(), List.of("CUSTOMER"));
+    }
+
+    private HttpRequest offerCustomerRequest(String token, String method, String path) {
+        return HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + serverPort + "/api/v1" + path))
+                .timeout(Duration.ofSeconds(15)).header("Authorization", "Bearer " + token)
+                .method(method, HttpRequest.BodyPublishers.noBody()).build();
+    }
+
+    private JsonNode offerCustomerHttp(String token, String method, String path, int expectedStatus) throws Exception {
+        var response = HttpClient.newHttpClient().send(offerCustomerRequest(token, method, path),
+                HttpResponse.BodyHandlers.ofString());
+        assertThat(response.statusCode()).as("%s %s %s", method, path, response.body()).isEqualTo(expectedStatus);
+        if (expectedStatus == 200) {
+            assertThat(response.headers().firstValue("Cache-Control").orElse("")).contains("no-store");
+        }
+        return objectMapper.readTree(response.body());
+    }
+
+    private void seedOfferGrant(CommerceFixture fixture, Voucher voucher, LocalDateTime received,
+                                LocalDateTime expires, LocalDateTime revoked) {
+        String actor = fixture.customer().getUser().getId().toString();
+        jdbc.sql("""
+                INSERT INTO customer_offer_grants
+                    (id, program_id, voucher_id, customer_id, issued_by, issued_at, received_at,
+                     expires_at, revoked_at, revoked_by)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """).params(UUID.randomUUID().toString(), voucher.getPromotion().getId().toString(),
+                voucher.getId().toString(), fixture.customer().getId().toString(), actor, received.minusDays(1),
+                received, expires, revoked, revoked == null ? null : actor).update();
+    }
+
+    private LocalDateTime orderTime(LocalDateTime utc) {
+        return utc.atOffset(java.time.ZoneOffset.UTC).atZoneSameInstant(java.time.ZoneId.systemDefault()).toLocalDateTime();
+    }
+
+    private Payment voucherPurchase(CommerceFixture fixture, Voucher voucher, LocalDateTime utc) {
+        var payment = analyticsPurchase(fixture, "100000", orderTime(utc), PaymentRecordStatus.PAID);
+        linkVoucherUsage(fixture, voucher, payment.getOrder());
+        return payment;
+    }
+
+    private void linkVoucherUsage(CommerceFixture fixture, Voucher voucher, Order order) {
+        jdbc.sql("""
+                INSERT INTO voucher_usages (id, voucher_id, customer_id, order_id, discount_amount, created_at, updated_at)
+                VALUES (?, ?, ?, ?, 1000, CURRENT_TIMESTAMP(), CURRENT_TIMESTAMP())
+                """).params(UUID.randomUUID().toString(), voucher.getId().toString(),
+                fixture.customer().getId().toString(), order.getId().toString()).update();
+    }
+
+    private void assertOfferRate(JsonNode response, String status, long numerator, long denominator, String rate) {
+        JsonNode result = response.path("data");
+        assertThat(result.path("dataStatus").asText()).isEqualTo(status);
+        assertThat(result.path("numerator").asLong()).isEqualTo(numerator);
+        assertThat(result.path("denominator").asLong()).isEqualTo(denominator);
+        if (rate == null) {
+            assertThat(result.path("ratePercent").isNull()).isTrue();
+        } else {
+            assertThat(result.path("ratePercent").decimalValue()).isEqualByComparingTo(rate);
+        }
+    }
+
     private CommerceFixture analyticsMember(long points) {
         var fixture = createFixture();
         fixture.customer().setQualifyingPoints(points);

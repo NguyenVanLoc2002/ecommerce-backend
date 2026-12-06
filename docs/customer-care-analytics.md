@@ -1,6 +1,6 @@
 # Customer care analytics
 
-BE #120 provides three read-only endpoints under `/api/v1/admin/customers/analytics`. Each requires the effective GLOBAL permission `customer.read` and returns `Cache-Control: no-store`. API results contain Customer profile IDs for linking to the authorized Admin detail route, purchase data, and aggregate metrics. The API carries no contact details and has no marketing delivery or export operation.
+BE #120 provides three read-only endpoints under `/api/v1/admin/customers/analytics`. The reports require the effective GLOBAL permission `customer.read` and return `Cache-Control: no-store`. API results contain Customer profile IDs for linking to the authorized Admin detail route, purchase data, and aggregate metrics. The API carries no contact details and has no marketing delivery or export operation.
 
 ## Purchase evidence and policy
 
@@ -29,11 +29,31 @@ The independent label `HIGH_VALUE` applies at or above 3,000,000 VND collected n
 
 Each customer has one observation window starting at creation of the first qualifying order. It ends exactly 90 days later, excluding that endpoint. Both independent orders created at the same timestamp count as separate purchases. The denominator counts unique customers who have reached the end of the window. The numerator counts customers in that denominator with at least one other confirmed purchase in the window. `observing` counts customers still inside that window. `ratePercent` is null for a denominator of zero and otherwise rounded to two decimal places. A mature cohort with customers and no repeats returns zero. `PENDING_RECONCILIATION` flags a cohort whose eligible orders can still change, or a report that may gain customers from as yet unreconciled purchases. `OBSERVATION_IN_PROGRESS` signals immature customers when there is no pending reconciliation. Rates reflect the mature population under either status.
 
-## Offer usage and consent
+## Offer usage
 
-`GET /offer-usage?programId={uuid}` returns `DATA_UNAVAILABLE` and explicit nulls for `numerator`, `denominator`, and `ratePercent`. The UUID identifies the requested program. Availability does not confirm that the ID exists.
+`programId` is the Promotion ID. `GET /offer-usage?programId={uuid}` reports distinct customers across that program. To filter by receipt cohort, send the same `period` and `from` parameters as the repeat purchase report, with the exclusive `to` for custom ranges. Dates select receipts using Vietnam local time. Each receipt retains its own full observation window when it crosses a reporting period boundary. Omitting all period parameters preserves the program-wide report and response shape.
 
-The intended source distinguishes ISSUED, RECEIVED, REDEEMED, EXPIRED and REVOKED. `voucher_usages` currently records applying a voucher at checkout and keeps that row after cancellation. The future denominator requires proof of receipt, and the numerator requires redemption on a confirmed purchase. Both are unique by customer within a program. The observation window closes 30 days after receipt or at expiry, whichever comes first. Only completed windows enter the official rate. See [offer tracking BE #142](https://github.com/NguyenVanLoc2002/ecommerce-backend/issues/142) and [channel consent BE #141](https://github.com/NguyenVanLoc2002/ecommerce-backend/issues/141).
+Promotion owns the first-party source. Operators opt a program into reporting after confirming that its internal grants provide complete receipt coverage. A program with no source, or a source marked unavailable, returns `DATA_UNAVAILABLE` with explicit nulls for all three metrics. Existing voucher applications alone cannot establish receipt. Operators can mark the source unavailable while coverage is lost or incomplete. Each report reads source state and evidence within the same database snapshot.
+
+### First-party evidence
+
+| API | Access and behavior |
+| --- | --- |
+| `PUT /api/v1/admin/promotions/{programId}/offer-source` | `promotion.write`. Body `{"available":true}` or `{"available":false}`. Changes reporting availability for this Promotion. |
+| `PUT /api/v1/admin/promotions/{programId}/customer-offers/{offerId}` | `promotion.write` and `customer.read`. Body contains `voucherId` and Customer profile `customerId`. The active voucher must belong to the program. Supply one UUID per grant. Reusing it with the same identities returns the original issue evidence. Reusing it with different identities returns HTTP 409. |
+| `PUT /api/v1/admin/promotions/{programId}/customer-offers/{offerId}/revocation` | `promotion.write` and `customer.read`. Records the first revocation time and staff actor. |
+| `GET /api/v1/account/customer-offers` | Authenticated customer, own active grants only. Zero-based `page` and bounded `size`. Returns offer IDs and display metadata. |
+| `PUT /api/v1/account/customer-offers/{offerId}/receipt` | Authenticated owner explicitly opens the offer and receives the voucher code. The server records the first acknowledgement time under a row lock. Retries preserve that time while the offer is active. An expired or revoked offer returns HTTP 409. An unknown or foreign offer returns HTTP 404. |
+
+The grant stores the issue time and issuer, the expiry snapshot (the earlier voucher or promotion expiry), the first authenticated acknowledgement, and the revocation time and actor. `ISSUED`, `RECEIVED`, `EXPIRED`, and `REVOKED` are derived from those facts. In-app issuance and listing happen before evidence of receipt. The disclosure endpoint records receipt when the customer explicitly acknowledges their grant. Offer evidence carries Customer profile IDs and timestamps. Marketing consent and external handoff are tracked separately in [BE #141](https://github.com/NguyenVanLoc2002/ecommerce-backend/issues/141).
+
+### Attribution and observation
+
+A receipt counts toward the denominator when its window has closed. The window starts at the first recorded acknowledgement of that grant and ends at the earlier of 30 days or the recorded expiry. The end instant is exclusive for redemption and inclusive for maturity. Subsequent receipts of other offers have their own windows. The report counts one customer per program even if several of their receipts mature.
+
+`REDEEMED` is a report result backed by a matching voucher usage on a recognized original purchase under BE #114. The order must belong to the same customer, fall within the mature receipt window and precede any revocation of that grant. Earlier redemptions and historic receipts remain attributable after revocation. Checkout retains its existing voucher rules. Redemption is recalculated as payment or refund evidence settles, so a fully refunded order can reduce the numerator. Cancelled orders, exchange replacements and unverified collection cannot count as purchases.
+
+A ready source returns zero counts when no customers are eligible. The percentage is null with a zero denominator and returns `0%` when mature recipients made no qualifying redemption. Existing data statuses distinguish pending reconciliation, observation in progress, cohorts with no eligible customers and source unavailability. The rate always covers mature receipts. See [BE #142](https://github.com/NguyenVanLoc2002/ecommerce-backend/issues/142).
 
 ## Integration fixture
 
@@ -42,7 +62,9 @@ The `customerAnalytics*` cases in `MockPaymentCommerceLifecycleIntegrationTest` 
 The cohort fixture uses three mature customers whose first confirmed order is at the start of the reporting day. One places multiple repeat orders, one places a second order exactly 90 days later, and one has a pending full refund on their first order. The initial result is 2/3. Settling the refund moves the third customer to a later cohort and changes the earlier result to 1/2. Additional rows cover a first order at the exclusive end date, an immature buyer, a mature buyer with zero repeats, and a month without customers.
 
 ```sh
-bash ./mvnw -B -ntp -Dapi.version=1.44 '-Dtest=MockPaymentCommerceLifecycleIntegrationTest#customerAnalytics*' test
+bash ./mvnw -B -ntp -Dapi.version=1.44 '-Dtest=MockPaymentCommerceLifecycleIntegrationTest#customerAnalytics*+customerOffer*' test
 ```
+
+The `customerOffer*` cases also test the production issue and acknowledgement routes, concurrent replay, source availability, receipt cohorts and voucher attribution against real HTTP, MariaDB and Redis.
 
 See [OpenAPI](customer-care-openapi.yaml) and [Admin Web #72](https://github.com/NguyenVanLoc2002/ecommerce-admin-web/issues/72).
