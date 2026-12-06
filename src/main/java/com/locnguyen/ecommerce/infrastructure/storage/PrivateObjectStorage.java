@@ -17,6 +17,7 @@ public interface PrivateObjectStorage {
     Optional<Head> head(String key);
     void seal(String stagingKey, String etag, String contentType, String finalKey);
     InputStream read(String key, String etag, String range);
+    void put(String key, String contentType, byte[] bytes);
     void abortUploads(String key);
     void delete(String key);
 }

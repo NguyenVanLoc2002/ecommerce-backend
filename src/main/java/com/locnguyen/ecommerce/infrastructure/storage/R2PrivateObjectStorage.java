@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.function.Supplier;
 import software.amazon.awssdk.core.exception.SdkException;
+import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.CompletedMultipartUpload;
 import software.amazon.awssdk.services.s3.model.CompletedPart;
@@ -99,6 +100,12 @@ final class R2PrivateObjectStorage implements PrivateObjectStorage, AutoCloseabl
         } catch (SdkException e) {
             throw unavailable();
         }
+    }
+
+    @Override
+    public void put(String key, String contentType, byte[] bytes) {
+        operation(() -> client.putObject(r -> r.bucket(bucket).key(key).contentType(contentType),
+                RequestBody.fromBytes(bytes)));
     }
 
     @Override

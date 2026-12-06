@@ -119,6 +119,18 @@ public class AssetAttachments {
                 scope.administrator() ? null : scope.actorId());
     }
 
+    public AssetDownload downloadReviewPoster(UUID reviewId, UUID id) {
+        var adapter = storage.getIfAvailable();
+        if (adapter == null) throw notFound();
+        var asset = assets.findById(id).orElseThrow(AssetAttachments::notFound);
+        requireAttached(asset, AssetPurpose.REVIEW_VIDEO, reviewId);
+        Integer size = asset.getPosterSizeBytes();
+        if (size == null) throw notFound();
+        var metadata = new AssetMetadata(id, "review-poster.jpg", "image/jpeg", size,
+                asset.getDisplayPosition(), null, null, null, true);
+        return new AssetDownload(metadata, range -> adapter.read(asset.posterKey(), null, range));
+    }
+
     private AssetDownload download(AssetPurpose purpose, UUID reference, UUID id, String audience, UUID owner) {
         var adapter = storage.getIfAvailable();
         if (adapter == null) throw notFound();
