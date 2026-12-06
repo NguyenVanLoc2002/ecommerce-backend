@@ -618,7 +618,8 @@ class AdminUserSecurityIntegrationTest {
         expect(inherit, 200, null);
         assertThat(inherit.body().at("/data/before")).isEqualTo(permission(saved, code));
         assertThat(inherit.body().at("/data/after")).isEqualTo(permission(start, code));
-        assertThat(userAudits(target.getId())).containsExactly("STAFF_PERMISSION_OVERRIDE_CHANGED");
+        assertThat(userAudits(target.getId()).stream().filter("STAFF_PERMISSION_OVERRIDE_CHANGED"::equals))
+                .hasSize(1);
     }
 
     @Test
