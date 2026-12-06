@@ -2345,7 +2345,7 @@ Totals are zero for a profile without orders. The read groups refunds by payment
 
 ### GET `/api/v1/admin/customers/analytics/*`
 
-The read-only Customer care API provides `segments`, `repeat-purchases`, and `offer-usage`. It requires effective `customer.read` permission and returns `Cache-Control: no-store`. See the [analytics contract and fixture](customer-care-analytics.md) and [OpenAPI](customer-care-openapi.yaml).
+The read-only Customer care API provides `segments`, `repeat-purchases`, and `offer-usage`. It requires effective `customer.read` permission and returns `Cache-Control: no-store`. See the [analytics contract and fixture](customer-care-analytics.md) and [OpenAPI](customer-care-openapi.yaml). Promotion-owned issuance and availability operations are described in the [first-party evidence contract](customer-care-analytics.md#first-party-evidence).
 
 ### PATCH `/api/v1/admin/customers/{id}`
 

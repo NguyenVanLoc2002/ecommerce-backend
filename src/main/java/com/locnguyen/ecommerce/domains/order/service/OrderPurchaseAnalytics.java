@@ -16,6 +16,7 @@ import com.locnguyen.ecommerce.domains.order.dto.CustomerPurchaseAnalytics.Repor
 import com.locnguyen.ecommerce.domains.order.dto.CustomerPurchaseAnalytics.SegmentCustomer;
 import com.locnguyen.ecommerce.domains.order.dto.CustomerPurchaseAnalytics.SegmentPage;
 import com.locnguyen.ecommerce.domains.order.dto.CustomerPurchaseAnalytics.Thresholds;
+import com.locnguyen.ecommerce.domains.order.repository.CustomerOfferAnalyticsRepository;
 import com.locnguyen.ecommerce.domains.order.repository.CustomerPurchaseAnalyticsRepository;
 import com.locnguyen.ecommerce.domains.order.repository.CustomerPurchaseAnalyticsRepository.CohortRow;
 import com.locnguyen.ecommerce.domains.order.repository.CustomerPurchaseAnalyticsRepository.SegmentRow;
@@ -45,6 +46,7 @@ public class OrderPurchaseAnalytics {
     private static final ZoneId REPORT_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
 
     private final CustomerPurchaseAnalyticsRepository repository;
+    private final CustomerOfferAnalyticsRepository offerRepository;
     private final CustomerCarePolicy policy;
 
     public static LocalDateTime startOfReportDay(LocalDate day) {
@@ -86,9 +88,25 @@ public class OrderPurchaseAnalytics {
                 rate(numerator, denominator, observing, pending), months);
     }
 
-    public OfferUsageReport offerUsage(UUID programId) {
-        return new OfferUsageReport(metadata(ZonedDateTime.now(REPORT_ZONE)), programId,
-                policy.offerObservationDays(), DataStatus.DATA_UNAVAILABLE, null, null, null);
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public OfferUsageReport offerUsage(UUID programId, ReportPeriod receiptPeriod) {
+        ZonedDateTime now = ZonedDateTime.now(REPORT_ZONE);
+        int observationDays = policy.offerObservationDays();
+        return offerRepository.report(programId, storedTime(now), now.withZoneSameInstant(ZoneOffset.UTC).toLocalDateTime(),
+                        storageZone(now), observationDays, utcStartOfReportDay(receiptPeriod == null ? null : receiptPeriod.from()),
+                        utcStartOfReportDay(receiptPeriod == null ? null : receiptPeriod.to()))
+                .map(totals -> {
+                    var rate = rate(totals.numerator(), totals.denominator(), totals.observing(), totals.pending());
+                    return new OfferUsageReport(metadata(now), programId, observationDays, rate.dataStatus(),
+                            rate.numerator(), rate.denominator(), rate.ratePercent());
+                })
+                .orElseGet(() -> new OfferUsageReport(metadata(now), programId, observationDays,
+                        DataStatus.DATA_UNAVAILABLE, null, null, null));
+    }
+
+    private static LocalDateTime utcStartOfReportDay(LocalDate day) {
+        return day == null ? null
+                : day.atStartOfDay(REPORT_ZONE).withZoneSameInstant(ZoneOffset.UTC).toLocalDateTime();
     }
 
     private SegmentCustomer toCustomer(SegmentRow row) {

@@ -84,6 +84,13 @@ public class AdminCustomerAnalyticsController {
             @RequestParam PeriodType period,
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
+        return privateResponse(analytics.repeatPurchases(reportPeriod(period, from, to)));
+    }
+
+    private ReportPeriod reportPeriod(PeriodType period, LocalDate from, LocalDate to) {
+        if (period == null || from == null) {
+            throw new AppException(ErrorCode.BAD_REQUEST, "Supply both period and from");
+        }
         validateDate(from);
         validateDate(to);
         if (period != PeriodType.CUSTOM && (to != null || from.getDayOfMonth() != 1
@@ -99,14 +106,19 @@ public class AdminCustomerAnalyticsController {
             throw new AppException(ErrorCode.BAD_REQUEST, "The report requires a non-empty date range");
         }
         validateDate(end);
-        return privateResponse(analytics.repeatPurchases(new ReportPeriod(period, from, end)));
+        return new ReportPeriod(period, from, end);
     }
 
     @GetMapping("/offer-usage")
     @PreAuthorize("hasAuthority('permission:customer.read')")
     @Operation(summary = "Report the availability of the received-to-used rate for a promotion program")
-    public ResponseEntity<ApiResponse<OfferUsageReport>> offerUsage(@RequestParam UUID programId) {
-        return privateResponse(analytics.offerUsage(programId));
+    public ResponseEntity<ApiResponse<OfferUsageReport>> offerUsage(
+            @RequestParam UUID programId,
+            @RequestParam(required = false) PeriodType period,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
+        ReportPeriod receiptPeriod = period == null && from == null && to == null ? null : reportPeriod(period, from, to);
+        return privateResponse(analytics.offerUsage(programId, receiptPeriod));
     }
 
     private void validateBounds(LocalDate from, LocalDate to, Long minPurchases, Long maxPurchases,

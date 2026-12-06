@@ -93,12 +93,25 @@ paths:
   /offer-usage:
     get:
       operationId: reportOfferUsage
-      summary: Report availability of the received-to-used rate for an offer program
+      summary: Report received-to-used rate for first-party Promotion offers
       parameters:
-        - { name: programId, in: query, required: true, schema: { type: string, format: uuid } }
+        - name: programId
+          in: query
+          required: true
+          description: Promotion ID.
+          schema: { type: string, format: uuid }
+        - { name: period, in: query, schema: { $ref: '#/components/schemas/PeriodType' } }
+        - name: from
+          in: query
+          description: Inclusive Vietnam receipt date. Required with period. Month and quarter require their first day.
+          schema: { type: string, format: date }
+        - name: to
+          in: query
+          description: Exclusive Vietnam receipt date. Required for CUSTOM only.
+          schema: { type: string, format: date }
       responses:
         '200':
-          description: Offer source availability and rate fields
+          description: Offer source availability, eligible recipients and recognized redemptions
           headers:
             Cache-Control: { $ref: '#/components/headers/NoStore' }
           content:
@@ -233,7 +246,7 @@ components:
         metadata: { $ref: '#/components/schemas/Metadata' }
         programId: { type: string, format: uuid }
         observationDays: { type: integer, example: 30 }
-        dataStatus: { type: string, enum: [DATA_UNAVAILABLE] }
+        dataStatus: { $ref: '#/components/schemas/DataStatus' }
         numerator: { type: integer, format: int64, nullable: true }
         denominator: { type: integer, format: int64, nullable: true }
         ratePercent: { type: number, nullable: true, minimum: 0, maximum: 100 }
