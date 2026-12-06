@@ -91,8 +91,11 @@ public class EffectivePermissions {
         Map<String, Rule> matching = overrides.stream().filter(rule -> scope.equals(rule.scope()))
                 .collect(Collectors.toMap(Rule::code, rule -> rule));
         return policy.definitions().values().stream().sorted(java.util.Comparator.comparing(Definition::code))
-                .map(definition -> decide(account, scope, definition, policy.grants().getOrDefault(definition.code(), Set.of()),
-                        matching.get(definition.code()))).toList();
+                .map(definition -> decision(account, scope, policy, definition, matching.get(definition.code()))).toList();
+    }
+
+    public Decision decision(Account account, Scope scope, Policy policy, Definition definition, Rule override) {
+        return decide(account, scope, definition, policy.grants().getOrDefault(definition.code(), Set.of()), override);
     }
 
     public boolean canUseScope(Set<RoleName> roles, Scope scope, Definition definition) {
