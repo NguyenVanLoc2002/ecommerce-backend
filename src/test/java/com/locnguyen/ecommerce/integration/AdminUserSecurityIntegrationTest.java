@@ -583,6 +583,68 @@ class AdminUserSecurityIntegrationTest {
     }
 
     @Test
+    void overridePreviewUsesCurrentDecisionsWithoutChangingAccessRevisionOrAudit() throws Exception {
+        User target = fixture(RoleName.STAFF, RoleName.ADMIN);
+        User actor = fixture(RoleName.SUPER_ADMIN);
+        String first = login(actor);
+        String second = login(actor);
+        String session = login(target);
+        String path = USERS + "/" + target.getId() + "/permissions";
+        String code = "brand.read";
+        Result start = call("GET", path, first, null);
+        expect(start, 200, null);
+
+        Result deny = previewOverride(path, code, first, "DENY", start);
+        Result allow = previewOverride(path, code, second, "ALLOW", start);
+        expect(deny, 200, null);
+        expect(allow, 200, null);
+        assertThat(version(deny)).isEqualTo(version(start));
+        assertThat(deny.body().at("/data/before")).isEqualTo(permission(start, code));
+        assertThat(deny.body().at("/data/after/source").asText()).isEqualTo("DENY");
+        assertThat(deny.body().at("/data/after/allowed").asBoolean()).isFalse();
+        assertThat(allow.body().at("/data/after/source").asText()).isEqualTo("ALLOW");
+        assertThat(call("GET", path, first, null).body().path("data")).isEqualTo(start.body().path("data"));
+        assertThat(userAudits(target.getId())).doesNotContain("STAFF_PERMISSION_OVERRIDE_CHANGED");
+        expect(call("GET", "/api/v1/admin/brands", session, null), 200, null);
+
+        Result saved = override(path, code, first, "DENY", deny);
+        expect(saved, 200, null);
+        assertThat(permission(saved, code)).isEqualTo(deny.body().at("/data/after"));
+        expect(call("GET", "/api/v1/admin/brands", session, null), 403, "FORBIDDEN");
+        expect(previewOverride(path, code, second, "INHERIT", start), 409, "CONCURRENT_MODIFICATION");
+        expect(override(path, code, second, "ALLOW", allow), 409, "CONCURRENT_MODIFICATION");
+
+        Result inherit = previewOverride(path, code, second, "INHERIT", saved);
+        expect(inherit, 200, null);
+        assertThat(inherit.body().at("/data/before")).isEqualTo(permission(saved, code));
+        assertThat(inherit.body().at("/data/after")).isEqualTo(permission(start, code));
+        assertThat(userAudits(target.getId()).stream().filter("STAFF_PERMISSION_OVERRIDE_CHANGED"::equals))
+                .hasSize(1);
+    }
+
+    @Test
+    void overridePreviewEnforcesOwnAccountDelegationAndGlobalScope() throws Exception {
+        User actor = fixture(RoleName.ADMIN);
+        User target = fixture(RoleName.STAFF);
+        String administrator = login(actor);
+        String manager = login(fixture(RoleName.SUPER_ADMIN));
+        String staff = login(target);
+        String path = USERS + "/" + target.getId() + "/permissions";
+        Result start = call("GET", path, administrator, null);
+        expect(start, 200, null);
+        expect(previewOverride(path, "brand.read", administrator, "DENY", start), 200, null);
+        expect(previewOverride(path, "brand.read", staff, "ALLOW", start), 403, "FORBIDDEN");
+        expect(previewOverride(path, "product.read", administrator, "ALLOW", start), 403, "FORBIDDEN");
+        expect(previewOverride(path, "inventory.reservations", manager, "ALLOW", start), 403, "FORBIDDEN");
+        expect(previewOverride(USERS + "/" + actor.getId() + "/permissions", "brand.read", administrator,
+                "ALLOW", start), 403, "FORBIDDEN");
+        expect(previewOverride(path, "unknown.permission", manager, "ALLOW", start), 400, "BAD_REQUEST");
+        expect(call("POST", path + "/inventory.reservations/override/preview", manager, Map.of(
+                "scope", Map.of("type", "WAREHOUSE", "key", UUID.randomUUID()),
+                "mode", "ALLOW", "version", version(start))), 400, "BAD_REQUEST");
+    }
+
+    @Test
     void concurrentOverrideEditorsCannotBothCommitTheSameVersion() throws Exception {
         User target = fixture(RoleName.STAFF);
         User actor = fixture(RoleName.ADMIN);
@@ -956,6 +1018,11 @@ class AdminUserSecurityIntegrationTest {
         return call("PUT", path + "/" + code + "/override", token, Map.of(
                 "scope", Map.of("type", "GLOBAL", "key", ""),
                 "mode", mode, "version", version(snapshot), "reason", REASON));
+    }
+
+    private Result previewOverride(String path, String code, String token, String mode, Result snapshot) throws Exception {
+        return call("POST", path + "/" + code + "/override/preview", token, Map.of(
+                "scope", Map.of("type", "GLOBAL", "key", ""), "mode", mode, "version", version(snapshot)));
     }
 
     private Result changeGrant(String path, String code, String token, boolean granted, Result snapshot) throws Exception {

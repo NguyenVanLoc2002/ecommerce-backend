@@ -89,9 +89,40 @@ public class StaffPermissionManagement {
         return new Preview(target.version(), List.copyOf(changes), List.copyOf(review));
     }
 
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public OverridePreview previewOverride(UUID userId, Scope scope, String code, Effect effect, String version) {
+        if (!Scope.GLOBAL.equals(scope)) {
+            throw new AppException(ErrorCode.BAD_REQUEST, "Override preview requires GLOBAL scope with an empty key");
+        }
+        OverrideContext context = validateOverride(userId, scope, code, effect, version);
+        List<Rule> rules = permissions.loadOverrides(userId);
+        Decision before = decision(context.target(), context, rules);
+        Rule proposed = effect == null ? null : new Rule(code, scope, effect);
+        Decision after = permissions.decision(context.target(), scope, context.policy(), context.definition(), proposed);
+        return new OverridePreview(context.target().version(), before, after);
+    }
+
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public View override(UUID userId, Scope scope, String code, Effect effect, String version, String reason) {
         permissions.lockStaffWrites();
+        OverrideContext context = validateOverride(userId, scope, code, effect, version);
+        String explanation = StaffDelegation.requireReason(reason);
+        List<Rule> previous = permissions.loadOverrides(userId);
+        Decision before = decision(context.target(), context, previous);
+        if (Objects.equals(before.override(), effect)) {
+            return view(context.target(), context.scope(), context.policy(), previous);
+        }
+
+        permissions.saveOverride(userId, code, context.scope(), effect);
+        Account updated = permissions.requireStaffAccount(userId);
+        List<Rule> overrides = permissions.loadOverrides(userId);
+        Decision after = decision(updated, context, overrides);
+        audit(AuditAction.STAFF_PERMISSION_OVERRIDE_CHANGED, "USER", userId.toString(),
+                new Change(context.actorId(), context.scope(), code, before, after, explanation));
+        return view(updated, context.scope(), context.policy(), overrides);
+    }
+
+    private OverrideContext validateOverride(UUID userId, Scope scope, String code, Effect effect, String version) {
         Account actor = activeActor();
         Account target = permissions.requireStaffAccount(userId);
         RoleName actorRole = requireOtherUser(actor, target);
@@ -113,20 +144,7 @@ public class StaffPermissionManagement {
         }
 
         checkVersion(version, target.version());
-        String explanation = StaffDelegation.requireReason(reason);
-        List<Rule> previous = permissions.loadOverrides(userId);
-        var before = decision(target, scope, policy, previous, code);
-        if (Objects.equals(before.override(), effect)) {
-            return view(target, scope, policy, previous);
-        }
-
-        permissions.saveOverride(userId, code, scope, effect);
-        Account updated = permissions.requireStaffAccount(userId);
-        List<Rule> overrides = permissions.loadOverrides(userId);
-        var after = decision(updated, scope, policy, overrides, code);
-        audit(AuditAction.STAFF_PERMISSION_OVERRIDE_CHANGED, "USER", userId.toString(),
-                new Change(actor.id(), scope, code, before, after, explanation));
-        return view(updated, scope, policy, overrides);
+        return new OverrideContext(actor.id(), target, scope, policy, definition);
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -237,9 +255,11 @@ public class StaffPermissionManagement {
         return definition;
     }
 
-    private Decision decision(Account account, Scope scope, Policy policy, List<Rule> rules, String code) {
-        return permissions.decisions(account, scope, policy, rules).stream()
-                .filter(decision -> decision.code().equals(code)).findFirst().orElseThrow();
+    private Decision decision(Account account, OverrideContext context, List<Rule> rules) {
+        Rule matching = rules.stream()
+                .filter(rule -> context.scope().equals(rule.scope()) && context.definition().code().equals(rule.code()))
+                .findFirst().orElse(null);
+        return permissions.decision(account, context.scope(), context.policy(), context.definition(), matching);
     }
 
     private View view(Account account, Policy policy, List<Rule> rules) {
@@ -270,7 +290,9 @@ public class StaffPermissionManagement {
                        List<Decision> permissions) {}
     public record Diff(Decision before, Decision after) {}
     public record Preview(String version, List<Diff> changes, List<String> reviewRequired) {}
+    public record OverridePreview(String version, Decision before, Decision after) {}
     public record RolePermission(Definition permission, boolean granted) {}
     public record RoleGrants(RoleName role, String version, List<RolePermission> permissions) {}
+    private record OverrideContext(UUID actorId, Account target, Scope scope, Policy policy, Definition definition) {}
     private record Change(UUID actorId, Scope scope, String code, Object before, Object after, String reason) {}
 }

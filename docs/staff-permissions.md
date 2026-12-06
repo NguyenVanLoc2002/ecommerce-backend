@@ -30,6 +30,7 @@ Use the standard response envelope. UUIDs are strings. Send the version string v
 | `GET /users/{id}/warehouse-assignments` | Returns `userId`, `kind` (`STAFF_ACCESS` or `ADMIN_DELEGATION`), `warehouseIds`, and `version`. ADMIN sees assignments within its own management scope. |
 | `PUT /users/{id}/warehouse-assignments/{warehouseId}` | Send `assigned` (boolean), `version`, and `reason`. Returns the updated list and version. Use `false` to revoke. |
 | `PUT /users/{id}/permissions/{code}/override` | Body with `scope`, `mode`, `version`, `reason`. Returns the updated user decisions and version. |
+| `POST /users/{id}/permissions/{code}/override/preview` | Body with `scope` (`GLOBAL` and an empty key), `mode`, and `version`. Returns `version`, `before`, and `after` for one override. |
 | `POST /users/{id}/permissions/preview` | Body with `roles`. Returns `version`, `changes` with `before` and `after`, and a list of permission codes under `reviewRequired`. |
 | `GET /roles/{role}/permissions` | SUPER_ADMIN reads the catalog, direct grants for the requested role and policy version. |
 | `PUT /roles/{role}/permissions/{code}` | SUPER_ADMIN changes a direct role grant. Send `granted`, `version` and `reason`. Set query parameter `scope=WAREHOUSE` for the STAFF grant of `inventory.reservations`. Other role grants default to GLOBAL. |
@@ -54,3 +55,5 @@ ADMIN may change overrides on another STAFF account for permissions in the seede
 After role preview, send its `version` as `permissionVersion` on the existing `PATCH /users/{id}` alongside the desired roles and reason. Legacy PATCH callers may omit this field. A persisted role change removes ALLOW overrides that fall outside the new role boundary and records them in the user audit. DENY overrides stay recorded. Preview reports overrides whose inheritance or eligibility changes.
 
 A stale write returns `409 CONCURRENT_MODIFICATION`. Reload the target and review the change before retrying. Scope and delegation denials are `403 FORBIDDEN`. Unsupported scope values or unknown codes return `400 BAD_REQUEST`. Reasons must contain 1–500 characters after trimming. Changed overrides and role mappings record the actor, scope, permission, before and after values, reason and database audit timestamp.
+
+Override preview applies the same GLOBAL delegation and role constraints as the write and evaluates the proposed decision from a read-only snapshot. It does not change the override, account version, or audit log. Send the returned version verbatim with the reviewed mode and a reason on PUT. Both preview and PUT return `409 CONCURRENT_MODIFICATION` for a stale version. Warehouse overrides continue to use the existing write contract.

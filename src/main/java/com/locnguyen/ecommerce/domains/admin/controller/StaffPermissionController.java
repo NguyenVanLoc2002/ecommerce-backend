@@ -3,6 +3,7 @@ package com.locnguyen.ecommerce.domains.admin.controller;
 import com.locnguyen.ecommerce.common.constants.AppConstants;
 import com.locnguyen.ecommerce.common.response.ApiResponse;
 import com.locnguyen.ecommerce.domains.admin.service.StaffPermissionManagement;
+import com.locnguyen.ecommerce.domains.admin.service.StaffPermissionManagement.OverridePreview;
 import com.locnguyen.ecommerce.domains.admin.service.StaffPermissionManagement.Preview;
 import com.locnguyen.ecommerce.domains.admin.service.StaffPermissionManagement.RoleGrants;
 import com.locnguyen.ecommerce.domains.admin.service.StaffPermissionManagement.View;
@@ -57,6 +58,14 @@ public class StaffPermissionController {
         return ApiResponse.success(management.preview(id, request.roles()));
     }
 
+    @PostMapping("/users/{id}/permissions/{code}/override/preview")
+    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN')")
+    public ApiResponse<OverridePreview> previewOverride(@PathVariable UUID id, @PathVariable String code,
+                                                        @Valid @RequestBody OverridePreviewRequest request) {
+        return ApiResponse.success(management.previewOverride(id, request.scope(), code,
+                request.mode().effect(), request.version()));
+    }
+
     @PutMapping("/users/{id}/permissions/{code}/override")
     @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN')")
     public ApiResponse<View> update(@PathVariable UUID id, @PathVariable String code,
@@ -81,6 +90,9 @@ public class StaffPermissionController {
     }
 
     public record PreviewRequest(@NotEmpty Set<@NotNull RoleName> roles) {}
+
+    public record OverridePreviewRequest(@NotNull Scope scope, @NotNull Mode mode,
+                                         @NotBlank @Size(max = 45) String version) {}
 
     public record OverrideRequest(@NotNull Scope scope, @NotNull Mode mode,
                                   @NotBlank @Size(max = 45) String version, @NotBlank String reason) {}
