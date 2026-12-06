@@ -286,7 +286,7 @@ public class PaymentRefundServiceImpl implements PaymentRefundService {
         String refundCode = refund.getRefundCode();
         List<PaymentRefund> completedRefunds = refundRepository.findByPaymentIdAndStatusIn(
                 payment.getId(), List.of(RefundStatus.COMPLETED));
-        if (providerRefundId != null && completedRefunds.stream()
+        if (providerRefundId != null && !providerRefundId.isBlank() && completedRefunds.stream()
                 .anyMatch(row -> providerRefundId.equals(row.getProviderRefundId()))) {
             throw new AppException(ErrorCode.CONFLICT, "This refund reference was already settled");
         }
