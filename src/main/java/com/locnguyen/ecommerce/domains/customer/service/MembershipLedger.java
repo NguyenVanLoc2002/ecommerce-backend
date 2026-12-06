@@ -30,7 +30,7 @@ public class MembershipLedger {
 
     @Transactional(propagation = Propagation.MANDATORY)
     public boolean record(Customer customer, UUID orderId, String version, Source source, String reference,
-                          long pointsDelta, BigDecimal retainedNetAmount) {
+                          long pointsDelta, BigDecimal retainedNetAmount, OrderDocument document) {
         repository.lock(customer);
         if (alreadyRecorded(source, reference)) {
             return false;
@@ -52,16 +52,18 @@ public class MembershipLedger {
             recoveryDelta = -pointsDelta - recovered;
         }
 
+        long qualifyingDelta = Math.max(pointsDelta, -Math.max(0, qualifying));
         long nextAvailable = Math.addExact(available, availableDelta);
-        long nextQualifying = Math.addExact(qualifying, pointsDelta);
+        long nextQualifying = Math.addExact(qualifying, qualifyingDelta);
         long nextRecovery = Math.addExact(recovery, recoveryDelta);
         var oldTier = policy.progress(available, qualifying).tier();
         var newTier = policy.progress(nextAvailable, nextQualifying).tier();
 
         repository.append(new Entry(customer.getId(), orderId, version, source.name(), reference,
-                availableDelta, pointsDelta, recoveryDelta, retainedNetAmount,
+                availableDelta, qualifyingDelta, recoveryDelta, retainedNetAmount,
                 oldTier.name(), newTier.name(), SecurityUtils.getCurrentUsernameOrSystem(),
-                available, nextAvailable, null, null, null, null, null));
+                available, nextAvailable, null, null, document.type(), document.reference(),
+                qualifyingDelta == pointsDelta ? document.reason() : "Qualifying reversal limited to the current balance"));
 
         customer.setLoyaltyPoints(nextAvailable);
         customer.setQualifyingPoints(nextQualifying);
@@ -120,4 +122,6 @@ public class MembershipLedger {
     }
 
     public record Document(UUID actorId, String type, String reference, String reason) {}
+
+    public record OrderDocument(String type, String reference, String reason) {}
 }

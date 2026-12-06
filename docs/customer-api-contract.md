@@ -234,7 +234,7 @@ These non-admin paths exist in code but are admin/staff endpoints, not customer 
   - `id`, `email`, `firstName`, `lastName`, `phoneNumber`
   - `status`, `roles`
   - `emailVerified` (boolean, false until the dedicated OTP flow succeeds)
-  - `customerId`, `gender`, `birthDate`, `avatarUrl`, `loyaltyPoints`
+  - `customerId`, `gender`, `birthDate`, `avatarUrl`, `loyaltyPoints`, `membership`
   - `createdAt`
 - `UpdateProfileRequest`
   - `firstName`: optional, max 100
@@ -249,6 +249,13 @@ These non-admin paths exist in code but are admin/staff endpoints, not customer 
 - Description: get current user profile
 - Response:
   - `ApiResponse<UserProfileResponse>`
+
+For a customer profile, `membership` provides `availablePoints`, `qualifyingPoints`, `tier`, `nextTier`, `pointsToNextTier`, and `progressPercent`. `loyaltyPoints` remains the available balance for existing clients. `DIAMOND` returns `nextTier: null`, `pointsToNextTier: 0`, and `progressPercent: 100`. Profiles on older Backend versions may omit `membership`.
+
+### GET `/api/v1/loyalty/ledger`
+
+- Access is limited to the authenticated customer's own history.
+- The response wraps `PagedResponse<LedgerEntry>`. Filters, ordering, and nullable fields are defined in [Customer membership](customer-membership.md#membership-api).
 
 ### PATCH `/api/v1/me`
 

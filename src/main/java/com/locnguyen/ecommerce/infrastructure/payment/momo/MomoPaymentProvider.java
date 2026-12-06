@@ -93,7 +93,7 @@ public class MomoPaymentProvider implements PaymentProvider {
             JsonNode json = objectMapper.readTree(payload);
             JsonNode amountNode = json.get("amount");
             if (amountNode == null || amountNode.isNull()) return null;
-            return BigDecimal.valueOf(amountNode.asLong());
+            return new BigDecimal(amountNode.asText());
         } catch (Exception e) {
             log.debug("MoMo extractAmount: failed to parse payload â€” {}", e.getMessage());
             return null;

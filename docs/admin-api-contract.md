@@ -2237,8 +2237,8 @@ is intentionally outside the surface of this module.
   - `phoneNumber`: partial match on linked user's phone
   - `status`: `UserStatus` (`ACTIVE`, `INACTIVE`, `LOCKED`) — applied to the linked user
   - `gender`: `Gender` (`MALE`, `FEMALE`, `OTHER`)
-  - `minLoyaltyPoints`: optional, inclusive lower bound
-  - `maxLoyaltyPoints`: optional, inclusive upper bound
+  - `minLoyaltyPoints`: optional, inclusive lower bound on available points
+  - `maxLoyaltyPoints`: optional, inclusive upper bound on available points
   - `dateFrom`: optional ISO date — inclusive lower bound on `Customer.createdAt`
   - `dateTo`: optional ISO date — inclusive upper bound on `Customer.createdAt`
   - `isDeleted`: optional — `false` = active only (default), `true` = deleted only
@@ -2247,6 +2247,7 @@ is intentionally outside the surface of this module.
   - `id` (customerId), `userId`, `email`
   - `firstName`, `lastName`, `phoneNumber`
   - `status` (from linked user), `gender`, `birthDate`, `avatarUrl`, `avatarStorageKey`, `loyaltyPoints`
+  - `membership`: `availablePoints`, `qualifyingPoints`, `tier`, `nextTier`, `pointsToNextTier`, `progressPercent`. `loyaltyPoints` is the available balance. `DIAMOND` has `nextTier: null`, `pointsToNextTier: 0`, and `progressPercent: 100`.
   - `createdAt`, `updatedAt` (from `Customer`)
   - never exposes the user's `passwordHash`
 - `UpdateCustomerRequest` — all fields optional, partial update
@@ -2264,6 +2265,8 @@ is intentionally outside the surface of this module.
 - `GET` endpoints: `STAFF`, `ADMIN`, `SUPER_ADMIN`
 - `PATCH` and `DELETE`: `ADMIN`, `SUPER_ADMIN`
 - All endpoints require `Authorization: Bearer <accessToken>`
+
+The membership routes use Loyalty permissions. `GET /api/v1/admin/customers/{customerId}/membership/ledger` allows ADMIN, SUPER_ADMIN, and STAFF assigned to Loyalty support. ADMIN and SUPER_ADMIN can propose adjustments. A different SUPER_ADMIN must approve before balances change. See [Customer membership](customer-membership.md#membership-api) for history filters, document references, and the adjustment contract.
 
 ### Pagination & sorting
 

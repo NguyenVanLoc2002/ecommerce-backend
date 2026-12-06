@@ -52,6 +52,11 @@ public class MockPaymentProvider implements PaymentProvider {
         return parsed != null && "SUCCESS".equalsIgnoreCase(parsed.status());
     }
 
+    @Override
+    public boolean matchesWebhookAmount(Payment payment, String payload, boolean successful) {
+        return true;
+    }
+
     /** Returns the {@code providerTxnId} field value, or {@code null} if missing or unparseable. */
     @Override
     public String extractProviderTxnId(String payload) {

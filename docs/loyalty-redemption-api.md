@@ -29,6 +29,8 @@ BE #85 sở hữu tài khoản điểm và ledger duy nhất. Use case đổi qu
 
 Admin #71 và #81 dùng cùng `GET /admin/customers/{customerId}/membership/ledger`. Customer đọc lịch sử của mình tại `GET /loyalty/ledger`. Trang gốc 0, mặc định 20, tối đa 100, sắp theo `occurredAt DESC, id DESC`. Filter `type`, `from` (bao gồm), `to` (loại trừ), `documentRef` (khớp chính xác), kết hợp AND. Dòng V67 cũ có thể thiếu số dư trước/sau và chứng từ. Trả `null` cho dữ liệu lịch sử chưa xác minh, giữ delta gốc. `orderId` có giá trị khi có nguồn đơn, `redemptionId` có giá trị khi đổi quà. Điều chỉnh thủ công đi qua membership của BE #85 và có người phê duyệt khác người đề nghị.
 
+Dòng mới của đơn hàng dùng `documentType: ORDER` và `documentRef` là mã đơn. Bút toán hoàn tiền hoặc đối soát khoản hoàn dùng `documentType: REFUND` và `documentRef` là mã hoàn tiền. Customer nhận `actor` và `reason` bằng `null`.
+
 ## Quyền và idempotency
 
 | Quyền | Customer | CSKH | Kho | ADMIN | SUPER_ADMIN |

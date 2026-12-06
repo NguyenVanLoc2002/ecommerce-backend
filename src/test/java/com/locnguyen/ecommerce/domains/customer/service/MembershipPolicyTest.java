@@ -4,6 +4,7 @@ import com.locnguyen.ecommerce.common.config.MembershipProperties;
 import com.locnguyen.ecommerce.domains.customer.entity.Customer;
 import com.locnguyen.ecommerce.domains.customer.model.MembershipProgress.Tier;
 import com.locnguyen.ecommerce.domains.customer.repository.MembershipLedgerRepository;
+import com.locnguyen.ecommerce.domains.customer.service.MembershipLedger.OrderDocument;
 import com.locnguyen.ecommerce.domains.customer.service.MembershipLedger.Source;
 import com.locnguyen.ecommerce.domains.order.model.OrderMembershipSnapshot;
 import java.math.BigDecimal;
@@ -40,9 +41,10 @@ class MembershipPolicyTest {
         customer.setLoyaltyPoints(5);
         customer.setQualifyingPoints(510);
         UUID order = UUID.randomUUID();
+        var refund = new OrderDocument("REFUND", "refund-test", null);
 
         assertThat(ledger.record(customer, order, "v1", Source.REFUND_SETTLED, "refund-test", -20,
-                BigDecimal.ZERO)).isTrue();
+                BigDecimal.ZERO, refund)).isTrue();
         assertThat(customer.getLoyaltyPoints()).isZero();
         assertThat(customer.getQualifyingPoints()).isEqualTo(490);
         assertThat(customer.getMembershipRecoveryPoints()).isEqualTo(15);
@@ -50,13 +52,30 @@ class MembershipPolicyTest {
 
         when(repository.exists("REFUND_SETTLED", "refund-test")).thenReturn(true);
         assertThat(ledger.record(customer, order, "v1", Source.REFUND_SETTLED, "refund-test", -20,
-                BigDecimal.ZERO)).isFalse();
+                BigDecimal.ZERO, refund)).isFalse();
 
         assertThat(ledger.record(customer, UUID.randomUUID(), "v1", Source.ORDER_COMPLETED, "later-order", 20,
-                new BigDecimal("200000"))).isTrue();
+                new BigDecimal("200000"), new OrderDocument("ORDER", "later-order", null))).isTrue();
         assertThat(customer.getLoyaltyPoints()).isEqualTo(5);
         assertThat(customer.getQualifyingPoints()).isEqualTo(510);
         assertThat(customer.getMembershipRecoveryPoints()).isZero();
+    }
+
+    @Test
+    void refundAfterManualQualifyingReductionRecordsActualDelta() {
+        var properties = new MembershipProperties(null, "v1", 10_000, 500, 1500, 3000);
+        var repository = mock(MembershipLedgerRepository.class);
+        var ledger = new MembershipLedger(repository, new MembershipPolicy(properties));
+        var customer = new Customer();
+        customer.setLoyaltyPoints(5);
+        customer.setQualifyingPoints(3);
+
+        assertThat(ledger.record(customer, UUID.randomUUID(), "v1", Source.REFUND_SETTLED, "REF-1", -20,
+                BigDecimal.ZERO, new OrderDocument("REFUND", "REF-1", null))).isTrue();
+        assertThat(customer.getQualifyingPoints()).isZero();
+        assertThat(customer.getMembershipRecoveryPoints()).isEqualTo(15);
+        verify(repository).append(org.mockito.ArgumentMatchers.argThat(entry -> entry.qualifyingDelta() == -3
+                && entry.recoveryDelta() == 15 && "REF-1".equals(entry.documentRef()) && entry.reason() != null));
     }
 
     @ParameterizedTest

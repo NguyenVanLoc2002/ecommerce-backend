@@ -100,6 +100,9 @@ public class PaypalPaymentProvider implements PaymentProvider {
         }
 
         boolean success = "COMPLETED".equals(capture.getStatus());
+        if (success && !matchesAmount(payment, capture.getAmount())) {
+            throw new AppException(ErrorCode.PAYMENT_CALLBACK_INVALID, "PayPal capture amount or currency mismatch");
+        }
         return Optional.of(PaymentProviderCaptureResult.builder()
                 .success(success)
                 .providerTxnId(capture.getId())
@@ -169,8 +172,30 @@ public class PaypalPaymentProvider implements PaymentProvider {
     }
 
     @Override
-    public BigDecimal extractAmount(String payload) {
-        return null;
+    public boolean matchesWebhookAmount(Payment payment, String payload, boolean successful) {
+        if (!successful) {
+            return true;
+        }
+        try {
+            PaypalWebhookEvent event = objectMapper.readValue(payload, PaypalWebhookEvent.class);
+            return event.getResource() != null && matchesAmount(payment, event.getResource().getAmount());
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private boolean matchesAmount(Payment payment, PaypalAmount amount) {
+        if (amount == null || amount.getValue() == null || payment.getProviderAmount() == null
+                || payment.getProviderCurrency() == null
+                || !payment.getProviderCurrency().equals(amount.getCurrencyCode())) {
+            return false;
+        }
+        try {
+            BigDecimal collected = new BigDecimal(amount.getValue());
+            return collected.signum() > 0 && collected.compareTo(payment.getProviderAmount()) == 0;
+        } catch (NumberFormatException e) {
+            return false;
+        }
     }
 
     private PaypalCreateOrderRequest buildCreateOrderRequest(
