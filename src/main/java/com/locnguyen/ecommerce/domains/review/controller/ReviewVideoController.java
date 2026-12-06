@@ -92,6 +92,13 @@ public class ReviewVideoController {
         write(reviews.moderationVideo(reviewId, assetId), request, response);
     }
 
+    @GetMapping("/admin/reviews/{reviewId}/videos/{assetId}/poster")
+    @PreAuthorize("hasAuthority('permission:review.read')")
+    public void moderationPoster(@PathVariable UUID reviewId, @PathVariable UUID assetId,
+                                 HttpServletRequest request, HttpServletResponse response) throws IOException {
+        write(reviews.moderationVideoPoster(reviewId, assetId), request, response);
+    }
+
     private static void write(AssetDownload download, HttpServletRequest request, HttpServletResponse response)
             throws IOException {
         var metadata = download.metadata();

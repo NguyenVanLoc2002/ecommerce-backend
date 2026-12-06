@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.net.ServerSocket;
@@ -23,6 +24,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.BooleanSupplier;
+import javax.imageio.ImageIO;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -175,8 +177,10 @@ class PrivateAssetIntegrationTest {
         assertThat(medium.path("type").asText()).isEqualTo("VIDEO");
         assertThat(medium.path("durationMillis").asLong()).isEqualTo(1000);
         assertThat(medium.path("width").asInt()).isEqualTo(32);
+        assertThat(medium.has("posterUrl")).isFalse();
         String own = "/reviews/my/" + reviewId + "/videos/" + id;
         String staff = "/admin/reviews/" + reviewId + "/videos/" + id;
+        String poster = staff + "/poster";
         String product = "/reviews/product/" + fixture.product() + "/" + reviewId + "/videos/" + id;
         assertThat(send("GET", own, viewer, null, "bytes=0-15").statusCode()).isEqualTo(404);
         assertThat(send("GET", product, viewer, null, "bytes=0-15").statusCode()).isEqualTo(404);
@@ -184,6 +188,26 @@ class PrivateAssetIntegrationTest {
         assertThat(send("GET", staff, owner, null, "bytes=0-15").statusCode()).isEqualTo(403);
         verifyRange(send("GET", own, owner, null, "bytes=0-15"), video);
         verifyRange(send("GET", staff, admin, null, "bytes=0-15"), video);
+        await(() -> Boolean.TRUE.equals(jdbc.queryForObject(
+                "SELECT poster_size_bytes IS NOT NULL FROM stored_assets WHERE id=?", Boolean.class, id)));
+        var adminMedia = check("GET", "/admin/reviews/" + reviewId, admin, null, 200).path("media").get(0);
+        assertThat(adminMedia.path("posterUrl").asText()).isEqualTo("/api/v1" + poster);
+        var adminPage = check("GET", "/admin/reviews?customerId=" + fixture.owner().customerId(), admin, null, 200);
+        var summary = adminPage.path("items").get(0);
+        assertThat(summary.path("mediaCount").asInt()).isEqualTo(1);
+        assertThat(summary.has("media")).isFalse();
+        assertThat(summary.has("mediaPreview")).isFalse();
+        var frame = send("GET", poster, admin, null, null);
+        assertThat(frame.statusCode()).isEqualTo(200);
+        assertThat(frame.headers().firstValue("Content-Type")).contains("image/jpeg");
+        assertThat(frame.headers().firstValue("Cache-Control").orElseThrow()).contains("no-store");
+        var image = ImageIO.read(new ByteArrayInputStream(frame.body()));
+        assertThat(image).isNotNull();
+        assertThat(Math.max(image.getWidth(), image.getHeight())).isLessThanOrEqualTo(240);
+        assertThat(frame.body().length).isLessThanOrEqualTo(64 * 1024);
+        assertThat(send("GET", poster, owner, null, null).statusCode()).isEqualTo(403);
+        assertThat(send("GET", poster, null, null, null).statusCode()).isEqualTo(401);
+        assertThat(send("GET", staff.replace(id, uuid()) + "/poster", admin, null, null).statusCode()).isEqualTo(404);
         assertThat(send("GET", own, owner, null, "bytes=999999999-").statusCode()).isEqualTo(416);
         assertThat(http.send(HttpRequest.newBuilder(URI.create(s3Endpoint() + "/" + BUCKET
                 + "/private/assets/" + id)).GET().build(), HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(403);
@@ -192,7 +216,11 @@ class PrivateAssetIntegrationTest {
         check("DELETE", "/reviews/" + reviewId, admin, null, 200);
         assertThat(send("GET", own, owner, null, null).statusCode()).isEqualTo(404);
         assertThat(send("GET", product, viewer, null, null).statusCode()).isEqualTo(404);
+        assertThat(send("GET", poster, admin, null, null).statusCode()).isEqualTo(404);
         await(() -> state(id).equals("DELETED"));
+        try (var storage = s3()) {
+            assertThat(storage.listObjectsV2(r -> r.bucket(BUCKET).prefix("private/posters/" + id)).contents()).isEmpty();
+        }
     }
 
     @Test

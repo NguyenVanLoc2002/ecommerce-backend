@@ -67,6 +67,9 @@ public class StoredAsset {
     private UUID scanClaim;
     private int scanAttempts;
     private Instant nextDeleteAt;
+    private Integer posterSizeBytes;
+    private Instant nextPosterAt;
+    private int posterAttempts;
 
     public StoredAsset(UUID owner, AssetPurpose purpose, UUID subject, AssetUploadRequest request,
                        int partSize, Instant now) {
@@ -89,6 +92,7 @@ public class StoredAsset {
 
     public boolean multipart() { return partSize > 0; }
     public String stagingKey() { return "private/staging/" + id; }
+    public String posterKey() { return "private/posters/" + id + ".jpg"; }
     public int partCount() { return multipart() ? (int) ((sizeBytes + partSize - 1) / partSize) : 1; }
     public long partLength(int n) { return multipart() ? Math.min(partSize, sizeBytes - (n - 1L) * partSize) : sizeBytes; }
     public boolean expired(Instant now) { return expiresAt != null && !expiresAt.isAfter(now); }
@@ -133,7 +137,20 @@ public class StoredAsset {
         videoWidth = width;
         videoHeight = height;
         durationMillis = duration;
+        if (outcome == AssetState.AVAILABLE && purpose == AssetPurpose.REVIEW_VIDEO) nextPosterAt = now;
     }
+
+    public void claimPoster(Instant next) {
+        posterAttempts++;
+        nextPosterAt = next;
+    }
+
+    public void finishPoster(int size) {
+        posterSizeBytes = size;
+        nextPosterAt = null;
+    }
+
+    public void retryPoster(Instant next) { nextPosterAt = next; }
 
     public void retryScan(Instant next) {
         scanClaim = null;
@@ -160,6 +177,7 @@ public class StoredAsset {
         expiresAt = null;
         nextScanAt = null;
         scanClaim = null;
+        nextPosterAt = null;
         nextDeleteAt = cleanupAfterSignatures(now);
     }
 
@@ -174,6 +192,7 @@ public class StoredAsset {
         videoWidth = null;
         videoHeight = null;
         durationMillis = null;
+        posterSizeBytes = null;
     }
 
     public void retryDelete(Instant at) { nextDeleteAt = at; }
@@ -181,7 +200,8 @@ public class StoredAsset {
 
     public AssetMetadata metadata() {
         return new AssetMetadata(id, filename, contentType, sizeBytes,
-                displayPosition == null ? 0 : displayPosition, videoWidth, videoHeight, durationMillis);
+                displayPosition == null ? 0 : displayPosition, videoWidth, videoHeight, durationMillis,
+                posterSizeBytes != null);
     }
 
     private Instant cleanupAfterSignatures(Instant now) {

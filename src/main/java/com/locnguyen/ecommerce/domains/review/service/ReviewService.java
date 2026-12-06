@@ -31,6 +31,8 @@ public interface ReviewService {
 
     AssetDownload moderationVideo(UUID reviewId, UUID assetId);
 
+    AssetDownload moderationVideoPoster(UUID reviewId, UUID assetId);
+
     ReviewResponse getMyReview(Customer customer, UUID reviewId);
 
     ReviewResponse getProductReview(UUID productId, UUID reviewId);

@@ -149,6 +149,12 @@ public class ReviewServiceImpl implements ReviewService {
     }
 
     @Override
+    public AssetDownload moderationVideoPoster(UUID reviewId, UUID assetId) {
+        findOrThrow(reviewId);
+        return privateAssets.downloadReviewPoster(reviewId, assetId);
+    }
+
+    @Override
     @Transactional(readOnly = true)
     public ReviewResponse getMyReview(Customer customer, UUID reviewId) {
         return detail(reviewRepository.findByIdAndCustomerIdAndDeletedFalse(reviewId, customer.getId())
@@ -374,8 +380,9 @@ public class ReviewServiceImpl implements ReviewService {
         for (AssetMetadata item : videos) {
             String url = com.locnguyen.ecommerce.common.constants.AppConstants.API_V1 + prefix + response.getId()
                     + "/videos/" + item.assetId();
+            String posterUrl = audience == Audience.MODERATOR && item.hasPoster() ? url + "/poster" : null;
             all.add(new ReviewMediaResponse(item.assetId(), "VIDEO", item.contentType(), Math.toIntExact(item.sizeBytes()),
-                    item.width(), item.height(), item.position(), url, null, item.durationMillis()));
+                    item.width(), item.height(), item.position(), url, null, item.durationMillis(), posterUrl));
         }
         response.setMedia(List.copyOf(all));
         return response;

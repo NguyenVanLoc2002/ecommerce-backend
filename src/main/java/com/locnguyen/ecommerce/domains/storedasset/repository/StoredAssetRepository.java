@@ -81,6 +81,14 @@ public interface StoredAssetRepository extends JpaRepository<StoredAsset, UUID> 
     @Query("SELECT a.id FROM StoredAsset a WHERE a.nextScanAt <= :now ORDER BY a.nextScanAt, a.id")
     List<UUID> scansDue(Instant now, Pageable maximum);
 
+    @Query("""
+            SELECT a.id FROM StoredAsset a
+            WHERE a.purpose = :purpose AND a.state = :state AND a.nextPosterAt <= :now
+              AND (a.expiresAt IS NULL OR a.expiresAt > :now)
+            ORDER BY a.nextPosterAt, a.id
+            """)
+    List<UUID> postersDue(AssetPurpose purpose, AssetState state, Instant now, Pageable maximum);
+
     @Query("SELECT a.id FROM StoredAsset a WHERE a.expiresAt <= :now ORDER BY a.expiresAt, a.id")
     List<UUID> expirationsDue(Instant now, Pageable maximum);
 

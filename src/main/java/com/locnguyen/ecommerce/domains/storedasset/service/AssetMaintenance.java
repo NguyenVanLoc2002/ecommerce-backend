@@ -39,9 +39,11 @@ class AssetMaintenance {
     private final PrivateObjectStorage storage;
     private final MalwareScanner scanner;
     private final TransactionTemplate transactions;
+    private final ReviewVideoPosters posters;
     private final AtomicBoolean scanRunning = new AtomicBoolean();
     private final AtomicBoolean cleanupRunning = new AtomicBoolean();
-    private final java.util.concurrent.ExecutorService workers = Executors.newFixedThreadPool(2);
+    private final AtomicBoolean postersRunning = new AtomicBoolean();
+    private final java.util.concurrent.ExecutorService workers = Executors.newFixedThreadPool(3);
 
     private record Scan(UUID assetId, UUID claim, AssetPurpose purpose, String key, String etag,
                         long size, String sha256) {}
@@ -51,6 +53,9 @@ class AssetMaintenance {
 
     @Scheduled(fixedDelayString = "${app.storage.private-assets.cleanup-delay-ms:60000}")
     void pollCleanup() { enqueue(cleanupRunning, this::cleanup); }
+
+    @Scheduled(fixedDelayString = "${app.storage.private-assets.scan-delay-ms:10000}")
+    void pollPosters() { enqueue(postersRunning, posters::generateNext); }
 
     private void enqueue(AtomicBoolean running, Runnable job) {
         if (workers.isShutdown() || !running.compareAndSet(false, true)) return;
@@ -202,6 +207,7 @@ class AssetMaintenance {
                 storage.delete(asset.stagingKey());
             }
             storage.delete(asset.getObjectKey());
+            if (asset.getPurpose() == AssetPurpose.REVIEW_VIDEO) storage.delete(asset.posterKey());
             asset.deleted();
             log.info("Private asset storage removed assetId={}", asset.getId());
         } catch (RuntimeException e) {
