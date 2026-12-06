@@ -9,6 +9,7 @@ import com.locnguyen.ecommerce.domains.address.repository.AddressRepository;
 import com.locnguyen.ecommerce.domains.customer.entity.Customer;
 import com.locnguyen.ecommerce.domains.customer.repository.CustomerRepository;
 import com.locnguyen.ecommerce.domains.customer.service.MembershipLedger;
+import com.locnguyen.ecommerce.domains.customer.service.MembershipLedger.OrderDocument;
 import com.locnguyen.ecommerce.domains.customer.service.MembershipLedger.Source;
 import com.locnguyen.ecommerce.domains.user.entity.User;
 import com.locnguyen.ecommerce.domains.user.enums.RoleName;
@@ -56,6 +57,9 @@ class LoyaltyRedemptionIntegrationTest {
     private static final String LEGACY_CUSTOMER = UUID.randomUUID().toString();
     private static final String LEGACY_USER = UUID.randomUUID().toString();
     private static final String LEGACY_ORDER = UUID.randomUUID().toString();
+    private static final String PRE_MEMBERSHIP_CUSTOMER = UUID.randomUUID().toString();
+    private static final String PRE_MEMBERSHIP_ZERO_CUSTOMER = UUID.randomUUID().toString();
+    private static final String PRE_MEMBERSHIP_ORDER = UUID.randomUUID().toString();
     private static final UUID SUPPORT_ACTOR = UUID.randomUUID();
     private static final UUID WAREHOUSE_ACTOR = UUID.randomUUID();
 
@@ -281,7 +285,7 @@ class LoyaltyRedemptionIntegrationTest {
                 () -> redeem(account, gift, key()).getStatusCode() == HttpStatus.CREATED,
                 () -> transactions.execute(tx -> orderLedger.record(customers.findById(customerId).orElseThrow(),
                         orderId, "test-order-v1", Source.REFUND_SETTLED, orderId.toString(), -70,
-                        BigDecimal.ZERO)));
+                        BigDecimal.ZERO, new OrderDocument("REFUND", orderId.toString(), null))));
         assertThat(results).containsExactly(true, true);
         assertThat(count("SELECT loyalty_points FROM customers WHERE id = ?", account.customer())).isEqualTo(50);
         assertThat(count("SELECT qualifying_points FROM customers WHERE id = ?", account.customer())).isEqualTo(530);
@@ -322,6 +326,24 @@ class LoyaltyRedemptionIntegrationTest {
         assertThat(count("SELECT qualifying_points FROM customers WHERE id = ?", LEGACY_CUSTOMER)).isEqualTo(5);
         assertThat(count("SELECT COUNT(*) FROM flyway_schema_history WHERE version IN ('67', '70', '73') AND success"))
                 .isEqualTo(3);
+    }
+
+    @Test
+    void v67PreservesLegacyBalancesWithoutAwardingForPreviouslyCompletedOrders() {
+        String admin = actor(RoleName.ADMIN);
+        for (String customer : List.of(PRE_MEMBERSHIP_CUSTOMER, PRE_MEMBERSHIP_ZERO_CUSTOMER)) {
+            String route = "/api/v1/admin/customers/" + customer;
+            var profile = data(call(HttpMethod.GET, route, admin, null, null), HttpStatus.OK);
+            int legacy = customer.equals(PRE_MEMBERSHIP_CUSTOMER) ? 42 : 0;
+            assertThat(profile.path("loyaltyPoints").asLong()).isEqualTo(legacy);
+            assertThat(profile.path("membership").path("availablePoints").asLong()).isEqualTo(legacy);
+            assertThat(profile.path("membership").path("qualifyingPoints").asLong()).isZero();
+            assertThat(profile.path("membership").path("tier").asText()).isEqualTo("BRONZE");
+            assertThat(data(call(HttpMethod.GET, route + "/membership/ledger", admin, null, null), HttpStatus.OK)
+                    .path("items")).isEmpty();
+        }
+        assertThat(count("SELECT COUNT(*) FROM orders WHERE id = ? AND membership_policy_version IS NULL",
+                PRE_MEMBERSHIP_ORDER)).isEqualTo(1);
     }
 
     @Test
@@ -409,6 +431,29 @@ class LoyaltyRedemptionIntegrationTest {
     }
 
     private static void seedV67() {
+        Flyway.configure().dataSource(DB.getJdbcUrl(), DB.getUsername(), DB.getPassword()).target("66")
+                .load().migrate();
+        try (var connection = DriverManager.getConnection(DB.getJdbcUrl(), DB.getUsername(), DB.getPassword())) {
+            var jdbc = new JdbcTemplate(new org.springframework.jdbc.datasource.SingleConnectionDataSource(connection, true));
+            for (String customer : List.of(PRE_MEMBERSHIP_CUSTOMER, PRE_MEMBERSHIP_ZERO_CUSTOMER)) {
+                String user = UUID.randomUUID().toString();
+                jdbc.update("""
+                        INSERT INTO users (id, email, password_hash, created_at, updated_at)
+                        VALUES (?, ?, 'test-only', UTC_TIMESTAMP(), UTC_TIMESTAMP())
+                        """, user, user + "@example.test");
+                jdbc.update("""
+                        INSERT INTO customers (id, user_id, loyalty_points, created_at, updated_at)
+                        VALUES (?, ?, ?, UTC_TIMESTAMP(), UTC_TIMESTAMP())
+                        """, customer, user, customer.equals(PRE_MEMBERSHIP_CUSTOMER) ? 42 : 0);
+            }
+            insertOrder(jdbc, PRE_MEMBERSHIP_ORDER, PRE_MEMBERSHIP_CUSTOMER, "PRE-MEMBERSHIP");
+            jdbc.update("""
+                    UPDATE orders SET status = 'COMPLETED', payment_status = 'PAID', paid_at = UTC_TIMESTAMP()
+                    WHERE id = ?
+                    """, PRE_MEMBERSHIP_ORDER);
+        } catch (SQLException failure) {
+            throw new IllegalStateException("Could not seed data before V67", failure);
+        }
         Flyway.configure().dataSource(DB.getJdbcUrl(), DB.getUsername(), DB.getPassword()).target("67")
                 .load().migrate();
         try (var connection = DriverManager.getConnection(DB.getJdbcUrl(), DB.getUsername(), DB.getPassword())) {

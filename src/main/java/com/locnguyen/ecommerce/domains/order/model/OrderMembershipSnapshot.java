@@ -54,6 +54,11 @@ public class OrderMembershipSnapshot {
         returnedNetAmount = returnedNetAmount.add(amount).min(netAmount);
     }
 
+    public void recordFullReturn() {
+        returnedNetAmount = netAmount;
+        needsReconciliation = false;
+    }
+
     public void recordAward(long total) {
         awardedPoints = total;
     }

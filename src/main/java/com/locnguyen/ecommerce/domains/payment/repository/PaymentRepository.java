@@ -28,6 +28,23 @@ public interface PaymentRepository extends JpaRepository<Payment, UUID>,
 
     boolean existsByOrderId(UUID orderId);
 
+    // A locking read sees evidence committed by the previous holder of the order lock.
+    @Query(value = """
+            SELECT t.id
+            FROM payments p
+            JOIN orders o ON o.id = p.order_id
+            JOIN payment_transactions t ON t.payment_id = p.id
+            WHERE p.order_id = :orderId AND p.method = o.payment_method
+              AND p.amount = o.total_amount AND p.paid_at IS NOT NULL
+              AND p.status = o.payment_status AND p.status IN ('PAID', 'PARTIALLY_REFUNDED')
+              AND t.status = 'SUCCESS' AND t.amount = p.amount AND t.method = p.method
+              AND t.reference_id = o.order_code
+              AND ((p.method = 'COD' AND t.reference_type = 'COD_COLLECTION')
+                OR (p.method = 'ONLINE' AND t.reference_type IN ('CAPTURE', 'CALLBACK', 'WEBHOOK')))
+            LIMIT 1 FOR UPDATE
+            """, nativeQuery = true)
+    Optional<String> findFullCollectionEvidence(@Param("orderId") String orderId);
+
     /**
      * Load payment by order with a PESSIMISTIC_WRITE (SELECT ... FOR UPDATE) lock.
      *

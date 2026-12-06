@@ -18,6 +18,8 @@ import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
 
 @Service
 @RequiredArgsConstructor
@@ -29,6 +31,7 @@ public class LoyaltyMembership {
     private final LoyaltyAdjustmentRepository adjustments;
     private final MembershipLedger ledger;
 
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public PagedResponse<LedgerEntry> myHistory(LedgerFilter filter, Pageable page) {
         var actor = access.require(Permission.CUSTOMER);
         var customer = customers.findByUserIdAndDeletedFalse(actor.id())
@@ -36,6 +39,7 @@ public class LoyaltyMembership {
         return history(customer.getId(), filter, page, false);
     }
 
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public PagedResponse<LedgerEntry> adminHistory(UUID id, LedgerFilter filter, Pageable page) {
         access.require(Permission.HISTORY);
         customers.findByIdAndDeletedFalse(id).orElseThrow(() -> new AppException(ErrorCode.CUSTOMER_NOT_FOUND));

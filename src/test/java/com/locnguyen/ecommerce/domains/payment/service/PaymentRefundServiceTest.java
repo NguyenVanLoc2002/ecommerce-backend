@@ -69,6 +69,7 @@ class PaymentRefundServiceTest {
         Order order = new Order();
         ReflectionTestUtils.setField(order, "id", uuid(20));
         order.setPaymentStatus(com.locnguyen.ecommerce.domains.order.enums.PaymentStatus.PAID);
+        order.setTotalAmount(BigDecimal.valueOf(200_000));
         Payment payment = new Payment();
         ReflectionTestUtils.setField(payment, "id", uuid(10));
         payment.setOrder(order);
@@ -100,8 +101,6 @@ class PaymentRefundServiceTest {
         stubReturnLocks(refund);
         when(refundRepository.saveAndFlush(refund)).thenReturn(refund);
         when(refundRepository.save(refund)).thenReturn(refund);
-        when(refundRepository.findByPaymentIdAndStatusIn(eq(payment.getId()), anyList()))
-                .thenReturn(java.util.List.of(refund));
 
         refundService.submitCodReturnRefundEvidence(uuid(20), uuid(2), "TRANSFER01", "maker");
         assertThat(refund.getStatus()).isEqualTo(RefundStatus.PROCESSING);
@@ -134,8 +133,6 @@ class PaymentRefundServiceTest {
         when(paypalClient.getRefund("PS-1")).thenReturn(paypalDetails("PENDING", 4, link),
                 paypalDetails("COMPLETED", 3, link), paypalDetails("COMPLETED", 4, link));
         when(refundRepository.save(refund)).thenReturn(refund);
-        when(refundRepository.findByPaymentIdAndStatusIn(eq(payment.getId()), anyList()))
-                .thenReturn(java.util.List.of(refund));
         refundService.verifyPaypalReturnRefund(uuid(20), uuid(2), "PS-1");
         assertThat(refund.getStatus()).isEqualTo(RefundStatus.PENDING);
         assertThatThrownBy(() -> refundService.verifyPaypalReturnRefund(uuid(20), uuid(2), "PS-1"))
@@ -185,8 +182,6 @@ class PaymentRefundServiceTest {
             PaymentRefund refund = refund("REF-001", RefundStatus.PENDING);
             stubLocks(refund.getPayment());
             when(refundRepository.findByRefundCode("REF-001")).thenReturn(Optional.of(refund));
-            when(refundRepository.findByPaymentIdAndStatusIn(eq(uuid(10)), anyList()))
-                    .thenAnswer(inv -> refund.getStatus() == RefundStatus.COMPLETED ? java.util.List.of(refund) : java.util.List.of());
             when(refundRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
             stubMapper(refund);
 
@@ -209,8 +204,6 @@ class PaymentRefundServiceTest {
             PaymentRefund refund = refund("REF-002", RefundStatus.PENDING);
             stubLocks(refund.getPayment());
             when(refundRepository.findByRefundCode("REF-002")).thenReturn(Optional.of(refund));
-            when(refundRepository.findByPaymentIdAndStatusIn(eq(uuid(10)), anyList()))
-                    .thenAnswer(inv -> java.util.List.of(refund));
             when(refundRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
             stubMapper(refund);
 
@@ -287,8 +280,6 @@ class PaymentRefundServiceTest {
             refund.setAmount(refund.getPayment().getAmount());
             stubLocks(refund.getPayment());
             when(refundRepository.findByRefundCode("REF-007")).thenReturn(Optional.of(refund));
-            when(refundRepository.findByPaymentIdAndStatusIn(eq(uuid(10)), anyList()))
-                    .thenAnswer(inv -> refund.getStatus() == RefundStatus.COMPLETED ? java.util.List.of(refund) : java.util.List.of());
             when(refundRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
             stubMapper(refund);
 

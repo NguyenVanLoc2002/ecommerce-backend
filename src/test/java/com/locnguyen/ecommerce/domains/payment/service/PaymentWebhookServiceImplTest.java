@@ -108,6 +108,7 @@ class PaymentWebhookServiceImplTest {
         when(paymentProvider.extractOrderCode("body")).thenReturn(order.getOrderCode());
         when(paymentProvider.extractProviderTxnId("body")).thenReturn("TXN-MISMATCH");
         when(paymentProvider.extractAmount("body")).thenReturn(new BigDecimal("99.00"));
+        when(paymentProvider.matchesWebhookAmount(payment, "body", false)).thenCallRealMethod();
         when(orderRepository.findByOrderCodeWithLock(order.getOrderCode())).thenReturn(Optional.of(order));
         when(paymentRepository.findByOrderIdWithLock(order.getId())).thenReturn(Optional.of(payment));
         when(transactionRepository.findByProviderTxnId("TXN-MISMATCH")).thenReturn(Optional.empty());
@@ -161,6 +162,7 @@ class PaymentWebhookServiceImplTest {
         when(paymentProvider.extractProviderTxnId("body")).thenReturn("TXN-LATE");
         when(paymentProvider.extractAmount("body")).thenReturn(new BigDecimal("100.00"));
         when(paymentProvider.isSuccess("body")).thenReturn(true);
+        when(paymentProvider.matchesWebhookAmount(payment, "body", true)).thenCallRealMethod();
         when(orderRepository.findByOrderCodeWithLock(order.getOrderCode())).thenReturn(Optional.of(order));
         when(paymentRepository.findByOrderIdWithLock(order.getId())).thenReturn(Optional.of(payment));
         when(transactionRepository.findByProviderTxnId("TXN-LATE")).thenReturn(Optional.empty());

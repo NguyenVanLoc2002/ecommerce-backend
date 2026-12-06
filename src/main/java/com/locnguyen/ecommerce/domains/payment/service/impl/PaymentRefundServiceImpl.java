@@ -218,16 +218,8 @@ public class PaymentRefundServiceImpl implements PaymentRefundService {
         }
         if (!"COMPLETED".equals(verified.status())) return refundMapper.toResponse(refund);
 
-        requireUnusedProviderReference(payment.getId(), reference);
         refund.setSettlementReference("PAYPAL:" + reference);
         return finalizeRefund(refund, payment, payment.getOrder(), orderId, reference);
-    }
-
-    private void requireUnusedProviderReference(UUID paymentId, String reference) {
-        if (reference != null && refundRepository.findByPaymentIdAndStatusIn(paymentId, List.of(RefundStatus.COMPLETED))
-                .stream().anyMatch(row -> reference.equals(row.getProviderRefundId()))) {
-            throw new AppException(ErrorCode.CONFLICT, "This refund reference was already settled");
-        }
     }
 
     private PaymentRefund lockReturnRefund(UUID orderId, UUID returnId) {
@@ -292,16 +284,20 @@ public class PaymentRefundServiceImpl implements PaymentRefundService {
     private RefundResponse finalizeRefund(PaymentRefund refund, Payment payment, Order lockedOrder,
                                           UUID orderId, String providerRefundId) {
         String refundCode = refund.getRefundCode();
+        List<PaymentRefund> completedRefunds = refundRepository.findByPaymentIdAndStatusIn(
+                payment.getId(), List.of(RefundStatus.COMPLETED));
+        if (providerRefundId != null && completedRefunds.stream()
+                .anyMatch(row -> providerRefundId.equals(row.getProviderRefundId()))) {
+            throw new AppException(ErrorCode.CONFLICT, "This refund reference was already settled");
+        }
+        BigDecimal completedAmount = completedRefunds.stream().map(PaymentRefund::getAmount)
+                .reduce(refund.getAmount(), BigDecimal::add);
+
         refund.setStatus(RefundStatus.COMPLETED);
         refund.setProviderRefundId(providerRefundId);
         refund.setRefundedAt(LocalDateTime.now());
         refund = refundRepository.save(refund);
 
-        List<PaymentRefund> completedRefunds = refundRepository.findByPaymentIdAndStatusIn(
-                payment.getId(), List.of(RefundStatus.COMPLETED));
-        BigDecimal completedAmount = completedRefunds.stream()
-                .map(PaymentRefund::getAmount)
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
         if (completedAmount.compareTo(payment.getAmount()) >= 0) {
             payment.setStatus(PaymentRecordStatus.REFUNDED);
             lockedOrder.setPaymentStatus(PaymentStatus.REFUNDED);
@@ -318,7 +314,9 @@ public class PaymentRefundServiceImpl implements PaymentRefundService {
         var lines = refund.getReturnLineAllocations();
         BigDecimal merchandiseAmount = lines == null || lines.isEmpty() ? null
                 : lines.stream().map(ReturnRefundAllocation::amount).reduce(BigDecimal.ZERO, BigDecimal::add);
-        membership.onRefundSettled(lockedOrder, refundCode, merchandiseAmount, payment.getStatus() == PaymentRecordStatus.REFUNDED);
+        boolean fullyRefunded = completedAmount.compareTo(lockedOrder.getTotalAmount()) == 0
+                && payment.getAmount().compareTo(lockedOrder.getTotalAmount()) == 0;
+        membership.onRefundSettled(lockedOrder, refundCode, merchandiseAmount, fullyRefunded);
 
         PaymentTransaction txn = new PaymentTransaction();
         txn.setPayment(payment);

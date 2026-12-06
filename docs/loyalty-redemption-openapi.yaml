@@ -1455,8 +1455,11 @@ components:
           nullable: true
         documentType:
           type: string
+          description: ORDER for an order award or order reconciliation, and REFUND for a refund settlement or refund reconciliation.
+          nullable: true
         documentRef:
           type: string
+          description: Order or refund code for new order-related entries. Historical order entries may omit this metadata.
           nullable: true
         availableDelta:
           type: integer

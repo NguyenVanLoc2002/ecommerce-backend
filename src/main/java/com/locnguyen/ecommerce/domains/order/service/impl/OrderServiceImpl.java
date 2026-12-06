@@ -219,7 +219,7 @@ public class OrderServiceImpl implements OrderService {
             applyVoucherDuringCheckout(savedOrder, customer, request.getVoucherCode());
             applyShippingSelection(savedOrder, request.getCarrierId(), evaluateFreeShipping(savedOrder));
         }
-        membership.capture(savedOrder, pricingTime);
+        membership.capture(savedOrder);
         if (orderTaxEstimates.enabled()) {
             orderRepository.flush();
             if (confirmed) {
@@ -594,7 +594,9 @@ public class OrderServiceImpl implements OrderService {
     public OrderResponse completeOrder(UUID orderId) {
         Order order = findForUpdateOrThrow(orderId);
         String actor = SecurityUtils.getCurrentUsernameOrSystem();
-        ensureOnlinePaymentReceived(order, "complete");
+        if (order.getPaymentStatus() != PaymentStatus.PARTIALLY_REFUNDED || order.getPaidAt() == null) {
+            ensureOnlinePaymentReceived(order, "complete");
+        }
         orderHoldService.requireFulfillmentHold(order);
 
         OrderStatus target = OrderStatus.COMPLETED;

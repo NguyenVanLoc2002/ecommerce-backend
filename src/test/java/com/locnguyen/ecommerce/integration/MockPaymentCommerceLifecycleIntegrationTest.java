@@ -692,7 +692,7 @@ class MockPaymentCommerceLifecycleIntegrationTest {
     @Autowired private ReturnExchangeRepository exchangeRepository;
 
     @Test
-    void exchangeReservation_usesHistoricalPriceAndReleasesExpiredStock() {
+    void exchangeReservation_usesHistoricalPriceAndReleasesExpiredStock() throws Exception {
         CommerceFixture fixture = createFixture();
         var purchased = productVariantRepository.findById(fixture.variantId()).orElseThrow();
         var warehouse = inventoryRepository.findById(fixture.inventoryId()).orElseThrow().getWarehouse();
@@ -707,9 +707,12 @@ class MockPaymentCommerceLifecycleIntegrationTest {
 
         addProductToCart(fixture);
         OrderResponse order = checkout(fixture);
+        initiateMockPayment(order, fixture);
+        completeMockPayment(order.getOrderCode(), "EXCHANGE-" + UUID.randomUUID());
         var storedOrder = orderRepository.findById(order.getId()).orElseThrow();
         storedOrder.setStatus(OrderStatus.DELIVERED);
         orderRepository.saveAndFlush(storedOrder);
+        orderService.completeOrder(order.getId());
         samePrice.setBasePrice(new BigDecimal("140000"));
         productVariantRepository.saveAndFlush(samePrice);
         var noHistory = saveSibling(purchased, "100000");
@@ -806,6 +809,15 @@ class MockPaymentCommerceLifecycleIntegrationTest {
         assertThatThrownBy(() -> invoiceService.generateInvoice(child.getId())).isInstanceOf(AppException.class);
         assertThat(orderService.processOrder(child.getId()).getStatus()).isEqualTo(OrderStatus.PROCESSING);
         assertInventory(alternateInventory.getId(), 1, 1);
+        var replacementOrder = orderRepository.findById(child.getId()).orElseThrow();
+        replacementOrder.setStatus(OrderStatus.DELIVERED);
+        orderRepository.saveAndFlush(replacementOrder);
+        orderService.completeOrder(child.getId());
+        assertThat(customerRepository.findById(fixture.customer().getId()).orElseThrow().getQualifyingPoints())
+                .isEqualTo(10L * ORDER_QUANTITY);
+        assertThat(jdbc.sql("SELECT order_id FROM customer_membership_ledger WHERE customer_id = :customer")
+                .param("customer", fixture.customer().getId().toString()).query(String.class).list())
+                .containsExactly(order.getId().toString());
     }
 
     private record ExchangeRaceResult(String key, ExchangeResponse exchange, ErrorCode error) {}
@@ -1291,6 +1303,115 @@ class MockPaymentCommerceLifecycleIntegrationTest {
             assertThat(jdbc.sql("SELECT COUNT(*) FROM customer_membership_ledger WHERE order_id = :orderId")
                     .param("orderId", order.getId().toString()).query(Long.class).single()).isEqualTo(2);
         }
+    }
+
+    @Test
+    void codPaidStatusWithoutEvidenceOfTheFullAmountRequiresReconciliation() throws Exception {
+        var fixture = createFixture();
+        addProductToCart(fixture);
+        var response = checkout(fixture, PaymentMethod.COD);
+        var order = orderRepository.findById(response.getId()).orElseThrow();
+        order.setStatus(OrderStatus.DELIVERED);
+        orderRepository.saveAndFlush(order);
+        paymentService.completeCodPayment(order.getId());
+        var payment = paymentRepository.findByOrderId(order.getId()).orElseThrow();
+        jdbc.sql("UPDATE payment_transactions SET amount = amount - 1 WHERE payment_id = :payment AND reference_type = 'COD_COLLECTION'")
+                .param("payment", payment.getId().toString()).update();
+
+        orderService.completeOrder(order.getId());
+
+        var admin = staffToken("ADMIN");
+        String path = "/customers/" + fixture.customer().getId();
+        var profile = adminHttp(admin, "GET", path, null, 200).path("data");
+        assertThat(profile.path("membership").path("qualifyingPoints").asLong()).isZero();
+        var ledger = adminHttp(admin, "GET", path + "/membership/ledger?size=1&documentRef=" + order.getOrderCode(),
+                null, 200).path("data");
+        assertThat(ledger.path("totalItems").asLong()).isEqualTo(1);
+        var entry = ledger.path("items").get(0);
+        assertThat(entry.path("type").asText()).isEqualTo("RECONCILIATION_REQUIRED");
+        assertThat(entry.path("availableDelta").asLong()).isZero();
+        assertThat(entry.path("reason").asText()).contains("collection evidence");
+    }
+
+    @Test
+    void codCollectionAndCompletionCanRaceWithoutDuplicatingTheAward() {
+        var fixture = createFixture();
+        addProductToCart(fixture);
+        var response = checkout(fixture, PaymentMethod.COD);
+        var order = orderRepository.findById(response.getId()).orElseThrow();
+        order.setStatus(OrderStatus.DELIVERED);
+        orderRepository.saveAndFlush(order);
+        var start = new CountDownLatch(1);
+        var ready = new CountDownLatch(2);
+        var collection = CompletableFuture.runAsync(() -> {
+            ready.countDown();
+            awaitStart(start);
+            paymentService.completeCodPayment(order.getId());
+        });
+        var completion = CompletableFuture.runAsync(() -> {
+            ready.countDown();
+            awaitStart(start);
+            orderService.completeOrder(order.getId());
+        });
+        awaitStart(ready);
+        start.countDown();
+        CompletableFuture.allOf(collection, completion).join();
+        paymentService.completeCodPayment(order.getId());
+
+        var member = customerRepository.findById(fixture.customer().getId()).orElseThrow();
+        assertThat(member.getLoyaltyPoints()).isEqualTo(10L * ORDER_QUANTITY);
+        assertThat(member.getQualifyingPoints()).isEqualTo(10L * ORDER_QUANTITY);
+        assertThat(jdbc.sql("SELECT source_type FROM customer_membership_ledger WHERE order_id = :orderId")
+                .param("orderId", order.getId().toString()).query(String.class).list()).containsExactly("ORDER_COMPLETED");
+    }
+
+    @Test
+    void verifiedReturnCanReducePointsAfterAnUnallocatedRefundAndFullReversalClearsTheFlag() throws Exception {
+        var fixture = createFixture();
+        addProductToCart(fixture);
+        var response = checkout(fixture, PaymentMethod.COD);
+        var order = orderRepository.findById(response.getId()).orElseThrow();
+        order.setStatus(OrderStatus.DELIVERED);
+        orderRepository.saveAndFlush(order);
+        paymentService.completeCodPayment(order.getId());
+        orderService.completeOrder(order.getId());
+
+        var item = orderItemRepository.findByOrderIdOrderByCreatedAtAsc(order.getId()).get(0);
+        var returned = inspectOneDefectiveReturn(fixture, response, item.getId(), "verified-partial");
+        var verified = returnRefundService.prepare(order.getId(), returned.id());
+        var payment = paymentRepository.findByOrderId(order.getId()).orElseThrow();
+        BigDecimal unallocatedAmount = BigDecimal.ONE;
+        var unallocated = paymentRefundService.initiateRefund(payment.getId(), new RefundRequest(unallocatedAmount, "Unallocated", null));
+        String unallocatedReference = "unallocated-" + order.getId();
+        paymentRefundService.completeRefund(unallocated.refundCode(), unallocatedReference);
+        assertThat(customerRepository.findById(fixture.customer().getId()).orElseThrow().getQualifyingPoints()).isEqualTo(20);
+
+        paymentRefundService.submitCodReturnRefundEvidence(order.getId(), returned.id(), "receipt-" + order.getId(), "maker");
+        paymentRefundService.confirmCodReturnRefund(order.getId(), returned.id(), "checker");
+        paymentRefundService.confirmCodReturnRefund(order.getId(), returned.id(), "checker");
+        var member = customerRepository.findById(fixture.customer().getId()).orElseThrow();
+        assertThat(member.getQualifyingPoints()).isEqualTo(10);
+        assertThat(member.getLoyaltyPoints()).isEqualTo(10);
+        assertThat(orderRepository.findById(order.getId()).orElseThrow().getMembershipSnapshot().isNeedsReconciliation()).isTrue();
+
+        var finalRefund = paymentRefundService.initiateRefund(payment.getId(), new RefundRequest(
+                payment.getAmount().subtract(verified.amount()).subtract(unallocatedAmount), "Remaining", null));
+        assertThatThrownBy(() -> paymentRefundService.completeRefund(finalRefund.refundCode(), unallocatedReference))
+                .isInstanceOf(AppException.class).extracting("errorCode").isEqualTo(ErrorCode.CONFLICT);
+        paymentRefundService.completeRefund(finalRefund.refundCode(), "remaining-" + order.getId());
+
+        var snapshot = orderRepository.findById(order.getId()).orElseThrow().getMembershipSnapshot();
+        assertThat(snapshot.getAwardedPoints()).isZero();
+        assertThat(snapshot.isNeedsReconciliation()).isFalse();
+        var admin = staffToken("ADMIN");
+        String route = "/customers/" + fixture.customer().getId() + "/membership/ledger";
+        var ledger = adminHttp(admin, "GET", route + "?size=1&documentRef=" + verified.refundCode(), null, 200).path("data");
+        assertThat(ledger.path("totalItems").asLong()).isEqualTo(1);
+        var entry = ledger.path("items").get(0);
+        assertThat(entry.path("type").asText()).isEqualTo("REFUND_SETTLED");
+        assertThat(entry.path("orderId").asText()).isEqualTo(order.getId().toString());
+        assertThat(entry.path("qualifyingDelta").asLong()).isEqualTo(-10);
+        assertThat(entry.path("availableAfter").asLong()).isEqualTo(10);
     }
 
     @Test
@@ -2410,9 +2531,13 @@ class MockPaymentCommerceLifecycleIntegrationTest {
     }
 
     private OrderResponse checkout(CommerceFixture fixture) {
+        return checkout(fixture, PaymentMethod.ONLINE);
+    }
+
+    private OrderResponse checkout(CommerceFixture fixture, PaymentMethod paymentMethod) {
         CreateOrderRequest request = new CreateOrderRequest();
         request.setShippingAddressId(fixture.addressId());
-        request.setPaymentMethod(PaymentMethod.ONLINE);
+        request.setPaymentMethod(paymentMethod);
         return orderService.createOrder(fixture.customer(), request, UUID.randomUUID().toString());
     }
 
