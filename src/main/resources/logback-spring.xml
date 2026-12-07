@@ -152,4 +152,10 @@
         <logger name="org.springframework.cache" level="WARN"/>
     </springProfile>
 
+    <!-- Keep startup diagnostics visible before an environment has been selected. -->
+    <springProfile name="!dev &amp; !staging &amp; !prod &amp; !test">
+        <root level="WARN">
+            <appender-ref ref="CONSOLE"/>
+        </root>
+    </springProfile>
 </configuration>
