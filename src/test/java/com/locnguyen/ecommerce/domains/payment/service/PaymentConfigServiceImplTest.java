@@ -64,7 +64,7 @@ class PaymentConfigServiceImplTest {
     @Test
     void getMomoConfig_marksSecretsPresent_fromEnvFallback() {
         when(paymentConfigRepository.findByProviderIgnoreCase("MOMO")).thenReturn(Optional.empty());
-        when(paymentProviderConfigResolver.resolveMomo(false)).thenReturn(new MomoResolvedPaymentConfig(
+        when(paymentProviderConfigResolver.resolveMomo(null, false)).thenReturn(new MomoResolvedPaymentConfig(
                 false,
                 "TEST",
                 "env-partner",
@@ -98,7 +98,7 @@ class PaymentConfigServiceImplTest {
         when(paymentConfigCipher.encrypt("db-access")).thenReturn("enc-access");
         when(paymentConfigCipher.encrypt("db-secret")).thenReturn("enc-secret");
         when(paymentConfigRepository.save(any(PaymentConfig.class))).thenAnswer(invocation -> invocation.getArgument(0));
-        when(paymentProviderConfigResolver.resolveMomo(true)).thenReturn(new MomoResolvedPaymentConfig(
+        when(paymentProviderConfigResolver.resolveMomo(any(PaymentConfig.class), eq(true))).thenReturn(new MomoResolvedPaymentConfig(
                 true,
                 "PROD",
                 "db-partner",
@@ -131,7 +131,7 @@ class PaymentConfigServiceImplTest {
         ArgumentCaptor<PaymentConfig> captor = ArgumentCaptor.forClass(PaymentConfig.class);
 
         verify(paymentConfigRepository).save(captor.capture());
-        verify(paymentProviderConfigResolver).resolveMomo(true);
+        verify(paymentProviderConfigResolver).resolveMomo(any(PaymentConfig.class), eq(true));
 
         PaymentConfig saved = captor.getValue();
         assertThat(saved.isEnabled()).isTrue();
@@ -158,7 +158,7 @@ class PaymentConfigServiceImplTest {
         when(paymentConfigCipher.encrypt("client-id")).thenReturn("enc-client-id");
         when(paymentConfigCipher.encrypt("client-secret")).thenReturn("enc-client-secret");
         when(paymentConfigRepository.save(any(PaymentConfig.class))).thenAnswer(invocation -> invocation.getArgument(0));
-        when(paymentProviderConfigResolver.resolvePaypal(true)).thenReturn(new PaypalResolvedPaymentConfig(
+        when(paymentProviderConfigResolver.resolvePaypal(any(PaymentConfig.class), eq(true))).thenReturn(new PaypalResolvedPaymentConfig(
                 true,
                 "SANDBOX",
                 "client-id",
@@ -201,7 +201,7 @@ class PaymentConfigServiceImplTest {
         ArgumentCaptor<PaymentConfig> captor = ArgumentCaptor.forClass(PaymentConfig.class);
 
         verify(paymentConfigRepository).save(captor.capture());
-        verify(paymentProviderConfigResolver).resolvePaypal(true);
+        verify(paymentProviderConfigResolver).resolvePaypal(any(PaymentConfig.class), eq(true));
 
         PaymentConfig saved = captor.getValue();
         assertThat(saved.getProvider()).isEqualTo(PaymentProviderConfigResolver.PAYPAL);

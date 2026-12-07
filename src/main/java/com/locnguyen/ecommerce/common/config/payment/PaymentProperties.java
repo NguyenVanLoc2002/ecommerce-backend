@@ -1,13 +1,9 @@
 package com.locnguyen.ecommerce.common.config.payment;
 
 import jakarta.annotation.PostConstruct;
-import jakarta.validation.Valid;
-import jakarta.validation.constraints.AssertTrue;
-import jakarta.validation.constraints.Min;
 import lombok.Getter;
 import lombok.Setter;
 import org.springframework.boot.context.properties.ConfigurationProperties;
-import org.springframework.validation.annotation.Validated;
 
 import java.math.BigDecimal;
 
@@ -19,7 +15,6 @@ import java.math.BigDecimal;
  * on scattered environment-variable lookups in business code.
  */
 @ConfigurationProperties(prefix = "app.payment")
-@Validated
 @Getter
 @Setter
 public class PaymentProperties {
@@ -40,13 +35,10 @@ public class PaymentProperties {
      */
     private String configEncryptionKey;
 
-    @Valid
     private Mock mock = new Mock();
 
-    @Valid
     private Momo momo = new Momo();
 
-    @Valid
     private Paypal paypal = new Paypal();
 
     @PostConstruct
@@ -73,7 +65,7 @@ public class PaymentProperties {
 
         private boolean enabled = false;
 
-        /** TEST or PROD environment label (informational; use the correct createUrl for each). */
+        /** TEST or PROD environment label checked against the effective create URL. */
         private String environment = "TEST";
 
         /** MoMo merchant partner code. */
@@ -100,10 +92,8 @@ public class PaymentProperties {
         /** Response language, usually {@code vi} or {@code en}. */
         private String lang = "vi";
 
-        @Min(value = 30_000, message = "app.payment.momo.connect-timeout-ms must be >= 30000 ms")
         private int connectTimeoutMs = 30_000;
 
-        @Min(value = 30_000, message = "app.payment.momo.read-timeout-ms must be >= 30000 ms")
         private int readTimeoutMs = 30_000;
 
         void trimAll() {
@@ -117,19 +107,6 @@ public class PaymentProperties {
             requestType = trim(requestType);
             lang = trim(lang);
         }
-
-        @AssertTrue(message = "partnerCode, accessKey, secretKey, createUrl, redirectUrl, and ipnUrl must not be blank when app.payment.momo.enabled=true")
-        public boolean isCredentialsValid() {
-            if (!enabled) {
-                return true;
-            }
-            return !isBlank(partnerCode)
-                    && !isBlank(accessKey)
-                    && !isBlank(secretKey)
-                    && !isBlank(createUrl)
-                    && !isBlank(redirectUrl)
-                    && !isBlank(ipnUrl);
-        }
     }
 
     @Getter
@@ -138,7 +115,7 @@ public class PaymentProperties {
 
         private boolean enabled = false;
 
-        /** SANDBOX or LIVE; informational label, use the correct baseUrl for each. */
+        /** SANDBOX or LIVE, checked against the effective base URL. */
         private String environment = "SANDBOX";
 
         /** PayPal OAuth 2.0 client ID. */
@@ -163,7 +140,7 @@ public class PaymentProperties {
         private String currency = "USD";
 
         /** PayPal checkout experience brand name shown to customers. */
-        private String brandName = "Locen Studio";
+        private String brandName;
 
         /** Checkout locale sent to PayPal. */
         private String locale = "en-US";
@@ -180,10 +157,8 @@ public class PaymentProperties {
         /** VND per one USD, controlled by the platform and snapshotted at initiation. */
         private BigDecimal conversionRateVndToUsd;
 
-        @Min(value = 30_000, message = "app.payment.paypal.connect-timeout-ms must be >= 30000 ms")
         private int connectTimeoutMs = 30_000;
 
-        @Min(value = 30_000, message = "app.payment.paypal.read-timeout-ms must be >= 30000 ms")
         private int readTimeoutMs = 30_000;
 
         void trimAll() {
@@ -201,25 +176,10 @@ public class PaymentProperties {
             paymentMethodPreference = trim(paymentMethodPreference);
             shippingPreference = trim(shippingPreference);
         }
-
-        @AssertTrue(message = "clientId, clientSecret, baseUrl, returnUrl, and cancelUrl must not be blank when app.payment.paypal.enabled=true")
-        public boolean isCredentialsValid() {
-            if (!enabled) {
-                return true;
-            }
-            return !isBlank(clientId)
-                    && !isBlank(clientSecret)
-                    && !isBlank(baseUrl)
-                    && !isBlank(returnUrl)
-                    && !isBlank(cancelUrl);
-        }
     }
 
     private static String trim(String value) {
         return value == null ? null : value.trim();
     }
 
-    private static boolean isBlank(String value) {
-        return value == null || value.isBlank();
-    }
 }

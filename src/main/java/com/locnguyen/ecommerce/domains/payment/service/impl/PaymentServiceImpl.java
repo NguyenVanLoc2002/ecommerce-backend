@@ -427,13 +427,16 @@ public class PaymentServiceImpl implements PaymentService {
                     String resolvedReturnUrl = (returnUrl != null && !returnUrl.isBlank())
                             ? returnUrl
                             : paymentProperties.getDefaultReturnUrl();
+                    if (resolvedReturnUrl != null && resolvedReturnUrl.isBlank()) {
+                        resolvedReturnUrl = null;
+                    }
                     try {
                         return provider.createPayment(payment, order, resolvedReturnUrl, callbackUrl);
                     } catch (AppException e) {
                         throw e;
                     } catch (Exception e) {
-                        log.error("Unexpected error creating payment with provider: provider={} orderCode={} — {}",
-                                providerName, order.getOrderCode(), e.getMessage(), e);
+                        log.error("Unexpected error creating payment: provider={} orderCode={} errorType={}",
+                                providerName, order.getOrderCode(), e.getClass().getSimpleName());
                         throw new AppException(ErrorCode.PAYMENT_FAILED,
                                 "Provider " + providerName + " encountered an unexpected error");
                     }

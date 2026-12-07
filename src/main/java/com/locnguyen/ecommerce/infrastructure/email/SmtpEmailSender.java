@@ -1,8 +1,11 @@
 package com.locnguyen.ecommerce.infrastructure.email;
 
+import com.locnguyen.ecommerce.common.config.ProviderEnvironment;
 import com.locnguyen.ecommerce.common.config.email.SmtpEmailProperties;
 import com.locnguyen.ecommerce.domains.verification.enums.VerificationPurpose;
 import jakarta.annotation.PostConstruct;
+import jakarta.mail.internet.AddressException;
+import jakarta.mail.internet.InternetAddress;
 import jakarta.mail.internet.MimeMessage;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -24,18 +27,14 @@ import java.util.Properties;
 public class SmtpEmailSender implements EmailSender {
 
     private final SmtpEmailProperties properties;
+    private final ProviderEnvironment environment;
     private JavaMailSender mailSender;
 
     @PostConstruct
     void initialize() {
         validateConfiguration();
         mailSender = createMailSender(properties);
-        log.info("SMTP email sender configured: host={}, port={}, authEnabled={}, startTlsEnabled={}, from={}",
-                properties.getHost(),
-                properties.getPort(),
-                properties.isAuth(),
-                properties.isStarttlsEnabled(),
-                redactEmail(properties.getFrom()));
+        log.info("SMTP email sender configured");
     }
 
     @Override
@@ -52,11 +51,11 @@ public class SmtpEmailSender implements EmailSender {
         } catch (MailException | jakarta.mail.MessagingException exception) {
             log.error("OTP email delivery failed: purpose={}, errorType={}", purpose,
                     exception.getClass().getSimpleName());
-            throw new IllegalStateException("Unable to send OTP email", exception);
+            throw new IllegalStateException("Unable to send OTP email");
         }
     }
 
-    private static JavaMailSender createMailSender(SmtpEmailProperties properties) {
+    private JavaMailSender createMailSender(SmtpEmailProperties properties) {
         JavaMailSenderImpl sender = new JavaMailSenderImpl();
         sender.setHost(properties.getHost());
         sender.setPort(properties.getPort());
@@ -68,6 +67,10 @@ public class SmtpEmailSender implements EmailSender {
         Properties javaMailProperties = sender.getJavaMailProperties();
         javaMailProperties.put("mail.smtp.auth", Boolean.toString(properties.isAuth()));
         javaMailProperties.put("mail.smtp.starttls.enable", Boolean.toString(properties.isStarttlsEnabled()));
+        if (environment.isDeployed()) {
+            javaMailProperties.put("mail.smtp.starttls.required", "true");
+            javaMailProperties.put("mail.smtp.ssl.checkserveridentity", "true");
+        }
         javaMailProperties.put("mail.smtp.connectiontimeout", Integer.toString(properties.getConnectionTimeoutMs()));
         javaMailProperties.put("mail.smtp.timeout", Integer.toString(properties.getTimeoutMs()));
         javaMailProperties.put("mail.smtp.writetimeout", Integer.toString(properties.getWriteTimeoutMs()));
@@ -75,8 +78,21 @@ public class SmtpEmailSender implements EmailSender {
     }
 
     private void validateConfiguration() {
+        environment.validateSmtpTransport(properties.isSandboxConfirmed(), properties.isAuth(), properties.isStarttlsEnabled());
         requireText(properties.getHost(), "APP_EMAIL_SMTP_HOST");
         requireText(properties.getFrom(), "APP_EMAIL_FROM");
+        if (!properties.getHost().matches("[a-zA-Z0-9][a-zA-Z0-9.-]*")) {
+            throw new IllegalStateException("APP_EMAIL_SMTP_HOST must be a hostname");
+        }
+        try {
+            new InternetAddress(properties.getFrom(), true).validate();
+        } catch (AddressException ignored) {
+            throw new IllegalStateException("APP_EMAIL_FROM must be a valid email address");
+        }
+        if (properties.getConnectionTimeoutMs() <= 0 || properties.getTimeoutMs() <= 0
+                || properties.getWriteTimeoutMs() <= 0) {
+            throw new IllegalStateException("SMTP timeouts must be positive");
+        }
         if (properties.getPort() < 1 || properties.getPort() > 65_535) {
             throw new IllegalStateException("APP_EMAIL_SMTP_PORT must be between 1 and 65535");
         }
@@ -101,11 +117,4 @@ public class SmtpEmailSender implements EmailSender {
                 + ": " + otp + "\n\nThis code expires in " + expiresMinutes + " minutes.";
     }
 
-    private static String redactEmail(String email) {
-        int atIndex = email.indexOf('@');
-        if (atIndex <= 1) {
-            return "***";
-        }
-        return email.charAt(0) + "***" + email.substring(atIndex);
-    }
 }

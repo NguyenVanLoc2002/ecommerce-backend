@@ -94,7 +94,7 @@ jobs:
           docker cp "$container:/app/app.jar" "$RUNNER_TEMP/backend-image.jar"
           for archive in target/*.jar "$RUNNER_TEMP/backend-image.jar"; do
             jar tf "$archive" > "$RUNNER_TEMP/backend-entries"
-            for resource in application{,-dev,-staging,-prod}.properties config/{deployed,storage}.properties; do
+            for resource in application{,-dev,-staging,-prod}.properties config/{deployed,providers,storage}.properties; do
               grep -Fxq "BOOT-INF/classes/$resource" "$RUNNER_TEMP/backend-entries"
             done
             if grep -Fxq BOOT-INF/classes/application-test.properties "$RUNNER_TEMP/backend-entries"; then exit 1; fi

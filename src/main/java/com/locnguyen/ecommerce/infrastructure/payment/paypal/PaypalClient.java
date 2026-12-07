@@ -56,11 +56,11 @@ public class PaypalClient {
         } catch (AppException e) {
             throw e;
         } catch (RestClientException e) {
-            log.error("PayPal create-order API call failed: orderCode={} error={}", orderCode, e.getMessage());
-            throw new AppException(ErrorCode.PAYMENT_FAILED, "PayPal API call failed: " + e.getMessage());
+            log.error("PayPal create-order API call failed: orderCode={} errorType={}", orderCode, e.getClass().getSimpleName());
+            throw new AppException(ErrorCode.PAYMENT_FAILED, "PayPal API call failed");
         } catch (Exception e) {
-            log.error("Unexpected error calling PayPal create-order API: orderCode={} error={}",
-                    orderCode, e.getMessage(), e);
+            log.error("Unexpected error calling PayPal create-order API: orderCode={} errorType={}",
+                    orderCode, e.getClass().getSimpleName());
             throw new AppException(ErrorCode.PAYMENT_FAILED, "Unexpected error calling PayPal API");
         }
     }
@@ -90,17 +90,17 @@ public class PaypalClient {
         } catch (AppException e) {
             throw e;
         } catch (HttpClientErrorException e) {
-            log.error("PayPal capture-order API HTTP error: paypalOrderId={} status={} body={}",
-                    paypalOrderId, e.getStatusCode(), e.getResponseBodyAsString());
+            log.error("PayPal capture-order API HTTP error: paypalOrderId={} status={}",
+                    paypalOrderId, e.getStatusCode());
             throw new AppException(ErrorCode.PAYMENT_FAILED,
-                    "PayPal capture failed [" + e.getStatusCode() + "]: " + e.getResponseBodyAsString());
+                    "PayPal capture failed [" + e.getStatusCode().value() + "]");
         } catch (RestClientException e) {
-            log.error("PayPal capture-order API call failed: paypalOrderId={} error={}", paypalOrderId, e.getMessage());
+            log.error("PayPal capture-order API call failed: paypalOrderId={} errorType={}", paypalOrderId, e.getClass().getSimpleName());
             throw new AppException(ErrorCode.PAYMENT_FAILED,
-                    "PayPal capture API call failed: " + e.getMessage());
+                    "PayPal capture API call failed");
         } catch (Exception e) {
-            log.error("Unexpected error calling PayPal capture-order API: paypalOrderId={} error={}",
-                    paypalOrderId, e.getMessage(), e);
+            log.error("Unexpected error calling PayPal capture-order API: paypalOrderId={} errorType={}",
+                    paypalOrderId, e.getClass().getSimpleName());
             throw new AppException(ErrorCode.PAYMENT_FAILED, "Unexpected error calling PayPal capture API");
         }
     }
@@ -123,7 +123,7 @@ public class PaypalClient {
             try {
                 webhookEvent = objectMapper.readValue(rawBody, new TypeReference<Map<String, Object>>() {});
             } catch (Exception e) {
-                log.warn("Failed to parse PayPal webhook body for signature verification: {}", e.getMessage());
+                log.warn("Failed to parse PayPal webhook body for signature verification");
                 return false;
             }
 
@@ -147,10 +147,10 @@ public class PaypalClient {
 
             return response != null && "SUCCESS".equals(response.getVerificationStatus());
         } catch (RestClientException e) {
-            log.error("PayPal verify-webhook-signature API call failed: {}", e.getMessage());
+            log.error("PayPal verify-webhook-signature API call failed: errorType={}", e.getClass().getSimpleName());
             return false;
         } catch (Exception e) {
-            log.error("Unexpected error during PayPal webhook signature verification: {}", e.getMessage(), e);
+            log.error("Unexpected error during PayPal webhook signature verification: errorType={}", e.getClass().getSimpleName());
             return false;
         }
     }

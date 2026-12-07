@@ -68,9 +68,9 @@ public class PaypalOAuthClient {
                     .retrieve()
                     .body(PaypalAccessTokenResponse.class);
         } catch (RestClientException e) {
-            log.error("PayPal token endpoint call failed: error={}", e.getMessage());
+            log.error("PayPal token endpoint call failed: errorType={}", e.getClass().getSimpleName());
             throw new AppException(ErrorCode.PAYMENT_FAILED,
-                    "Failed to obtain PayPal access token: " + e.getMessage());
+                    "Failed to obtain PayPal access token");
         }
 
         if (tokenResponse == null || tokenResponse.getAccessToken() == null

@@ -1,6 +1,8 @@
 package com.locnguyen.ecommerce.infrastructure.external.ahamove;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.locnguyen.ecommerce.common.config.CarrierProperties;
+import com.locnguyen.ecommerce.common.config.ProviderEnvironment;
 import com.locnguyen.ecommerce.common.exception.AppException;
 import com.locnguyen.ecommerce.common.exception.ErrorCode;
 import com.locnguyen.ecommerce.common.security.AesGcmTextCipher;
@@ -21,29 +23,32 @@ public class AhamoveConfigResolver {
     private final AhamoveProperties properties;
     private final ObjectMapper objectMapper;
     private final WarehouseService warehouseService;
+    private final CarrierProperties carrierProperties;
+    private final ProviderEnvironment environment;
 
     public AhamoveResolvedConfig resolve(CarrierConfig config) {
-        return resolve(config, true, true, true);
+        return resolve(config, true, true, true, false);
     }
 
     public AhamoveResolvedConfig resolveAllowDisabled(CarrierConfig config) {
-        return resolve(config, false, true, true);
+        return resolve(config, false, true, true, false);
     }
 
     public AhamoveResolvedConfig resolveExplicit(CarrierConfig config) {
-        return resolve(config, true, false, true);
+        return resolve(config, true, false, true, false);
     }
 
     public AhamoveResolvedConfig resolveAllowDisabledExplicit(CarrierConfig config) {
-        return resolve(config, false, false, true);
+        return resolve(config, false, false, true, true);
     }
 
     public AhamoveResolvedConfig resolveForExistingShipment(CarrierConfig config) {
-        return resolve(config, true, true, false);
+        return resolve(config, true, true, false, false);
     }
 
     private AhamoveResolvedConfig resolve(
-            CarrierConfig config, boolean requireEnabled, boolean allowPropertyFallback, boolean requirePickup) {
+            CarrierConfig config, boolean requireEnabled, boolean allowPropertyFallback, boolean requirePickup,
+            boolean connectionTest) {
         if (config == null) {
             throw new AppException(ErrorCode.CARRIER_CONFIG_MISSING,
                     "AhaMove carrier config is missing");
@@ -65,9 +70,11 @@ public class AhamoveConfigResolver {
         String brandName = allowPropertyFallback
                 ? firstNonBlank(config.getProviderBrandName(), data.getBrandName(), properties.getBrandName())
                 : firstNonBlank(config.getProviderBrandName(), data.getBrandName());
+        String storedWebhookToken = firstNonBlank(decrypt(config.getWebhookSecretEnc()),
+                environment.isDeployed() ? null : data.getWebhookToken());
         String webhookToken = allowPropertyFallback
-                ? firstNonBlank(decrypt(config.getWebhookSecretEnc()), data.getWebhookToken(), properties.getWebhookToken())
-                : firstNonBlank(decrypt(config.getWebhookSecretEnc()), data.getWebhookToken());
+                ? firstNonBlank(storedWebhookToken, properties.getWebhookToken())
+                : storedWebhookToken;
         String pickupAddress = pickupLocation != null
                 ? pickupLocation.address()
                 : firstNonBlank(config.getPickupAddress(), data.getPickupAddress());
@@ -107,7 +114,7 @@ public class AhamoveConfigResolver {
                     "AhaMove pickupAddress must be configured in carrier configJson");
         }
 
-        return new AhamoveResolvedConfig(
+        AhamoveResolvedConfig resolved = new AhamoveResolvedConfig(
                 normalizeBaseUrl(baseUrl),
                 apiKey.trim(),
                 phone.trim(),
@@ -123,6 +130,32 @@ public class AhamoveConfigResolver {
                 paymentMethod != null ? paymentMethod.trim() : null,
                 groupRequests
         );
+        validateEnvironment(resolved, requirePickup, connectionTest);
+        return resolved;
+    }
+
+    private void validateEnvironment(AhamoveResolvedConfig config, boolean requirePickup, boolean connectionTest) {
+        environment.validateAhamoveEndpoint(config.apiBaseUrl());
+        environment.validateStagingValue(config.apiKey(), properties.getApiKey(), "AhaMove API key",
+                ErrorCode.CARRIER_CONFIG_MISSING);
+        environment.validateStagingValue(config.phone(), properties.getPhone(), "AhaMove phone",
+                ErrorCode.CARRIER_CONFIG_MISSING);
+        if (!environment.isDeployed() || connectionTest) {
+            return;
+        }
+        if (isBlank(config.webhookToken()) || isBlank(config.brandName())) {
+            throw new AppException(ErrorCode.CARRIER_CONFIG_MISSING,
+                    "AhaMove brand name and webhook token are required");
+        }
+        if (requirePickup && (isBlank(config.pickupPhone()) || config.pickupLat() == null
+                || config.pickupLng() == null || isBlank(config.groupServiceId()))) {
+            throw new AppException(ErrorCode.CARRIER_CONFIG_MISSING,
+                    "AhaMove pickup phone, coordinates and default service code are required");
+        }
+        environment.validatePublicBaseUrl(carrierProperties.getWebhookPublicBaseUrl(), "Carrier webhook public base URL",
+                ErrorCode.CARRIER_CONFIG_MISSING);
+        environment.validateStagingValue(config.webhookToken(), properties.getWebhookToken(), "AhaMove webhook token",
+                ErrorCode.CARRIER_CONFIG_MISSING);
     }
 
     private AhamoveConfigData parseConfigData(String configJson) {
