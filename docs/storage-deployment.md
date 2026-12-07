@@ -6,7 +6,7 @@ Use a separate, bucket-scoped S3 token for each group. Use the R2 S3 API endpoin
 
 | Group | ENV prefix and required suffixes when enabled | Bucket exposure |
 | --- | --- | --- |
-| Catalog images | `APP_STORAGE_R2_` + `ENDPOINT`, `BUCKET`, `ACCESS_KEY_ID`, `SECRET_ACCESS_KEY`, `PUBLIC_BASE_URL` | Catalog custom domain for delivery. Direct PUT CORS for exact Admin Web origins. Keep application credentials off clients. |
+| Catalog images | `APP_STORAGE_CATALOG_ASSETS_` + `ENDPOINT`, `BUCKET`, `ACCESS_KEY_ID`, `SECRET_ACCESS_KEY`, `PUBLIC_BASE_URL` | Catalog custom domain for delivery. Direct PUT CORS for exact Admin Web origins. Keep application credentials off clients. |
 | Review images | `APP_STORAGE_REVIEW_IMAGES_` + `ENDPOINT`, `BUCKET`, `ACCESS_KEY_ID`, `SECRET_ACCESS_KEY` | Private. Backend uploads both objects and authorizes original/thumbnail reads. Browser CORS on this bucket is unnecessary. |
 | Private assets | `APP_STORAGE_PRIVATE_ASSETS_` + `ENDPOINT`, `BUCKET`, `ACCESS_KEY_ID`, `SECRET_ACCESS_KEY`, `CLAMAV_HOST`, `CLAMAV_PORT` | Private. Exact client origins for signed PUT. Document and video bytes come from the authorized backend. |
 
@@ -14,7 +14,15 @@ Use a separate, bucket-scoped S3 token for each group. Use the R2 S3 API endpoin
 2. Configure bucket CORS. Catalog and private direct PUTs require `AllowedMethods: ["PUT"]`, `AllowedHeaders: ["Content-Type"]` and `ExposeHeaders: ["ETag"]`. Use only the expected HTTPS origins and the specific loopback origin for the dedicated smoke bucket. The browser supplies the signed Content-Length automatically. Configure the app API CORS using `CORS_ALLOWED_ORIGINS` for Compose or `APP_CORS_ALLOWED_ORIGINS` on a non-prod application profile. The app exposes Content-Range and Accept-Ranges for authorized cross-origin responses.
 3. Apply Flyway, then start a candidate with the feature flags false. Confirm catalog URLs, text reviews, review images and return payloads through their existing endpoints. Enable only the group under test. Private storage cleanup uses stable object keys under `private/assets/` and `private/staging/`. Use bucket lifecycle as a fallback to abort incomplete multipart sessions and expire staging keys. Keep canonical object deletion under application control so attachment retention is authoritative.
 
-The base [Docker Compose file](../docker-compose.yml) forwards all storage settings to `app`. A Compose `.env` file only supplies interpolation values. Setting an ENV key in a file without mapping it into the service does not make it visible inside the container. Check syntax with `docker compose --env-file .env.example config --quiet`. Avoid rendering config with live secret values, exporting request URLs, or enabling HTTP wire logs.
+For catalog settings, use canonical Spring properties or `APP_STORAGE_CATALOG_ASSETS_*`. The bridge resolves a canonical ENV value before the corresponding legacy Spring property or `APP_STORAGE_R2_*` value. Higher-priority direct canonical Spring properties override the bridge. Unset canonical fields can fall back individually. An explicit empty credential overrides the legacy value and fails startup when the group is enabled. Use `true` or `false` for flags. An explicitly empty flag is invalid. Each group has its own S3 connection and bucket.
+
+The base [Docker Compose file](../docker-compose.yml) maps all three groups and the legacy catalog keys into `app`. Compose forwards values from the invocation environment or its env file, preserving the difference between absent keys and empty strings. Spring resolves defaults and aliases. Check syntax with `docker compose --env-file .env.example config --quiet`. Avoid rendering config with live secret values, exporting request URLs, or enabling HTTP wire logs.
+
+### Catalog ENV migration and rollback
+
+1. Deploy the compatible backend with the existing `APP_STORAGE_R2_*` settings. Verify startup and catalog uploads in an approved dev/test environment.
+2. In the backend secret store, copy each configured `APP_STORAGE_R2_<SUFFIX>` to `APP_STORAGE_CATALOG_ASSETS_<SUFFIX>` with the same value. Keep the effective flag, endpoint, bucket, key prefix and public URL identical. Keep the legacy keys through this rollout.
+3. Restart the backend and verify startup, a disposable upload and public delivery. To restore legacy precedence on the compatible release, remove the canonical overrides entirely and restart. To revert the backend image, restore the previous image with the original legacy settings and explicit Spring profile. Catalog objects and metadata stay in place. Legacy key removal is tracked by BE #156.
 
 ## ClamAV on dev/test
 

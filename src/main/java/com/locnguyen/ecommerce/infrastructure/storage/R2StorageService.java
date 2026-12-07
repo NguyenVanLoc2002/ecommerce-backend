@@ -20,7 +20,7 @@ import software.amazon.awssdk.services.s3.presigner.model.PutObjectPresignReques
 
 @Service
 @RequiredArgsConstructor
-@ConditionalOnProperty(prefix = "app.storage.r2", name = "enabled", havingValue = "true")
+@ConditionalOnProperty(prefix = R2StorageProperties.PREFIX, name = "enabled", havingValue = "true")
 public class R2StorageService implements StorageService {
 
     private final S3Client s3Client;
