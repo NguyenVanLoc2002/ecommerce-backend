@@ -1,0 +1,8 @@
+--- a/start
++++ b/start
+@@ -68 +68 @@
+-export APP_STORAGE_R2_ENABLED=false APP_EMAIL_SMTP_ENABLED=false
++export APP_EMAIL_SMTP_ENABLED=false
+@@ -115,0 +116,2 @@
++# Storage credentials belong to the backend process only.
++for variable in ${!APP_STORAGE_@}; do unset "$variable"; done
