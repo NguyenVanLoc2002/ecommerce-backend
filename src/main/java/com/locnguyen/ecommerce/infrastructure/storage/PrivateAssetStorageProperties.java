@@ -6,8 +6,10 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 
 @Getter
 @Setter
-@ConfigurationProperties("app.storage.private-assets")
+@ConfigurationProperties(PrivateAssetStorageProperties.PREFIX)
 class PrivateAssetStorageProperties extends StorageConnectionProperties {
+    static final String PREFIX = "app.storage.private-assets";
+
     private String clamavHost;
     private int clamavPort = 3310;
 }

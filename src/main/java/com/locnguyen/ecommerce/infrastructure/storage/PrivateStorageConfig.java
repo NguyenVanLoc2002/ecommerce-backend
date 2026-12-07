@@ -9,16 +9,11 @@ import software.amazon.awssdk.services.s3.S3Configuration;
 
 @Configuration(proxyBeanMethods = false)
 @EnableConfigurationProperties(PrivateAssetStorageProperties.class)
-@ConditionalOnProperty(prefix = "app.storage.private-assets", name = "enabled", havingValue = "true")
+@ConditionalOnProperty(prefix = PrivateAssetStorageProperties.PREFIX, name = "enabled", havingValue = "true")
 class PrivateStorageConfig {
     @Bean
-    R2PrivateObjectStorage privateObjectStorage(
-            PrivateAssetStorageProperties properties, R2StorageProperties catalog, ReviewImageStorageProperties review) {
-        String bucket = properties.getBucket();
-        var target = S3StorageTarget.from(properties, "app.storage.private-assets");
-        if (bucket.equals(catalog.getBucket()) || bucket.equals(review.getBucket())) {
-            throw new IllegalStateException("Private assets require a dedicated R2 bucket");
-        }
+    R2PrivateObjectStorage privateObjectStorage(PrivateAssetStorageProperties properties) {
+        var target = S3StorageTarget.from(properties, PrivateAssetStorageProperties.PREFIX);
         var presigner = target.presignerBuilder()
                 .serviceConfiguration(S3Configuration.builder().pathStyleAccessEnabled(true).build())
                 .build();
@@ -26,7 +21,7 @@ class PrivateStorageConfig {
             var client = target.clientBuilder()
                     .overrideConfiguration(config -> config.apiCallTimeout(Duration.ofSeconds(25)))
                     .build();
-            return new R2PrivateObjectStorage(client, presigner, bucket);
+            return new R2PrivateObjectStorage(client, presigner, properties.getBucket());
         } catch (RuntimeException exception) {
             presigner.close();
             throw exception;

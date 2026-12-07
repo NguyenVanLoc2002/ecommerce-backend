@@ -10,22 +10,17 @@ import org.springframework.context.annotation.Configuration;
 @Configuration(proxyBeanMethods = false)
 class ReviewImageStorageConfig {
     @Bean(destroyMethod = "close")
-    @ConditionalOnProperty(prefix = "app.storage.review-images", name = "enabled", havingValue = "true")
-    R2ReviewImageStorage r2ReviewImageStorage(
-            ReviewImageStorageProperties properties, R2StorageProperties catalog) {
-        String bucket = properties.getBucket();
-        var target = S3StorageTarget.from(properties, "app.storage.review-images");
-        if (bucket.equals(catalog.getBucket())) {
-            throw new IllegalStateException("Review images require a dedicated R2 bucket");
-        }
+    @ConditionalOnProperty(prefix = ReviewImageStorageProperties.PREFIX, name = "enabled", havingValue = "true")
+    R2ReviewImageStorage r2ReviewImageStorage(ReviewImageStorageProperties properties) {
+        var target = S3StorageTarget.from(properties, ReviewImageStorageProperties.PREFIX);
         var client = target.clientBuilder()
                 .overrideConfiguration(config -> config.apiCallTimeout(Duration.ofSeconds(10)))
                 .build();
-        return new R2ReviewImageStorage(client, bucket);
+        return new R2ReviewImageStorage(client, properties.getBucket());
     }
 
     @Bean
-    @ConditionalOnProperty(prefix = "app.storage.review-images", name = "enabled", havingValue = "false", matchIfMissing = true)
+    @ConditionalOnProperty(prefix = ReviewImageStorageProperties.PREFIX, name = "enabled", havingValue = "false", matchIfMissing = true)
     ReviewImageStorage disabledReviewImageStorage() {
         return new ReviewImageStorage() {
             @Override

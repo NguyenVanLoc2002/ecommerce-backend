@@ -9,17 +9,21 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.ConfigDataApplicationContextInitializer;
+import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
-import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.StandardEnvironment;
 import org.springframework.core.env.SystemEnvironmentPropertySource;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.util.ReflectionTestUtils;
 import software.amazon.awssdk.services.s3.S3Client;
 
@@ -32,13 +36,8 @@ class StorageConfigurationContractTest {
     private final ApplicationContextRunner context = new ApplicationContextRunner()
             .withPropertyValues("spring.config.location=classpath:config/storage.properties")
             .withInitializer(new ConfigDataApplicationContextInitializer())
-            .withUserConfiguration(Properties.class, R2StorageConfig.class, R2StorageService.class,
+            .withUserConfiguration(StorageConfiguration.class, R2StorageConfig.class, R2StorageService.class,
                     DisabledStorageService.class, ReviewImageStorageConfig.class, PrivateStorageConfig.class);
-
-    @Configuration(proxyBeanMethods = false)
-    @EnableConfigurationProperties({R2StorageProperties.class, ReviewImageStorageProperties.class})
-    static class Properties {
-    }
 
     static Stream<Arguments> flagCombinations() {
         return IntStream.range(0, 8).mapToObj(flags ->
@@ -75,6 +74,17 @@ class StorageConfigurationContractTest {
     }
 
     @Test
+    void legacyEnvironmentAloneStillStartsCatalogStorage() {
+        Map<String, Object> env = new HashMap<>();
+        configure(env, LEGACY, true);
+        withStorageEnvironment(env).run(application -> {
+            assertThat(application).hasNotFailed().hasSingleBean(R2StorageService.class);
+            assertClient(application.getBean(S3Client.class), "r2");
+            assertThat(application.getBean(R2StorageProperties.class).getBucket()).isEqualTo("r2-bucket");
+        });
+    }
+
+    @Test
     void canonicalCatalogValuesTakePrecedenceAndUnsetFieldsUseLegacyValues() {
         Map<String, Object> env = new HashMap<>();
         configure(env, LEGACY, true);
@@ -99,6 +109,21 @@ class StorageConfigurationContractTest {
         withStorageEnvironment(env).run(application -> assertThat(application)
                 .getFailure().hasRootCauseMessage(
                         "app.storage.catalog-assets.secret-access-key must be configured when storage is enabled"));
+
+        env.put(key(CATALOG, "SECRET_ACCESS_KEY"), "synthetic key");
+        withStorageEnvironment(env).run(application -> assertThat(application)
+                .getFailure().hasRootCauseMessage("app.storage.catalog-assets.secret-access-key must not contain whitespace"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {CATALOG, REVIEW, PRIVATE})
+    void emptyFlagIsRejectedWithoutFallingBack(String group) {
+        Map<String, Object> env = new HashMap<>();
+        configure(env, LEGACY, true);
+        env.put(key(group, "ENABLED"), "");
+        withStorageEnvironment(env).run(application -> assertThat(application).getFailure()
+                .hasRootCauseMessage("app.storage." + group.toLowerCase(Locale.ROOT).replace('_', '-')
+                        + ".enabled must be true or false"));
     }
 
     @Test
@@ -114,6 +139,19 @@ class StorageConfigurationContractTest {
                 });
     }
 
+    @Test
+    void canonicalSpringPropertyOverridesCanonicalAndLegacyEnvironment() {
+        Map<String, Object> env = new HashMap<>();
+        configure(env, LEGACY, true);
+        configure(env, CATALOG, true);
+        withStorageEnvironment(env).withPropertyValues("app.storage.catalog-assets.enabled=false",
+                        "app.storage.catalog-assets.bucket=spring-bucket")
+                .run(application -> {
+                    assertThat(application).hasNotFailed().hasSingleBean(DisabledStorageService.class);
+                    assertThat(application.getBean(R2StorageProperties.class).getBucket()).isEqualTo("spring-bucket");
+                });
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {CATALOG, REVIEW, PRIVATE})
     void enabledGroupRejectsBlankCredentials(String group) {
@@ -123,6 +161,17 @@ class StorageConfigurationContractTest {
         withStorageEnvironment(env).run(application -> assertThat(application).getFailure()
                 .hasRootCauseMessage("app.storage." + group.toLowerCase(Locale.ROOT).replace('_', '-')
                         + ".access-key-id must be configured when storage is enabled"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {CATALOG, REVIEW, PRIVATE})
+    void enabledGroupRejectsMissingCredentials(String group) {
+        Map<String, Object> env = new HashMap<>();
+        configure(env, group, true);
+        env.remove(key(group, "SECRET_ACCESS_KEY"));
+        withStorageEnvironment(env).run(application -> assertThat(application).getFailure()
+                .hasRootCauseMessage("app.storage." + group.toLowerCase(Locale.ROOT).replace('_', '-')
+                        + ".secret-access-key must be configured when storage is enabled"));
     }
 
     @Test
@@ -138,6 +187,25 @@ class StorageConfigurationContractTest {
         env.put(key(REVIEW, "BUCKET"), "private-assets-bucket");
         withStorageEnvironment(env).run(application -> assertThat(application).getFailure()
                 .hasRootCauseMessage("Private assets require a dedicated R2 bucket"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {CATALOG, REVIEW})
+    void enabledGroupRejectsReuseOfDisabledPrivateBucket(String group) {
+        Map<String, Object> env = new HashMap<>();
+        configure(env, group, true);
+        env.put(key(PRIVATE, "BUCKET"), env.get(key(group, "BUCKET")));
+        withStorageEnvironment(env).run(application -> assertThat(application).getFailure()
+                .hasRootCauseMessage("Private assets require a dedicated R2 bucket"));
+    }
+
+    @Test
+    void enabledLegacyCatalogRejectsReuseOfDisabledReviewBucket() {
+        Map<String, Object> env = new HashMap<>();
+        configure(env, LEGACY, true);
+        env.put(key(REVIEW, "BUCKET"), "r2-bucket");
+        withStorageEnvironment(env).run(application -> assertThat(application).getFailure()
+                .hasRootCauseMessage("Review images require a dedicated R2 bucket"));
     }
 
     @Test
@@ -199,5 +267,34 @@ class StorageConfigurationContractTest {
         assertThat(config.endpointOverride()).hasValue(URI.create("http://" + group + ".example.test"));
         var identity = config.credentialsProvider().resolveIdentity().join();
         assertThat(identity.accessKeyId()).isEqualTo(group + "-key");
+    }
+
+    @Nested
+    @SpringBootTest(classes = {StorageConfiguration.class, R2StorageConfig.class, R2StorageService.class},
+            webEnvironment = SpringBootTest.WebEnvironment.NONE)
+    @TestPropertySource(properties = {
+            "spring.config.location=classpath:config/storage.properties",
+            "APP_STORAGE_CATALOG_ASSETS_ENABLED=false",
+            "APP_STORAGE_CATALOG_ASSETS_BUCKET=canonical-env-bucket",
+            "APP_STORAGE_R2_ENDPOINT=http://r2.example.test",
+            "APP_STORAGE_R2_ACCESS_KEY_ID=r2-key",
+            "APP_STORAGE_R2_SECRET_ACCESS_KEY=r2-secret",
+            "APP_STORAGE_R2_PUBLIC_BASE_URL=https://assets.example.test"
+    })
+    class DynamicOverrides {
+        @DynamicPropertySource
+        static void storageOverrides(DynamicPropertyRegistry registry) {
+            registry.add("app.storage.catalog-assets.enabled", () -> true);
+            registry.add("app.storage.catalog-assets.bucket", () -> "dynamic-bucket");
+        }
+
+        @Test
+        void dynamicPropertiesOverrideEnvironmentAndDriveBeanConditions(
+                @Autowired R2StorageService storage, @Autowired R2StorageProperties properties) {
+            assertThat(properties.isEnabled()).isTrue();
+            assertThat(properties.getBucket()).isEqualTo("dynamic-bucket");
+            assertThat(storage.presignPut("synthetic", "image/png", Duration.ofMinutes(1)).url())
+                    .contains("dynamic-bucket");
+        }
     }
 }

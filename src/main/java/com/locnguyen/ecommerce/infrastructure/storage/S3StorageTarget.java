@@ -33,8 +33,8 @@ final class S3StorageTarget {
             throw invalidEndpoint(prefix);
         }
         String region = required(properties.getRegion(), prefix + ".region");
-        String accessKeyId = required(properties.getAccessKeyId(), prefix + ".access-key-id");
-        String secret = required(properties.getSecretAccessKey(), prefix + ".secret-access-key");
+        String accessKeyId = credential(properties.getAccessKeyId(), prefix + ".access-key-id");
+        String secret = credential(properties.getSecretAccessKey(), prefix + ".secret-access-key");
         required(properties.getBucket(), prefix + ".bucket");
         return new S3StorageTarget(endpointUri, Region.of(region),
                 StaticCredentialsProvider.create(AwsBasicCredentials.create(accessKeyId, secret)));
@@ -54,6 +54,14 @@ final class S3StorageTarget {
             throw new IllegalStateException(property + " must be configured when storage is enabled");
         }
         return value;
+    }
+
+    private static String credential(String value, String property) {
+        String credential = required(value, property);
+        if (credential.chars().anyMatch(Character::isWhitespace)) {
+            throw new IllegalStateException(property + " must not contain whitespace");
+        }
+        return credential;
     }
 
     private static IllegalStateException invalidEndpoint(String prefix) {

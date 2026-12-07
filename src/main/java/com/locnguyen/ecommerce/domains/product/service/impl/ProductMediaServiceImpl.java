@@ -19,7 +19,7 @@ import com.locnguyen.ecommerce.domains.product.repository.ProductRepository;
 import com.locnguyen.ecommerce.domains.product.service.ProductMediaService;
 import com.locnguyen.ecommerce.domains.productvariant.entity.ProductVariant;
 import com.locnguyen.ecommerce.domains.productvariant.repository.ProductVariantRepository;
-import com.locnguyen.ecommerce.infrastructure.storage.R2StorageProperties;
+import com.locnguyen.ecommerce.domains.catalogasset.service.CatalogAssetPolicy;
 import java.net.URI;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -40,7 +40,7 @@ public class ProductMediaServiceImpl implements ProductMediaService {
     private final ProductMediaRepository mediaRepository;
     private final AuditLogService auditLogService;
     private final CatalogAssetService catalogAssetService;
-    private final R2StorageProperties r2StorageProperties;
+    private final CatalogAssetPolicy catalogAssetPolicy;
 
     @Override
     @Caching(evict = {
@@ -178,7 +178,7 @@ public class ProductMediaServiceImpl implements ProductMediaService {
 
     private void rejectUnverifiedR2Url(String mediaUrl) {
         String host = URI.create(mediaUrl.trim()).getHost();
-        String publicBaseUrl = r2StorageProperties.getPublicBaseUrl();
+        String publicBaseUrl = catalogAssetPolicy.publicBaseUrl();
         String managedHost = publicBaseUrl == null || publicBaseUrl.isBlank()
                 ? null
                 : URI.create(publicBaseUrl).getHost();
