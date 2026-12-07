@@ -119,7 +119,7 @@
 
     <!-- ─── Prod profile ─────────────────────────────────────────────────────── -->
 
-    <springProfile name="prod">
+    <springProfile name="prod | staging">
         <root level="WARN">
             <appender-ref ref="CONSOLE"/>
             <appender-ref ref="ASYNC_FILE"/>

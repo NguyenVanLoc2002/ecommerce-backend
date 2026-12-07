@@ -16,6 +16,8 @@ import lombok.NoArgsConstructor;
 import lombok.Setter;
 
 import java.time.LocalDateTime;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 @Entity
 @Table(name = "shipment_booking_attempts")
@@ -36,6 +38,7 @@ public class ShipmentBookingAttempt extends BaseEntity {
     private String idempotencyKey;
 
     @Column(name = "request_fingerprint", nullable = false, length = 64)
+    @JdbcTypeCode(SqlTypes.CHAR)
     private String requestFingerprint;
 
     @Enumerated(EnumType.STRING)

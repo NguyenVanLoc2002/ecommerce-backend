@@ -52,7 +52,7 @@ public class PaymentRefund extends BaseEntity {
     private UUID returnId;
 
     @JdbcTypeCode(SqlTypes.JSON)
-    @Column(name = "return_line_allocations", updatable = false)
+    @Column(name = "return_line_allocations", updatable = false, columnDefinition = "LONGTEXT")
     private List<ReturnRefundAllocation> returnLineAllocations;
 
     @Column(name = "return_shipping_amount", precision = 18, scale = 2, updatable = false)
