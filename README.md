@@ -173,15 +173,7 @@ CREATE DATABASE fashion_shop_prod CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_
 
 ### 5.4. Tạo file cấu hình môi trường
 
-Project dùng profile Spring:
-
-- dev
-- prod
-
-Các file cấu hình gợi ý:
-- `src/main/resources/application.yml`
-- `src/main/resources/application-dev.yml`
-- `src/main/resources/application-prod.yml`
+Các profile `dev`, `staging`, `prod` và `test` được mô tả ở mục 6.
 
 ### 5.5. Chạy local với Maven
 
