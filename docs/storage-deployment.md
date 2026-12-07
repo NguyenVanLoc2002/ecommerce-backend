@@ -6,7 +6,7 @@ Use a separate, bucket-scoped S3 token for each group. Use the R2 S3 API endpoin
 
 | Group | ENV prefix and required suffixes when enabled | Bucket exposure |
 | --- | --- | --- |
-| Catalog images | `APP_STORAGE_R2_` + `ENDPOINT`, `BUCKET`, `ACCESS_KEY_ID`, `SECRET_ACCESS_KEY`, `PUBLIC_BASE_URL` | Catalog custom domain for delivery. Direct PUT CORS for exact Admin Web origins. Keep application credentials off clients. |
+| Catalog images | `APP_STORAGE_CATALOG_ASSETS_` + `ENDPOINT`, `BUCKET`, `ACCESS_KEY_ID`, `SECRET_ACCESS_KEY`, `PUBLIC_BASE_URL` | Catalog custom domain for delivery. Direct PUT CORS for exact Admin Web origins. Keep application credentials off clients. |
 | Review images | `APP_STORAGE_REVIEW_IMAGES_` + `ENDPOINT`, `BUCKET`, `ACCESS_KEY_ID`, `SECRET_ACCESS_KEY` | Private. Backend uploads both objects and authorizes original/thumbnail reads. Browser CORS on this bucket is unnecessary. |
 | Private assets | `APP_STORAGE_PRIVATE_ASSETS_` + `ENDPOINT`, `BUCKET`, `ACCESS_KEY_ID`, `SECRET_ACCESS_KEY`, `CLAMAV_HOST`, `CLAMAV_PORT` | Private. Exact client origins for signed PUT. Document and video bytes come from the authorized backend. |
 
@@ -14,7 +14,9 @@ Use a separate, bucket-scoped S3 token for each group. Use the R2 S3 API endpoin
 2. Configure bucket CORS. Catalog and private direct PUTs require `AllowedMethods: ["PUT"]`, `AllowedHeaders: ["Content-Type"]` and `ExposeHeaders: ["ETag"]`. Use only the expected HTTPS origins and the specific loopback origin for the dedicated smoke bucket. The browser supplies the signed Content-Length automatically. Configure the app API CORS using `CORS_ALLOWED_ORIGINS` for Compose or `APP_CORS_ALLOWED_ORIGINS` on a non-prod application profile. The app exposes Content-Range and Accept-Ranges for authorized cross-origin responses.
 3. Apply Flyway, then start a candidate with the feature flags false. Confirm catalog URLs, text reviews, review images and return payloads through their existing endpoints. Enable only the group under test. Private storage cleanup uses stable object keys under `private/assets/` and `private/staging/`. Use bucket lifecycle as a fallback to abort incomplete multipart sessions and expire staging keys. Keep canonical object deletion under application control so attachment retention is authoritative.
 
-The base [Docker Compose file](../docker-compose.yml) forwards all storage settings to `app`. A Compose `.env` file only supplies interpolation values. Setting an ENV key in a file without mapping it into the service does not make it visible inside the container. Check syntax with `docker compose --env-file .env.example config --quiet`. Avoid rendering config with live secret values, exporting request URLs, or enabling HTTP wire logs.
+For catalog settings, a canonical `app.storage.catalog-assets.*` or `APP_STORAGE_CATALOG_ASSETS_*` value takes precedence over legacy `app.storage.r2.*` and `APP_STORAGE_R2_*` values for the same setting. Unset canonical fields can fall back individually. An explicit empty credential overrides the legacy value and fails startup when the group is enabled. Each group has its own S3 connection and bucket.
+
+The base [Docker Compose file](../docker-compose.yml) maps all three groups and the legacy catalog keys into `app`. Compose forwards values from the invocation environment or its env file, preserving the difference between absent keys and empty strings. Spring resolves defaults and aliases. Check syntax with `docker compose --env-file .env.example config --quiet`. Avoid rendering config with live secret values, exporting request URLs, or enabling HTTP wire logs.
 
 ## ClamAV on dev/test
 

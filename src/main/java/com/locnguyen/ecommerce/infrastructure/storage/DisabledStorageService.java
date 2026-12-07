@@ -7,7 +7,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
 
 @Service
-@ConditionalOnProperty(prefix = "app.storage.r2", name = "enabled", havingValue = "false", matchIfMissing = true)
+@ConditionalOnProperty(prefix = R2StorageProperties.PREFIX, name = "enabled", havingValue = "false", matchIfMissing = true)
 public class DisabledStorageService implements StorageService {
 
     private AppException disabled() {

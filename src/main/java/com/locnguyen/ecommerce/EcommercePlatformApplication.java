@@ -1,6 +1,7 @@
 package com.locnguyen.ecommerce;
 
 import com.locnguyen.ecommerce.infrastructure.storage.R2StorageProperties;
+import com.locnguyen.ecommerce.infrastructure.storage.ReviewImageStorageProperties;
 import java.util.Arrays;
 import java.util.Set;
 import org.springframework.boot.SpringApplication;
@@ -11,7 +12,7 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 
 @SpringBootApplication
 @ConfigurationPropertiesScan("com.locnguyen.ecommerce.common.config")
-@EnableConfigurationProperties(R2StorageProperties.class)
+@EnableConfigurationProperties({R2StorageProperties.class, ReviewImageStorageProperties.class})
 @EnableScheduling
 public class EcommercePlatformApplication {
 

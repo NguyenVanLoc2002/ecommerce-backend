@@ -7,17 +7,19 @@ Catalog images are uploaded directly from Admin Web to Cloudflare R2. The API ne
 Set these only in the deployment secret store:
 
 ```text
-APP_STORAGE_R2_ENABLED=true
-APP_STORAGE_R2_ENDPOINT=https://<account-id>.r2.cloudflarestorage.com
-APP_STORAGE_R2_ACCESS_KEY_ID=<r2-api-token-access-key-id>
-APP_STORAGE_R2_SECRET_ACCESS_KEY=<r2-api-token-secret>
-APP_STORAGE_R2_BUCKET=<catalog-bucket>
-APP_STORAGE_R2_PUBLIC_BASE_URL=https://assets.example.com
+APP_STORAGE_CATALOG_ASSETS_ENABLED=true
+APP_STORAGE_CATALOG_ASSETS_ENDPOINT=https://<account-id>.r2.cloudflarestorage.com
+APP_STORAGE_CATALOG_ASSETS_ACCESS_KEY_ID=<r2-api-token-access-key-id>
+APP_STORAGE_CATALOG_ASSETS_SECRET_ACCESS_KEY=<r2-api-token-secret>
+APP_STORAGE_CATALOG_ASSETS_BUCKET=<catalog-bucket>
+APP_STORAGE_CATALOG_ASSETS_PUBLIC_BASE_URL=https://assets.example.com
 ```
 
-`APP_STORAGE_R2_REGION` defaults to `auto`. The public base URL must be the dedicated custom domain that serves the catalog bucket, not an S3 endpoint and not a presigned URL. Do not set any of these values in committed property files.
+`APP_STORAGE_CATALOG_ASSETS_REGION` defaults to `auto`. The public base URL must be the dedicated custom domain that serves the catalog bucket, not an S3 endpoint and not a presigned URL. Do not set any of these values in committed property files.
 
-Optional controls are `APP_STORAGE_R2_MAX_IMAGE_SIZE_BYTES` (default `10485760`), `APP_STORAGE_R2_PRESIGN_EXPIRY_SECONDS` (default `300`), `APP_STORAGE_R2_ORPHAN_RETENTION_HOURS` (default `24`), and `APP_STORAGE_R2_CLEANUP_FIXED_DELAY_MS` (default `300000`).
+Optional controls are `APP_STORAGE_CATALOG_ASSETS_MAX_IMAGE_SIZE_BYTES` (default `10485760`), `APP_STORAGE_CATALOG_ASSETS_PRESIGN_EXPIRY_SECONDS` (default `300`), `APP_STORAGE_CATALOG_ASSETS_ORPHAN_RETENTION_HOURS` (default `24`), and `APP_STORAGE_CATALOG_ASSETS_CLEANUP_FIXED_DELAY_MS` (default `300000`).
+
+Existing `APP_STORAGE_R2_*` values are supported as per-setting fallbacks. An explicitly supplied `APP_STORAGE_CATALOG_ASSETS_*` value takes precedence, including `false` or an empty credential. Leave canonical keys unset to use the legacy values.
 
 ## Bucket setup
 
