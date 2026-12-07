@@ -218,8 +218,9 @@ class LoyaltyRedemptionIntegrationTest {
                 HttpStatus.FORBIDDEN, "FORBIDDEN");
         expect(action(admin, id, "EXCEPTIONAL_REFUND", null, false), HttpStatus.FORBIDDEN, "FORBIDDEN");
 
-        var handover = race(() -> action(admin, id, "FULFILL", Instant.now().truncatedTo(ChronoUnit.MILLIS), false),
-                () -> action(admin, id, "FULFILL", Instant.now().truncatedTo(ChronoUnit.MILLIS), false));
+        Instant receivedAt = Instant.now().truncatedTo(ChronoUnit.MICROS);
+        var handover = race(() -> action(admin, id, "FULFILL", receivedAt, false),
+                () -> action(admin, id, "FULFILL", receivedAt, false));
         assertThat(handover.stream().map(ResponseEntity::getStatusCode))
                 .containsExactlyInAnyOrder(HttpStatus.OK, HttpStatus.CONFLICT);
         claim(account, id);
