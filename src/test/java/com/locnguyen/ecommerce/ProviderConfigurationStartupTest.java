@@ -69,6 +69,12 @@ class ProviderConfigurationStartupTest {
     }
 
     @Test
+    void testAcceptsReservedCorsFixtureOrigin() {
+        context("test").withPropertyValues("app.cors.allowed-origins=https://admin.example.test")
+                .run(app -> assertThat(app).hasNotFailed());
+    }
+
+    @Test
     void devRegistersMocksOnlyWhenExplicitlyEnabled() {
         context("dev").withPropertyValues("APP_PAYMENT_MOCK_ENABLED=true", "APP_CARRIER_MOCK_ENABLED=true")
                 .run(app -> {

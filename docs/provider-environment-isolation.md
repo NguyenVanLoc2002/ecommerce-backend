@@ -17,7 +17,7 @@ BE #153 applies the active Spring profile to the effective payment, carrier and 
 | Mock Payment and Mock Carrier | Explicit opt-in | Rejected | Rejected | Explicit test fixture or opt-in |
 | MoMo, PayPal, AhaMove | Known sandbox endpoints | Known sandbox endpoints and deployment-confirmed test account | Explicit approved live endpoints and complete accounts | Sandbox or loopback mock server |
 | Callback, webhook, return | Public HTTPS or local loopback HTTP(S) | Public HTTPS on an approved origin | Public HTTPS with a non-placeholder DNS name | Same URL policy as dev |
-| CORS | Explicit origins or localhost default | Explicit public HTTPS origins | Explicit public HTTPS origins | Local test origins |
+| CORS | Explicit origins or localhost default | Explicit public HTTPS origins | Explicit public HTTPS origins | Local origins and HTTPS `.test` fixture origins |
 | Refresh cookie | Local defaults, Secure required with SameSite=None | Secure and HttpOnly | Secure and HttpOnly | Local test defaults |
 | SMTP | Disabled by default. Enable only after confirming test delivery | Disabled by default. Confirm isolated SMTP delivery and require authenticated STARTTLS | Disabled by default. Enabled SMTP requires authenticated STARTTLS | Local SMTP fixture |
 | JWT, AES, DB, Redis, R2 | Use dev resources and keys | Provision staging-only resources and keys | Use production resources and keys | Synthetic values and disposable resources |

@@ -96,7 +96,9 @@ public class ProviderEnvironment {
     public void validateCorsOrigin(String value) {
         URI url = parseUrl(value);
         require(isOrigin(url) && (isPublicHttps(url)
-                        || (!isDeployed() && isLoopback(url.getHost()))),
+                        || (!isDeployed() && isLoopback(url.getHost()))
+                        || (test && "https".equalsIgnoreCase(url.getScheme())
+                                && url.getHost().toLowerCase(Locale.ROOT).endsWith(".test"))),
                 "app.cors.allowed-origins", "must contain valid frontend origins for the active profile");
     }
 
