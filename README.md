@@ -173,15 +173,7 @@ CREATE DATABASE fashion_shop_prod CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_
 
 ### 5.4. Tạo file cấu hình môi trường
 
-Project dùng profile Spring:
-
-- dev
-- prod
-
-Các file cấu hình gợi ý:
-- `src/main/resources/application.yml`
-- `src/main/resources/application-dev.yml`
-- `src/main/resources/application-prod.yml`
+Các profile `dev`, `staging`, `prod` và `test` được mô tả ở mục 6.
 
 ### 5.5. Chạy local với Maven
 
@@ -191,122 +183,11 @@ Các file cấu hình gợi ý:
 
 ---
 
-## 6. Env cần gì
+## 6. Cấu hình runtime
 
-Dưới đây là cấu hình mẫu.
+Chọn đúng một profile môi trường bằng `SPRING_PROFILES_ACTIVE`. Khi chạy local, đặt `dev` và cấp `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `JWT_SECRET` qua môi trường của tiến trình. Cloud launcher có thể cấp trực tiếp các khóa Spring datasource/JWT. Với Compose, sao chép .env.example sang .env và điền thông tin riêng của môi trường trước khi chạy.
 
-**application.properties**
-
-```properties
-# SERVER
-server.port=8080
-
-# APP
-spring.application.name=fashion-shop-backend
-spring.profiles.active=dev
-
-# DATASOURCE
-spring.datasource.driver-class-name=org.mariadb.jdbc.Driver
-
-# JPA
-spring.jpa.open-in-view=false
-spring.jpa.hibernate.ddl-auto=validate
-spring.jpa.properties.hibernate.format_sql=true
-
-# FLYWAY
-spring.flyway.enabled=true
-spring.flyway.locations=classpath:db/migration
-
-# SWAGGER
-springdoc.api-docs.enabled=true
-springdoc.swagger-ui.enabled=true
-
-# LOGGING
-logging.level.root=INFO
-```
-
-**application-dev.properties**
-
-```properties
-# SERVER
-server.port=8080
-
-# DATABASE
-spring.datasource.url=jdbc:mariadb://localhost:3306/fashion_shop_dev
-spring.datasource.username=root
-spring.datasource.password=your_password
-
-# REDIS
-spring.data.redis.host=localhost
-spring.data.redis.port=6379
-
-# JPA
-spring.jpa.show-sql=true
-
-# LOGGING
-logging.level.org.hibernate.SQL=DEBUG
-logging.level.org.springframework.security=INFO
-
-# CORS (list dạng CSV)
-app.cors.allowed-origins=http://localhost:3000,http://localhost:5173,http://localhost:8081
-
-# JWT
-app.jwt.secret=your_dev_secret_key
-app.jwt.access-token-expiration=3600000
-app.jwt.refresh-token-expiration=604800000
-
-# CARRIER
-app.carrier.mock-enabled=true
-app.carrier.config-encryption-key=${APP_CARRIER_CONFIG_ENCRYPTION_KEY:}
-app.carrier.webhook-public-base-url=${APP_CARRIER_WEBHOOK_PUBLIC_BASE_URL:}
-app.carrier.ahamove.enabled=${APP_CARRIER_AHAMOVE_ENABLED:false}
-app.carrier.ahamove.base-url=${APP_CARRIER_AHAMOVE_BASE_URL:https://partner-apistg.ahamove.com}
-app.carrier.ahamove.api-key=${APP_CARRIER_AHAMOVE_API_KEY:}
-app.carrier.ahamove.phone=${APP_CARRIER_AHAMOVE_PHONE:84338710667}
-app.carrier.ahamove.brand-name=${APP_CARRIER_AHAMOVE_BRAND_NAME:Locen Studio}
-app.carrier.ahamove.webhook-token=${APP_CARRIER_AHAMOVE_WEBHOOK_TOKEN:}
-```
-
-**application-prod.properties**
-
-```properties
-# SERVER
-server.port=8080
-
-# DATABASE (ENV VARIABLE)
-spring.datasource.url=${DB_URL}
-spring.datasource.username=${DB_USERNAME}
-spring.datasource.password=${DB_PASSWORD}
-
-# REDIS
-spring.data.redis.host=${REDIS_HOST}
-spring.data.redis.port=${REDIS_PORT}
-
-# JPA
-spring.jpa.show-sql=false
-
-# LOGGING
-logging.level.root=INFO
-
-# CORS
-app.cors.allowed-origins=${CORS_ALLOWED_ORIGINS}
-
-# JWT
-app.jwt.secret=${JWT_SECRET}
-app.jwt.access-token-expiration=${JWT_ACCESS_EXPIRY:3600000}
-app.jwt.refresh-token-expiration=${JWT_REFRESH_EXPIRY:604800000}
-
-# CARRIER
-app.carrier.mock-enabled=${APP_CARRIER_MOCK_ENABLED:false}
-app.carrier.config-encryption-key=${APP_CARRIER_CONFIG_ENCRYPTION_KEY:}
-app.carrier.webhook-public-base-url=${APP_CARRIER_WEBHOOK_PUBLIC_BASE_URL:}
-app.carrier.ahamove.enabled=${APP_CARRIER_AHAMOVE_ENABLED:false}
-app.carrier.ahamove.base-url=${APP_CARRIER_AHAMOVE_BASE_URL:https://partner-apistg.ahamove.com}
-app.carrier.ahamove.api-key=${APP_CARRIER_AHAMOVE_API_KEY:}
-app.carrier.ahamove.phone=${APP_CARRIER_AHAMOVE_PHONE:84338710667}
-app.carrier.ahamove.brand-name=${APP_CARRIER_AHAMOVE_BRAND_NAME:Locen Studio}
-app.carrier.ahamove.webhook-token=${APP_CARRIER_AHAMOVE_WEBHOOK_TOKEN:}
-```
+Staging và production chọn `staging` hoặc `prod`, nhập chung config/deployed.properties và cần CORS_ALLOWED_ORIGINS tường minh. Railway cấp PORT hoặc có thể đặt SERVER_PORT. Dùng database, Redis, origin và secret riêng cho mỗi môi trường. Maven Surefire chọn test; các endpoint Testcontainers được cấp bởi test tương ứng. Cấu hình test nằm trong src/test/resources.
 
 ### AhaMove carrier config
 
