@@ -12,6 +12,7 @@ import com.locnguyen.ecommerce.domains.inventory.service.WarehouseService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -140,6 +141,9 @@ public class AhamoveConfigResolver {
                 ErrorCode.CARRIER_CONFIG_MISSING);
         environment.validateStagingValue(config.phone(), properties.getPhone(), "AhaMove phone",
                 ErrorCode.CARRIER_CONFIG_MISSING);
+        if (requirePickup && (outOfRange(config.pickupLat(), 90) || outOfRange(config.pickupLng(), 180))) {
+            throw new AppException(ErrorCode.CARRIER_CONFIG_MISSING, "AhaMove pickup coordinates are out of range");
+        }
         if (!environment.isDeployed() || connectionTest) {
             return;
         }
@@ -156,6 +160,10 @@ public class AhamoveConfigResolver {
                 ErrorCode.CARRIER_CONFIG_MISSING);
         environment.validateStagingValue(config.webhookToken(), properties.getWebhookToken(), "AhaMove webhook token",
                 ErrorCode.CARRIER_CONFIG_MISSING);
+    }
+
+    private static boolean outOfRange(BigDecimal coordinate, int limit) {
+        return coordinate != null && coordinate.abs().compareTo(BigDecimal.valueOf(limit)) > 0;
     }
 
     private AhamoveConfigData parseConfigData(String configJson) {

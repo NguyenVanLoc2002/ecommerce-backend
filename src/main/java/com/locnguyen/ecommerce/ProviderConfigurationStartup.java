@@ -47,7 +47,10 @@ class ProviderConfigurationStartup implements SmartInitializingSingleton {
                 .findByEnabledTrueAndCarrierProviderType(CarrierProviderType.MOCK).isEmpty()) {
             environment.requireMockAllowed("Enabled Mock Carrier database configuration");
         }
-        validateOptionalBaseUrl(payment.getBaseCallbackUrl(), "Payment callback base URL");
+        String callbackBaseUrl = payment.getBaseCallbackUrl();
+        if (payment.getMock().isEnabled() || (callbackBaseUrl != null && !callbackBaseUrl.isBlank())) {
+            environment.validatePublicBaseUrl(callbackBaseUrl, "Payment callback base URL", ErrorCode.VALIDATION_ERROR);
+        }
         validateOptionalUrl(payment.getDefaultReturnUrl(), "Payment default return URL");
         validateOptionalBaseUrl(carrier.getWebhookPublicBaseUrl(), "Carrier webhook public base URL");
 

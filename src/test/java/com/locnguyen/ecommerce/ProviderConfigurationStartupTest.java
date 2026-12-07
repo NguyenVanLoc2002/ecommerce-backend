@@ -87,6 +87,12 @@ class ProviderConfigurationStartupTest {
         });
     }
 
+    @Test
+    void enabledMockPaymentRequiresCallbackBaseUrl() {
+        context("dev").withPropertyValues("APP_PAYMENT_MOCK_ENABLED=true", "APP_PAYMENT_BASE_CALLBACK_URL=")
+                .run(app -> assertThat(app.getStartupFailure()).hasMessageContaining("Payment callback base URL"));
+    }
+
     @ParameterizedTest
     @CsvSource({"prod, APP_PAYMENT_MOCK_ENABLED", "prod, APP_CARRIER_MOCK_ENABLED",
             "staging, APP_PAYMENT_MOCK_ENABLED", "staging, APP_CARRIER_MOCK_ENABLED"})
@@ -101,13 +107,7 @@ class ProviderConfigurationStartupTest {
         var carrier = sandboxCarrier();
         when(carrierRepository.findByEnabledTrueAndCarrierProviderType(CarrierProviderType.AHAMOVE))
                 .thenReturn(List.of(carrier));
-        paypal(momo(context(profile))).withPropertyValues(
-                "APP_CARRIER_AHAMOVE_ENABLED=true",
-                "APP_CARRIER_AHAMOVE_API_KEY=synthetic-carrier-api-key",
-                "APP_CARRIER_AHAMOVE_PHONE=84987654321",
-                "APP_CARRIER_AHAMOVE_BRAND_NAME=Synthetic Shop",
-                "APP_CARRIER_AHAMOVE_WEBHOOK_TOKEN=synthetic-webhook-token",
-                "APP_CARRIER_WEBHOOK_PUBLIC_BASE_URL=https://api.stage-commerce.com")
+        ahamove(paypal(momo(context(profile))))
                 .run(app -> {
                     assertThat(app).hasNotFailed();
                     var payment = app.getBean(PaymentProviderConfigResolver.class);
@@ -181,6 +181,30 @@ class ProviderConfigurationStartupTest {
                 "APP_CARRIER_AHAMOVE_API_KEY=synthetic-carrier-api-key",
                 "APP_CARRIER_AHAMOVE_PHONE=84987654321")
                 .run(app -> assertThat(app.getStartupFailure()).hasMessageContaining("AhaMove API endpoint"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void stagingRejectsOutOfRangePickupCoordinatesFromDatabase(boolean legacyJson) {
+        var config = sandboxCarrier();
+        if (legacyJson) {
+            config.setPickupLng(null);
+            config.setConfigJson("{\"pickupLng\":181}");
+        } else {
+            config.setPickupLat(BigDecimal.valueOf(-91));
+        }
+        when(carrierRepository.findByEnabledTrueAndCarrierProviderType(CarrierProviderType.AHAMOVE))
+                .thenReturn(List.of(config));
+        ahamove(context("staging")).run(app ->
+                assertThat(app.getStartupFailure()).hasMessageContaining("AhaMove pickup coordinates are out of range"));
+    }
+
+    @Test
+    void stagingAcceptsTrailingSlashOnConfiguredOrigins() {
+        momo(context("staging")).withPropertyValues(
+                "CORS_ALLOWED_ORIGINS=https://shop.stage-commerce.com/",
+                "APP_PROVIDERS_STAGING_PUBLIC_ORIGINS=https://shop.stage-commerce.com/,https://api.stage-commerce.com/")
+                .run(app -> assertThat(app).hasNotFailed());
     }
 
     @Test
@@ -267,6 +291,16 @@ class ProviderConfigurationStartupTest {
                 "APP_PAYMENT_PAYPAL_CONVERSION_RATE_VND_TO_USD=25000",
                 "APP_PAYMENT_PAYPAL_RETURN_URL=https://shop.stage-commerce.com/return",
                 "APP_PAYMENT_PAYPAL_CANCEL_URL=https://shop.stage-commerce.com/cancel");
+    }
+
+    private static ApplicationContextRunner ahamove(ApplicationContextRunner context) {
+        return context.withPropertyValues(
+                "APP_CARRIER_AHAMOVE_ENABLED=true",
+                "APP_CARRIER_AHAMOVE_API_KEY=synthetic-carrier-api-key",
+                "APP_CARRIER_AHAMOVE_PHONE=84987654321",
+                "APP_CARRIER_AHAMOVE_BRAND_NAME=Synthetic Shop",
+                "APP_CARRIER_AHAMOVE_WEBHOOK_TOKEN=synthetic-webhook-token",
+                "APP_CARRIER_WEBHOOK_PUBLIC_BASE_URL=https://api.stage-commerce.com");
     }
 
     private static CarrierConfig sandboxCarrier() {

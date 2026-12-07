@@ -146,7 +146,8 @@ public class ProviderEnvironment {
     }
 
     private static boolean isOrigin(URI uri) {
-        return uri != null && uri.getRawPath().isEmpty() && uri.getRawQuery() == null;
+        return uri != null && (uri.getRawPath().isEmpty() || "/".equals(uri.getRawPath()))
+                && uri.getRawQuery() == null;
     }
 
     private static boolean sameEndpoint(URI first, URI second) {
