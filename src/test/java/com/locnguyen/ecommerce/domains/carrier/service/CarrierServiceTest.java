@@ -162,7 +162,7 @@ public class CarrierServiceTest {
             request.setEnabled(true);
 
             when(carrierRepository.findById(uuid(3))).thenReturn(Optional.of(carrier));
-            when(carrierConfigRepository.findByCarrierId(uuid(3))).thenReturn(Optional.of(config));
+            when(carrierConfigRepository.findByCarrierIdForUpdate(uuid(3))).thenReturn(Optional.of(config));
             when(textCipher.encrypt("api-key")).thenReturn("enc-api");
             when(textCipher.encrypt("secret-key")).thenReturn("enc-secret");
             when(textCipher.encrypt("webhook-secret")).thenReturn("enc-webhook");
@@ -200,7 +200,7 @@ public class CarrierServiceTest {
             config.setCarrier(carrier);
             config.setEnabled(false);
             when(carrierRepository.findById(carrierId)).thenReturn(Optional.of(carrier));
-            when(carrierConfigRepository.findByCarrierId(carrierId)).thenReturn(Optional.of(config));
+            when(carrierConfigRepository.findByCarrierIdForUpdate(carrierId)).thenReturn(Optional.of(config));
             when(ahamoveConfigResolver.resolve(config)).thenThrow(new AppException(ErrorCode.CARRIER_CONFIG_MISSING,
                     "AhaMove API endpoint or environment is incompatible with the active profile"));
 
@@ -309,7 +309,7 @@ public class CarrierServiceTest {
             node.put("paymentMethod", "CASH");
 
             when(carrierRepository.findById(carrierId)).thenReturn(Optional.of(carrier));
-            when(carrierConfigRepository.findByCarrierId(carrierId)).thenReturn(Optional.of(config));
+            when(carrierConfigRepository.findByCarrierIdForUpdate(carrierId)).thenReturn(Optional.of(config));
             when(textCipher.encrypt("api-key")).thenReturn("enc-api");
             when(textCipher.encrypt("webhook-token")).thenReturn("enc-webhook");
             when(objectMapper.createObjectNode()).thenAnswer(inv -> new ObjectMapper().createObjectNode());
@@ -366,7 +366,7 @@ public class CarrierServiceTest {
             request.setDefaultServiceCode("BIKE");
 
             when(carrierRepository.findById(carrierId)).thenReturn(Optional.of(carrier));
-            when(carrierConfigRepository.findByCarrierId(carrierId)).thenReturn(Optional.of(config));
+            when(carrierConfigRepository.findByCarrierIdForUpdate(carrierId)).thenReturn(Optional.of(config));
 
             assertThatThrownBy(() -> carrierService.updateAhamoveIntegration(carrierId, request))
                     .isInstanceOf(AppException.class)
@@ -486,7 +486,7 @@ public class CarrierServiceTest {
             config.setCarrier(carrier);
 
             when(carrierRepository.findById(carrierId)).thenReturn(Optional.of(carrier));
-            when(carrierConfigRepository.findByCarrierId(carrierId)).thenReturn(Optional.of(config));
+            when(carrierConfigRepository.findByCarrierIdForUpdate(carrierId)).thenReturn(Optional.of(config));
             when(textCipher.encrypt(any())).thenReturn("enc-webhook");
             when(objectMapper.createObjectNode()).thenAnswer(inv -> new ObjectMapper().createObjectNode());
             when(carrierConfigRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));

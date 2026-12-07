@@ -416,7 +416,7 @@ public class CarrierServiceImpl implements CarrierService {
     }
 
     private CarrierConfig getOrCreateConfig(Carrier carrier) {
-        return carrierConfigRepository.findByCarrierId(carrier.getId())
+        return carrierConfigRepository.findByCarrierIdForUpdate(carrier.getId())
                 .orElseGet(() -> newCarrierConfig(carrier));
     }
 
