@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.locnguyen.ecommerce.common.config.CarrierProperties;
+import com.locnguyen.ecommerce.common.config.ProviderEnvironment;
 import com.locnguyen.ecommerce.common.exception.AppException;
 import com.locnguyen.ecommerce.common.exception.ErrorCode;
 import com.locnguyen.ecommerce.common.response.PagedResponse;
@@ -61,6 +62,7 @@ public class CarrierServiceImpl implements CarrierService {
     private final AesGcmTextCipher textCipher;
     private final ObjectMapper objectMapper;
     private final CarrierProperties carrierProperties;
+    private final ProviderEnvironment providerEnvironment;
     private final AhamoveClient ahamoveClient;
     private final AhamoveConfigResolver ahamoveConfigResolver;
     private final AhamoveMapper ahamoveMapper;
@@ -91,6 +93,7 @@ public class CarrierServiceImpl implements CarrierService {
         Carrier carrier = new Carrier();
         carrier.setCode(code);
         carrier.setName(normalizeRequired(request.getName()));
+        validateCarrierType(request.getProviderType());
         carrier.setProviderType(request.getProviderType());
         carrier.setStatus(request.getStatus() != null ? request.getStatus() : CarrierStatus.ACTIVE);
         if (hasValue(request.getLogoStorageKey()) && hasValue(request.getLogoUrl())) throw new AppException(ErrorCode.VALIDATION_ERROR, "Provide either logoUrl or logoStorageKey");
@@ -130,6 +133,9 @@ public class CarrierServiceImpl implements CarrierService {
         }
         if (request.getStatus() != null) {
             carrier.setStatus(request.getStatus());
+        }
+        if (request.getProviderType() != null || request.getStatus() == CarrierStatus.ACTIVE) {
+            validateCarrierActivation(carrier);
         }
         String previousAsset = carrier.getAssetStorageKey();
         boolean sameAsset = hasValue(request.getLogoStorageKey()) && request.getLogoStorageKey().trim().equals(previousAsset);
@@ -178,6 +184,7 @@ public class CarrierServiceImpl implements CarrierService {
             syncAhamoveTypedFieldsFromLegacyJson(config);
             ensureConnectionStatusDefault(config);
         }
+        validateEnabledConfig(carrier, config);
 
         carrierConfigRepository.save(config);
         auditLogService.log(AuditAction.CARRIER_CONFIG_UPDATED, "CARRIER", carrier.getId().toString(),
@@ -192,6 +199,9 @@ public class CarrierServiceImpl implements CarrierService {
         carrier.setStatus(Boolean.TRUE.equals(request.getActive())
                 ? CarrierStatus.ACTIVE
                 : CarrierStatus.INACTIVE);
+        if (carrier.getStatus() == CarrierStatus.ACTIVE) {
+            validateCarrierActivation(carrier);
+        }
         carrier = carrierRepository.save(carrier);
 
         auditLogService.log(AuditAction.CARRIER_STATUS_CHANGED, "CARRIER", carrier.getId().toString(),
@@ -237,8 +247,8 @@ public class CarrierServiceImpl implements CarrierService {
         }
         applyTypedAhamoveSettings(config, request);
         ensureConnectionStatusDefault(config);
-        validateAhamoveIntegration(config);
         config.setConfigJson(buildLegacyAhamoveConfigJson(config));
+        validateAhamoveIntegration(config);
 
         carrierConfigRepository.save(config);
         auditLogService.log(AuditAction.CARRIER_CONFIG_UPDATED, "CARRIER", carrier.getId().toString(),
@@ -262,8 +272,8 @@ public class CarrierServiceImpl implements CarrierService {
 
         List<String> missingQuoteFields = collectAhamoveQuoteBlockingFields(effectiveConfig);
         boolean quoteReady = missingQuoteFields.isEmpty();
-        String resolvedBaseUrl = firstNonBlank(effectiveConfig.getBaseUrl());
-        String resolvedPhone = firstNonBlank(effectiveConfig.getProviderAccountPhone());
+        String resolvedBaseUrl = null;
+        String resolvedPhone = null;
         try {
             AhamoveResolvedConfig resolvedConfig = ahamoveConfigResolver.resolveAllowDisabledExplicit(effectiveConfig);
             resolvedBaseUrl = resolvedConfig.apiBaseUrl();
@@ -349,6 +359,7 @@ public class CarrierServiceImpl implements CarrierService {
         config.setWebhookSecretEnc(textCipher.encrypt(rawToken));
         ensureConnectionStatusDefault(config);
         config.setConfigJson(buildLegacyAhamoveConfigJson(config));
+        validateEnabledConfig(carrier, config);
         carrierConfigRepository.save(config);
 
         auditLogService.log(AuditAction.CARRIER_CONFIG_UPDATED, "CARRIER", carrier.getId().toString(),
@@ -371,7 +382,9 @@ public class CarrierServiceImpl implements CarrierService {
                     "Carrier webhook public base URL is not configured");
         }
 
-        String decryptedWebhookToken = config != null ? decrypt(config.getWebhookSecretEnc()) : null;
+        providerEnvironment.validatePublicBaseUrl(publicBaseUrl, "Carrier webhook public base URL",
+                ErrorCode.CARRIER_CONFIG_MISSING);
+        String decryptedWebhookToken = config != null ? decryptWebhookTokenForDisplay(config) : null;
         return AhamoveWebhookSetupResponse.builder()
                 .webhookUrl(removeTrailingSlash(publicBaseUrl) + "/api/v1/shipments/webhook/ahamove")
                 .authHeader("X-Webhook-Token")
@@ -403,13 +416,16 @@ public class CarrierServiceImpl implements CarrierService {
     }
 
     private CarrierConfig getOrCreateConfig(Carrier carrier) {
-        return carrierConfigRepository.findByCarrierId(carrier.getId())
+        return carrierConfigRepository.findByCarrierIdForUpdate(carrier.getId())
                 .orElseGet(() -> newCarrierConfig(carrier));
     }
 
     private CarrierConfig newCarrierConfig(Carrier carrier) {
         CarrierConfig config = new CarrierConfig();
         config.setCarrier(carrier);
+        if (carrier.getProviderType() == CarrierProviderType.AHAMOVE) {
+            config.setEnabled(false);
+        }
         config.setConnectionStatus(CarrierConnectionStatus.NOT_CONFIGURED);
         return config;
     }
@@ -497,12 +513,37 @@ public class CarrierServiceImpl implements CarrierService {
         return order;
     }
 
+    private void validateCarrierType(CarrierProviderType type) {
+        if (type == CarrierProviderType.MOCK && providerEnvironment.isDeployed()) {
+            throw new AppException(ErrorCode.CARRIER_PROVIDER_NOT_SUPPORTED,
+                    "Mock Carrier is disabled in staging and production");
+        }
+    }
+
+    private void validateCarrierActivation(Carrier carrier) {
+        validateCarrierType(carrier.getProviderType());
+        if (carrier.getProviderType() == CarrierProviderType.AHAMOVE) {
+            carrierConfigRepository.findByCarrierId(carrier.getId())
+                    .ifPresent(config -> validateEnabledConfig(carrier, config));
+        }
+    }
+
+    private void validateEnabledConfig(Carrier carrier, CarrierConfig config) {
+        if (!config.isEnabled()) {
+            return;
+        }
+        validateCarrierType(carrier.getProviderType());
+        if (carrier.getProviderType() == CarrierProviderType.AHAMOVE) {
+            ahamoveConfigResolver.resolve(config);
+        }
+    }
+
     private void validateAhamoveIntegration(CarrierConfig config) {
         if (!config.isEnabled()) {
             return;
         }
         validateAhamoveQuoteCriticalFields(config);
-        ahamoveConfigResolver.resolveAllowDisabledExplicit(config);
+        ahamoveConfigResolver.resolveExplicit(config);
     }
 
     private void validateAhamoveQuoteCriticalFields(CarrierConfig config) {
@@ -521,7 +562,7 @@ public class CarrierServiceImpl implements CarrierService {
 
     private AhamoveIntegrationResponse toAhamoveIntegrationResponse(Carrier carrier, CarrierConfig config) {
         List<String> missingQuoteFields = collectAhamoveQuoteBlockingFields(config);
-        String webhookToken = decrypt(config.getWebhookSecretEnc());
+        String webhookToken = decryptWebhookTokenForDisplay(config);
         return AhamoveIntegrationResponse.builder()
                 .carrierId(carrier.getId())
                 .carrierCode(carrier.getCode())
@@ -549,6 +590,17 @@ public class CarrierServiceImpl implements CarrierService {
                 .lastHealthCheckError(config.getLastHealthCheckError())
                 .maskedWebhookToken(maskSecret(webhookToken))
                 .build();
+    }
+
+    private String decryptWebhookTokenForDisplay(CarrierConfig config) {
+        try {
+            return decrypt(config.getWebhookSecretEnc());
+        } catch (AppException ex) {
+            if (config.isEnabled()) {
+                throw ex;
+            }
+            return null;
+        }
     }
 
     private void syncAhamoveTypedFieldsFromLegacyJson(CarrierConfig config) {

@@ -1056,7 +1056,7 @@ class MockPaymentCommerceLifecycleIntegrationTest {
         String integration = "/carriers/" + carrier.getId() + "/integration/ahamove";
         String settings = """
                 {"apiKey":"fixture-only","phone":"0900000000","defaultServiceCode":"BIKE",
-                 "baseUrl":"https://example.test","enabled":true,"pickupWarehouseId":"%s"}
+                 "baseUrl":"http://127.0.0.1:1","enabled":true,"pickupWarehouseId":"%s"}
                 """.formatted(warehouseId);
         adminHttp(admin, "PUT", integration, settings, 200);
         assertThat(adminHttp(admin, "PATCH", warehouse, "{\"status\":\"INACTIVE\"}", 409)
@@ -1114,7 +1114,7 @@ class MockPaymentCommerceLifecycleIntegrationTest {
         provider.start();
         try {
             String providerUrl = "http://127.0.0.1:" + provider.getAddress().getPort();
-            adminHttp(admin, "PUT", integration, settings.replace("https://example.test", providerUrl), 200);
+            adminHttp(admin, "PUT", integration, settings.replace("http://127.0.0.1:1", providerUrl), 200);
             JsonNode booking = adminHttp(admin, "POST", "/shipments",
                     "{\"orderId\":\"%s\",\"carrierId\":\"%s\"}".formatted(order.getId(), carrier.getId()), 201).path("data");
             assertThat(booking.path("bookingStatus").asText()).isEqualTo("SUCCEEDED");

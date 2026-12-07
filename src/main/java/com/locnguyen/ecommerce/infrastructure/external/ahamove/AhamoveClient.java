@@ -172,15 +172,15 @@ public class AhamoveClient {
                 throw toCarrierException(action, ex);
             } catch (ResourceAccessException ex) {
                 if (safeToRetry && attempt < maxAttempts) {
-                    log.warn("Retrying AhaMove action after transport timeout/error: action={} attempt={}/{} error={}",
-                            action, attempt, maxAttempts, ex.getMessage());
+                    log.warn("Retrying AhaMove action after transport timeout/error: action={} attempt={}/{} errorType={}",
+                            action, attempt, maxAttempts, ex.getClass().getSimpleName());
                     continue;
                 }
                 throw new AppException(ErrorCode.CARRIER_REQUEST_FAILED,
-                        "AhaMove " + action + " failed: " + sanitize(ex.getMessage()));
+                        "AhaMove " + action + " failed");
             } catch (RestClientException ex) {
                 throw new AppException(ErrorCode.CARRIER_REQUEST_FAILED,
-                        "AhaMove " + action + " failed: " + sanitize(ex.getMessage()));
+                        "AhaMove " + action + " failed");
             }
         }
         throw lastAppException != null
@@ -190,24 +190,9 @@ public class AhamoveClient {
     }
 
     private AppException toCarrierException(String action, RestClientResponseException ex) {
-        String body = sanitize(ex.getResponseBodyAsString());
-        if (ex.getStatusCode().is4xxClientError()) {
-            return new AppException(ErrorCode.CARRIER_REQUEST_FAILED,
-                    "AhaMove " + action + " rejected the request [" + ex.getRawStatusCode() + "]: " + body);
-        }
+        String outcome = ex.getStatusCode().is4xxClientError() ? " rejected the request" : " failed";
         return new AppException(ErrorCode.CARRIER_REQUEST_FAILED,
-                "AhaMove " + action + " failed [" + ex.getRawStatusCode() + "]: " + body);
-    }
-
-    private String sanitize(String value) {
-        if (value == null) {
-            return "";
-        }
-        String normalized = value.replaceAll("(?i)(api[_-]?key|authorization|token)\\s*[:=]\\s*[^,}\\s]+", "$1=***");
-        if (normalized.length() > 300) {
-            return normalized.substring(0, 300);
-        }
-        return normalized;
+                "AhaMove " + action + outcome + " [" + ex.getStatusCode().value() + "]");
     }
 
     private boolean isBlank(String value) {

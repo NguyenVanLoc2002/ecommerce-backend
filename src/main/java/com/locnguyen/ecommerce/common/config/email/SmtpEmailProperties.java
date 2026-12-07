@@ -10,6 +10,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 public class SmtpEmailProperties {
 
     private boolean enabled = false;
+    private boolean sandboxConfirmed;
     private String host = "";
     private int port = 587;
     private String username = "";

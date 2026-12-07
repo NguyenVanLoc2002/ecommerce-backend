@@ -1,5 +1,9 @@
 package com.locnguyen.ecommerce.domains.payment.config;
 
+import com.locnguyen.ecommerce.common.config.ProviderEnvironment;
+import com.locnguyen.ecommerce.common.config.ProviderIsolationProperties;
+import org.springframework.mock.env.MockEnvironment;
+
 import com.locnguyen.ecommerce.common.config.payment.PaymentProperties;
 import com.locnguyen.ecommerce.common.exception.AppException;
 import com.locnguyen.ecommerce.common.exception.ErrorCode;
@@ -41,7 +45,7 @@ class PaymentProviderConfigResolverTest {
         paymentProperties.getMomo().setPartnerCode("env-partner");
         paymentProperties.getMomo().setAccessKey("env-access");
         paymentProperties.getMomo().setSecretKey("env-secret");
-        paymentProperties.getMomo().setCreateUrl("https://env.momo/create");
+        paymentProperties.getMomo().setCreateUrl("https://test-payment.momo.vn/v2/gateway/api/create");
         paymentProperties.getMomo().setRedirectUrl("https://env.momo/return");
         paymentProperties.getMomo().setIpnUrl("https://env.momo/ipn");
         paymentProperties.getMomo().setRequestType("captureWallet");
@@ -53,7 +57,7 @@ class PaymentProviderConfigResolverTest {
         paymentProperties.getPaypal().setEnvironment("SANDBOX");
         paymentProperties.getPaypal().setClientId("env-client-id");
         paymentProperties.getPaypal().setClientSecret("env-client-secret");
-        paymentProperties.getPaypal().setBaseUrl("https://env.paypal");
+        paymentProperties.getPaypal().setBaseUrl("https://api-m.sandbox.paypal.com");
         paymentProperties.getPaypal().setReturnUrl("https://env.paypal/return");
         paymentProperties.getPaypal().setCancelUrl("https://env.paypal/cancel");
         paymentProperties.getPaypal().setWebhookId("ENV-WH");
@@ -67,7 +71,9 @@ class PaymentProviderConfigResolverTest {
         paymentProperties.getPaypal().setConnectTimeoutMs(33_000);
         paymentProperties.getPaypal().setReadTimeoutMs(34_000);
 
-        resolver = new PaymentProviderConfigResolver(paymentConfigRepository, paymentConfigCipher, paymentProperties);
+        resolver = new PaymentProviderConfigResolver(paymentConfigRepository, paymentConfigCipher, paymentProperties,
+                new ProviderEnvironment(new MockEnvironment().withProperty("spring.profiles.active", "test"),
+                        new ProviderIsolationProperties()));
     }
 
     @Test
@@ -75,11 +81,11 @@ class PaymentProviderConfigResolverTest {
         PaymentConfig config = new PaymentConfig();
         config.setProvider("MOMO");
         config.setEnabled(true);
-        config.setEnvironment("PROD");
+        config.setEnvironment("TEST");
         config.setMomoPartnerCodeEnc("enc-partner");
         config.setMomoAccessKeyEnc("enc-access");
         config.setMomoSecretKeyEnc("enc-secret");
-        config.setMomoCreateUrl("https://db.momo/create");
+        config.setMomoCreateUrl("http://127.0.0.1:19301/create");
         config.setMomoRedirectUrl(null);
         config.setMomoIpnUrl("https://db.momo/ipn");
         config.setMomoRequestType("payWithCC");
@@ -95,11 +101,11 @@ class PaymentProviderConfigResolverTest {
         MomoResolvedPaymentConfig resolved = resolver.resolveMomo();
 
         assertThat(resolved.enabled()).isTrue();
-        assertThat(resolved.environment()).isEqualTo("PROD");
+        assertThat(resolved.environment()).isEqualTo("TEST");
         assertThat(resolved.partnerCode()).isEqualTo("db-partner");
         assertThat(resolved.accessKey()).isEqualTo("db-access");
         assertThat(resolved.secretKey()).isEqualTo("db-secret");
-        assertThat(resolved.createUrl()).isEqualTo("https://db.momo/create");
+        assertThat(resolved.createUrl()).isEqualTo("http://127.0.0.1:19301/create");
         assertThat(resolved.redirectUrl()).isEqualTo("https://env.momo/return");
         assertThat(resolved.ipnUrl()).isEqualTo("https://db.momo/ipn");
         assertThat(resolved.requestType()).isEqualTo("payWithCC");
@@ -131,7 +137,7 @@ class PaymentProviderConfigResolverTest {
         assertThat(resolved.enabled()).isTrue();
         assertThat(resolved.clientId()).isEqualTo("env-client-id");
         assertThat(resolved.clientSecret()).isEqualTo("env-client-secret");
-        assertThat(resolved.baseUrl()).isEqualTo("https://env.paypal");
+        assertThat(resolved.baseUrl()).isEqualTo("https://api-m.sandbox.paypal.com");
         assertThat(resolved.webhookId()).isEqualTo("ENV-WH");
         verify(paymentConfigCipher, never()).decrypt(org.mockito.ArgumentMatchers.any());
     }

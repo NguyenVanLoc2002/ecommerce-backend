@@ -54,6 +54,7 @@ public class PaypalPaymentProvider implements PaymentProvider {
     public PaymentProviderCreateResult createPayment(Payment payment, Order order,
                                                      String returnUrl, String callbackUrl) {
         PaypalResolvedPaymentConfig config = paypal();
+        configResolver.validateReturnUrl(returnUrl);
         BigDecimal paypalAmount = resolvePaypalAmount(config, payment.getAmount(), order.getOrderCode());
         String effectiveReturnUrl = (returnUrl != null && !returnUrl.isBlank())
                 ? returnUrl.trim()

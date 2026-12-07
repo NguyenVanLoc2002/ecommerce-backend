@@ -12,7 +12,13 @@ public class CarrierProperties {
     /**
      * Enables the dev/test mock carrier provider.
      */
-    private boolean mockEnabled = false;
+    private Mock mock = new Mock();
+
+    @Getter
+    @Setter
+    public static class Mock {
+        private boolean enabled;
+    }
 
     /**
      * Base64-encoded AES key used to encrypt carrier secrets at the application layer.

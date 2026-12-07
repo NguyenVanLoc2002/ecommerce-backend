@@ -1,5 +1,9 @@
 package com.locnguyen.ecommerce.infrastructure.email;
 
+import com.locnguyen.ecommerce.common.config.ProviderEnvironment;
+import com.locnguyen.ecommerce.common.config.ProviderIsolationProperties;
+import org.springframework.mock.env.MockEnvironment;
+
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
@@ -53,7 +57,9 @@ class SmtpEmailSenderTest {
         properties.setPassword(SMTP_PASSWORD);
         properties.setStarttlsEnabled(false);
 
-        SmtpEmailSender sender = new SmtpEmailSender(properties);
+        SmtpEmailSender sender = new SmtpEmailSender(properties,
+                new ProviderEnvironment(new MockEnvironment().withProperty("spring.profiles.active", "test"),
+                        new ProviderIsolationProperties()));
         sender.initialize();
         sender.sendOtpEmail(RECIPIENT, OTP, VerificationPurpose.FORGOT_PASSWORD, 5);
 

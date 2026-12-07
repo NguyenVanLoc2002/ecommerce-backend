@@ -21,4 +21,9 @@ public record PaypalResolvedPaymentConfig(
         int connectTimeoutMs,
         int readTimeoutMs
 ) {
+
+    @Override
+    public String toString() {
+        return "PaypalResolvedPaymentConfig";
+    }
 }

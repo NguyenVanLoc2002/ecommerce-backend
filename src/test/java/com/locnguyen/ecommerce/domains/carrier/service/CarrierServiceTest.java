@@ -3,6 +3,7 @@ package com.locnguyen.ecommerce.domains.carrier.service;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.locnguyen.ecommerce.common.config.CarrierProperties;
+import com.locnguyen.ecommerce.common.config.ProviderEnvironment;
 import com.locnguyen.ecommerce.common.exception.AppException;
 import com.locnguyen.ecommerce.common.exception.ErrorCode;
 import com.locnguyen.ecommerce.common.security.AesGcmTextCipher;
@@ -61,6 +62,7 @@ public class CarrierServiceTest {
     @Mock AesGcmTextCipher textCipher;
     @Mock ObjectMapper objectMapper;
     @Mock CarrierProperties carrierProperties;
+    @Mock ProviderEnvironment providerEnvironment;
     @Mock AhamoveClient ahamoveClient;
     @Mock AhamoveConfigResolver ahamoveConfigResolver;
     @Mock WarehouseService warehouseService;
@@ -160,7 +162,7 @@ public class CarrierServiceTest {
             request.setEnabled(true);
 
             when(carrierRepository.findById(uuid(3))).thenReturn(Optional.of(carrier));
-            when(carrierConfigRepository.findByCarrierId(uuid(3))).thenReturn(Optional.of(config));
+            when(carrierConfigRepository.findByCarrierIdForUpdate(uuid(3))).thenReturn(Optional.of(config));
             when(textCipher.encrypt("api-key")).thenReturn("enc-api");
             when(textCipher.encrypt("secret-key")).thenReturn("enc-secret");
             when(textCipher.encrypt("webhook-secret")).thenReturn("enc-webhook");
@@ -188,6 +190,27 @@ public class CarrierServiceTest {
             assertThat(response.getHasApiKey()).isTrue();
             assertThat(response.getHasSecretKey()).isTrue();
             assertThat(response.getHasWebhookSecret()).isTrue();
+        }
+
+        @Test
+        void updateConfigRejectsOutOfProfileAhamoveBeforeSaving() {
+            UUID carrierId = uuid(7);
+            Carrier carrier = carrier(carrierId, CarrierStatus.ACTIVE, CarrierProviderType.AHAMOVE);
+            CarrierConfig config = new CarrierConfig();
+            config.setCarrier(carrier);
+            config.setEnabled(false);
+            when(carrierRepository.findById(carrierId)).thenReturn(Optional.of(carrier));
+            when(carrierConfigRepository.findByCarrierIdForUpdate(carrierId)).thenReturn(Optional.of(config));
+            when(ahamoveConfigResolver.resolve(config)).thenThrow(new AppException(ErrorCode.CARRIER_CONFIG_MISSING,
+                    "AhaMove API endpoint or environment is incompatible with the active profile"));
+
+            UpdateCarrierConfigRequest request = new UpdateCarrierConfigRequest();
+            request.setEnabled(true);
+            request.setBaseUrl("https://shipping.live-commerce.com");
+
+            assertThatThrownBy(() -> carrierService.updateConfig(carrierId, request))
+                    .hasMessageContaining("incompatible with the active profile");
+            verify(carrierConfigRepository, never()).save(any());
         }
     }
 
@@ -286,7 +309,7 @@ public class CarrierServiceTest {
             node.put("paymentMethod", "CASH");
 
             when(carrierRepository.findById(carrierId)).thenReturn(Optional.of(carrier));
-            when(carrierConfigRepository.findByCarrierId(carrierId)).thenReturn(Optional.of(config));
+            when(carrierConfigRepository.findByCarrierIdForUpdate(carrierId)).thenReturn(Optional.of(config));
             when(textCipher.encrypt("api-key")).thenReturn("enc-api");
             when(textCipher.encrypt("webhook-token")).thenReturn("enc-webhook");
             when(objectMapper.createObjectNode()).thenAnswer(inv -> new ObjectMapper().createObjectNode());
@@ -294,7 +317,7 @@ public class CarrierServiceTest {
             when(objectMapper.writeValueAsString(any())).thenReturn(node.toString());
             when(carrierConfigRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
             when(textCipher.decrypt("enc-webhook")).thenReturn("webhook-token");
-            when(ahamoveConfigResolver.resolveAllowDisabledExplicit(any())).thenReturn(new AhamoveResolvedConfig(
+            when(ahamoveConfigResolver.resolveExplicit(any())).thenReturn(new AhamoveResolvedConfig(
                     "https://partner-apistg.ahamove.com",
                     "api-key",
                     "84338710667",
@@ -343,7 +366,7 @@ public class CarrierServiceTest {
             request.setDefaultServiceCode("BIKE");
 
             when(carrierRepository.findById(carrierId)).thenReturn(Optional.of(carrier));
-            when(carrierConfigRepository.findByCarrierId(carrierId)).thenReturn(Optional.of(config));
+            when(carrierConfigRepository.findByCarrierIdForUpdate(carrierId)).thenReturn(Optional.of(config));
 
             assertThatThrownBy(() -> carrierService.updateAhamoveIntegration(carrierId, request))
                     .isInstanceOf(AppException.class)
@@ -463,7 +486,7 @@ public class CarrierServiceTest {
             config.setCarrier(carrier);
 
             when(carrierRepository.findById(carrierId)).thenReturn(Optional.of(carrier));
-            when(carrierConfigRepository.findByCarrierId(carrierId)).thenReturn(Optional.of(config));
+            when(carrierConfigRepository.findByCarrierIdForUpdate(carrierId)).thenReturn(Optional.of(config));
             when(textCipher.encrypt(any())).thenReturn("enc-webhook");
             when(objectMapper.createObjectNode()).thenAnswer(inv -> new ObjectMapper().createObjectNode());
             when(carrierConfigRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
