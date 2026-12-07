@@ -1,0 +1,7 @@
+# Codex Cloud backend launcher
+
+The reusable Cloud Environment's Install Script generates the launcher used by the Start skill. Apply the changes in [storage-launcher.patch](storage-launcher.patch) to that generator and verify the generated `/workspace/.ecommerce-cloud/start` on a fresh instance after publication. The patch applies to the original launcher with `git apply --check` and `git apply` from its directory. Copy the two changes into the generating Install Script if it embeds the launcher as a heredoc.
+
+The backend launcher explicitly selects the Spring `dev` profile and inherits storage variables exactly as supplied. After launching the JVM, the original launcher must clear `APP_STORAGE_*` from its own environment before starting Admin Web and Customer Web. A generator that starts the frontends with a separate environment allowlist already provides this isolation. Use a fresh instance for validation because the launcher can reuse healthy processes.
+
+Verify with synthetic sentinel values for unset, empty, false and true in each of `APP_STORAGE_R2_*`, `APP_STORAGE_CATALOG_ASSETS_*`, `APP_STORAGE_REVIEW_IMAGES_*`, and `APP_STORAGE_PRIVATE_ASSETS_*`. Report presence and flag state only. Confirm the active launcher and the environment of both frontend processes. Run real object checks only against approved dev/test buckets, using a disposable key. The separate `/workspace/.ecommerce-development/start` smoke/E2E harness uses an isolated environment for its child JVM.
