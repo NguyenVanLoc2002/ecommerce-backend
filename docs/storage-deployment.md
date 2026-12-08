@@ -78,3 +78,5 @@ Exercise outage and retention on the isolated candidate separately. Hold ClamAV 
 ## Frontend handoff
 
 CW #84 and AW #73 can use the existing review detail and the additive video metadata. A native `<video src>` does not attach a Bearer header. The browser smoke demonstrates a service worker adapter that keeps authorization in memory and forwards Range at request time. Frontend integrations must verify authorized playback and avoid per-list binary downloads. The PDF and video APIs use the existing login and permission model. Unavailable scan or disabled private storage leaves the image and text review flows usable. [Private asset API contract](private-asset-storage.md)
+
+Before choosing replica counts or enabling private asset workers, check the database, temporary disk, ClamAV, FFmpeg and shutdown budgets in the [runtime resource reference](runtime-resources.md).
