@@ -27,3 +27,60 @@ jobs:
           docker run --rm staging-scanner freshclam --version
           docker run --rm mariadb:11.4 mariadbd --version
           docker run --rm redis:7.2-alpine redis-server --version
+      - name: Check isolated staging startup and Flyway on ARM
+        env:
+          BACKEND_IMAGE: staging-backend
+          SCANNER_IMAGE: staging-scanner
+          STAGING_APP_ENV: /tmp/staging-synthetic.env
+          DB_PASSWORD: synthetic-db-only
+          DB_ROOT_PASSWORD: synthetic-root-only
+          REDIS_PASSWORD: synthetic-redis-only
+        run: |
+          set -euo pipefail
+          printf '%s\n' 'JWT_SECRET=synthetic-only-signing-key-for-isolated-staging-ci-tests' \
+            'CORS_ALLOWED_ORIGINS=https://shop.staging-commerce.com' \
+            'APP_PROVIDERS_STAGING_PUBLIC_ORIGINS=https://shop.staging-commerce.com' > "$STAGING_APP_ENV"
+          dc=(docker compose -f docker-compose.staging.yml)
+          trap '"${dc[@]}" down -v' EXIT
+          if ! "${dc[@]}" up -d --wait --wait-timeout 300 app; then
+            "${dc[@]}" logs --tail 100 app
+            exit 1
+          fi
+          curl -fsS http://localhost:18080/api/v1/products | jq -e '.success and (.data.items | type == "array")'
+          "${dc[@]}" restart app
+          "${dc[@]}" up -d --wait --wait-timeout 180 app
+      - name: Export tested images for approved publication
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev'
+        run: docker save staging-backend staging-scanner | gzip > "$RUNNER_TEMP/staging-images.tgz"
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev'
+        with:
+          name: native-staging-images
+          path: ${{ runner.temp }}/staging-images.tgz
+          retention-days: 1
+  publish:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev'
+    needs: images
+    runs-on: ubuntu-24.04-arm
+    environment: staging-publication
+    permissions:
+      packages: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-staging-images
+      - run: docker load -i staging-images.tgz
+      - name: Publish approved release images
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test -n "$GHCR_TOKEN"
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io' EXIT
+          for service in backend scanner; do
+            image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/ecommerce-staging-$service:$GITHUB_SHA"
+            docker tag "staging-$service" "$image"
+            docker push "$image"
+            docker inspect --format '{{index .RepoDigests 0}}' "$image" >> "$GITHUB_STEP_SUMMARY"
+          done
