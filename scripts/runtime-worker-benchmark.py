@@ -18,11 +18,12 @@ env.update(SPRING_PROFILES_ACTIVE="test", AWS_EC2_METADATA_DISABLED="true")
 with tempfile.TemporaryDirectory() as scratch:
     root = Path(scratch)
     output = root / "maven.log"
+    # NIO caches the default temp directory during JVM initialization.
+    env["JAVA_TOOL_OPTIONS"] = f"-Djava.io.tmpdir={root}"
     peak = 0
     with output.open("w") as log:
         with subprocess.Popen(["bash", args.maven_wrapper, "-B", "-Dapi.version=1.44",
                                "-Druntime.worker.measure=true", f"-Druntime.worker.count={args.workers}",
-                               f"-Djava.io.tmpdir={root}",
                                "-Dtest=PrivateAssetIntegrationTest#resumesRealMultipartAndEnforcesReviewModerationAndByteRanges",
                                "test"], env=env, stdout=log, stderr=log) as run:
             while run.poll() is None:
@@ -39,4 +40,6 @@ with tempfile.TemporaryDirectory() as scratch:
         if "WORKER_OBSERVED " in line or line.startswith("[ERROR]"):
             print(line)
     print(f"worker_temp_peak_bytes={peak} sampling_period_ms=20")
+    if run.returncode == 0 and peak == 0:
+        raise SystemExit("No staged video observed during sampling")
     raise SystemExit(run.returncode)
