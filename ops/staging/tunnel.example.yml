@@ -1,0 +1,23 @@
+# Locally managed named tunnel. Replace reserved example domains and UUID,
+# and verify both Pages production hostnames before installing on the VM.
+tunnel: REPLACE_WITH_STAGING_TUNNEL_UUID
+credentials-file: /etc/cloudflared/staging-tunnel.json
+ingress:
+  - hostname: admin.staging.example.com
+    path: ^/api(/.*)?$
+    service: http://127.0.0.1:18080
+  - hostname: shop.staging.example.com
+    path: ^/api(/.*)?$
+    service: http://127.0.0.1:18080
+  - hostname: admin.staging.example.com
+    service: https://ecommerce-admin-staging.pages.dev
+    originRequest:
+      httpHostHeader: ecommerce-admin-staging.pages.dev
+  - hostname: shop.staging.example.com
+    service: https://ecommerce-customer-staging.pages.dev
+    originRequest:
+      httpHostHeader: ecommerce-customer-staging.pages.dev
+  - hostname: api.staging.example.com
+    path: ^/api(/.*)?$
+    service: http://127.0.0.1:18080
+  - service: http_status:404

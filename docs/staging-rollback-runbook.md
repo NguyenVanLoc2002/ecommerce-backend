@@ -23,3 +23,5 @@ age -d -i "$RECOVERY_IDENTITY" "$BACKUP_PATH" | gzip -dc |
 ~~~
 
 Verify row counts, Flyway validate, synthetic login/order, asset reads, scanner freshness and denial of anonymous private reads. Restore canonical catalog aliases consistently with storage-deployment.md. Reopen traffic only after both sites pass Chromium refresh/logout. Measure elapsed recovery time. If OCI reclaims the VM, reacquire eligible A1 capacity, rerun bootstrap on a clean host, retrieve off-host backups and digests, rotate tunnel credentials and repeat this restore. If capacity is unavailable, keep staging offline. Rehearse without deleting the original VM.
+
+An AMD64 MariaDB 11.4 synthetic rehearsal dumped one business-like row, compressed and encrypted it with age, checked the ciphertext hash, decrypted to a fresh schema and verified the original ID and state. Cross-host restore, R2 consistency, Redis state and OCI reclamation remain deployment drills.
