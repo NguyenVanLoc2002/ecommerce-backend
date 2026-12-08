@@ -1,11 +1,12 @@
 package com.locnguyen.ecommerce.common.config;
 
+import java.util.concurrent.Executor;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.scheduling.annotation.EnableAsync;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 
-import java.util.concurrent.Executor;
+
 
 /**
  * Async execution configuration.
@@ -26,31 +27,23 @@ public class AsyncConfig {
      * Small bounded pool: audit writes are lightweight and occasional.
      */
     @Bean("auditLogExecutor")
-    public Executor auditLogExecutor() {
-        ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
-        executor.setCorePoolSize(2);
-        executor.setMaxPoolSize(4);
-        executor.setQueueCapacity(500);
-        executor.setThreadNamePrefix("audit-");
-        executor.setWaitForTasksToCompleteOnShutdown(true);
-        executor.setAwaitTerminationSeconds(10);
-        executor.initialize();
-        return executor;
+    public Executor auditLogExecutor(AsyncPools pools) {
+        return executor(pools.audit(), "audit-");
     }
 
-    /**
-     * Executor for notification dispatch.
-     */
     @Bean("notificationExecutor")
-    public Executor notificationExecutor() {
-        ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
-        executor.setCorePoolSize(2);
-        executor.setMaxPoolSize(8);
-        executor.setQueueCapacity(1000);
-        executor.setThreadNamePrefix("notify-");
-        executor.setWaitForTasksToCompleteOnShutdown(true);
-        executor.setAwaitTerminationSeconds(15);
-        executor.initialize();
+    public Executor notificationExecutor(AsyncPools pools) {
+        return executor(pools.notification(), "notify-");
+    }
+
+    private ThreadPoolTaskExecutor executor(AsyncPools.Pool settings, String prefix) {
+        var executor = new ThreadPoolTaskExecutor();
+        executor.setCorePoolSize(settings.coreSize());
+        executor.setMaxPoolSize(settings.maxSize());
+        executor.setQueueCapacity(settings.queueCapacity());
+        executor.setThreadNamePrefix(prefix);
+        executor.setWaitForTasksToCompleteOnShutdown(settings.waitOnShutdown());
+        executor.setAwaitTerminationSeconds(settings.shutdownSeconds());
         return executor;
     }
 }

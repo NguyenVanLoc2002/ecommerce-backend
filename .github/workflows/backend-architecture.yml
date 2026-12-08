@@ -60,6 +60,15 @@ jobs:
         if: ${{ !cancelled() }}
         run: docker info --format '{{.ServerVersion}}'
 
+      - name: Validate runtime environment forwarding
+        env:
+          SPRING_PROFILES_ACTIVE: dev
+          CORS_ALLOWED_ORIGINS: http://localhost:3000
+          SERVER_TOMCAT_THREADS_MAX: 37
+        run: |
+          docker compose --env-file .env.example config --format json | jq -e '.services.app.environment.SERVER_TOMCAT_THREADS_MAX == "37"' >/dev/null
+          docker compose --env-file .env.example -f docker-compose.yml -f docker-compose.storage-dev.yml config --quiet
+
       - name: Install FFmpeg for video poster tests
         run: |
           sudo apt-get update

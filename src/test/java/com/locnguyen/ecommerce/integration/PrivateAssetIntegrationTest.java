@@ -106,6 +106,9 @@ class PrivateAssetIntegrationTest {
         registry.add("spring.data.redis.host", REDIS::getHost);
         registry.add("spring.data.redis.port", () -> REDIS.getMappedPort(6379));
         registry.add("app.jwt.secret", () -> "private-asset-integration-key".repeat(3));
+        registry.add("app.storage.private-assets.worker.scan", () -> 2);
+        registry.add("app.storage.private-assets.worker.cleanup", () -> 2);
+        registry.add("app.storage.private-assets.worker.poster", () -> 2);
         registry.add("app.storage.private-assets.enabled", () -> true);
         registry.add("app.storage.private-assets.endpoint", PrivateAssetIntegrationTest::s3Endpoint);
         registry.add("app.storage.private-assets.region", () -> "us-east-1");
@@ -190,6 +193,8 @@ class PrivateAssetIntegrationTest {
         verifyRange(send("GET", staff, admin, null, "bytes=0-15"), video);
         await(() -> Boolean.TRUE.equals(jdbc.queryForObject(
                 "SELECT poster_size_bytes IS NOT NULL FROM stored_assets WHERE id=?", Boolean.class, id)));
+        assertThat(jdbc.queryForObject("SELECT scan_attempts FROM stored_assets WHERE id=?", Integer.class, id)).isOne();
+        assertThat(jdbc.queryForObject("SELECT poster_attempts FROM stored_assets WHERE id=?", Integer.class, id)).isOne();
         var adminMedia = check("GET", "/admin/reviews/" + reviewId, admin, null, 200).path("media").get(0);
         assertThat(adminMedia.path("posterUrl").asText()).isEqualTo("/api/v1" + poster);
         var adminPage = check("GET", "/admin/reviews?customerId=" + fixture.owner().customerId(), admin, null, 200);

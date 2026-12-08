@@ -7,6 +7,8 @@ import com.locnguyen.ecommerce.domains.storedasset.repository.StoredAssetReposit
 import com.locnguyen.ecommerce.infrastructure.storage.MalwareScanner;
 import com.locnguyen.ecommerce.infrastructure.storage.PrivateObjectStorage;
 import jakarta.annotation.PreDestroy;
+import jakarta.annotation.PostConstruct;
+import com.locnguyen.ecommerce.common.config.PrivateAssetWorkers;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -17,7 +19,8 @@ import java.time.Instant;
 import java.util.HexFormat;
 import java.util.UUID;
 import java.util.concurrent.Executors;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.ExecutorService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -40,25 +43,34 @@ class AssetMaintenance {
     private final MalwareScanner scanner;
     private final TransactionTemplate transactions;
     private final ReviewVideoPosters posters;
-    private final AtomicBoolean scanRunning = new AtomicBoolean();
-    private final AtomicBoolean cleanupRunning = new AtomicBoolean();
-    private final AtomicBoolean postersRunning = new AtomicBoolean();
-    private final java.util.concurrent.ExecutorService workers = Executors.newFixedThreadPool(3);
+    private final PrivateAssetWorkers limits;
+    private Semaphore scanSlots;
+    private Semaphore cleanupSlots;
+    private Semaphore posterSlots;
+    private ExecutorService workers;
+
+    @PostConstruct
+    void start() {
+        scanSlots = new Semaphore(limits.scan());
+        cleanupSlots = new Semaphore(limits.cleanup());
+        posterSlots = new Semaphore(limits.poster());
+        workers = Executors.newFixedThreadPool(limits.scan() + limits.cleanup() + limits.poster());
+    }
 
     private record Scan(UUID assetId, UUID claim, AssetPurpose purpose, String key, String etag,
                         long size, String sha256) {}
 
     @Scheduled(fixedDelayString = "${app.storage.private-assets.scan-delay-ms:10000}")
-    void pollScans() { enqueue(scanRunning, this::scanNext); }
+    void pollScans() { enqueue(scanSlots, this::scanNext); }
 
     @Scheduled(fixedDelayString = "${app.storage.private-assets.cleanup-delay-ms:60000}")
-    void pollCleanup() { enqueue(cleanupRunning, this::cleanup); }
+    void pollCleanup() { enqueue(cleanupSlots, this::cleanup); }
 
     @Scheduled(fixedDelayString = "${app.storage.private-assets.scan-delay-ms:10000}")
-    void pollPosters() { enqueue(postersRunning, posters::generateNext); }
+    void pollPosters() { enqueue(posterSlots, posters::generateNext); }
 
-    private void enqueue(AtomicBoolean running, Runnable job) {
-        if (workers.isShutdown() || !running.compareAndSet(false, true)) return;
+    private void enqueue(Semaphore slots, Runnable job) {
+        if (workers.isShutdown() || !slots.tryAcquire()) return;
         try {
             workers.execute(() -> {
                 try {
@@ -66,11 +78,11 @@ class AssetMaintenance {
                 } catch (RuntimeException e) {
                     log.warn("Private asset worker interrupted type={}", e.getClass().getSimpleName());
                 } finally {
-                    running.set(false);
+                    slots.release();
                 }
             });
         } catch (java.util.concurrent.RejectedExecutionException e) {
-            running.set(false);
+            slots.release();
         }
     }
 
