@@ -18,6 +18,8 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.HexFormat;
 import java.util.UUID;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.ExecutorService;
@@ -38,6 +40,9 @@ class AssetMaintenance {
     private static final Duration DELETE_RETRY = Duration.ofMinutes(2);
     private static final PageRequest CLEANUP_BATCH = PageRequest.of(0, 20);
     private static final PrivateFileFormat.Metadata EMPTY = new PrivateFileFormat.Metadata(null, null, null);
+    // A slow local attempt can outlive its database lease. Keep overlapping polls
+    // from starting that same work twice inside this replica.
+    private final Set<UUID> scanning = ConcurrentHashMap.newKeySet();
     private final StoredAssetRepository assets;
     private final PrivateObjectStorage storage;
     private final MalwareScanner scanner;
@@ -87,9 +92,16 @@ class AssetMaintenance {
     }
 
     void scanNext() {
-        for (UUID id : assets.scansDue(Instant.now(), PageRequest.of(0, 4))) {
-            var job = transactions.execute(transaction -> assets.lock(id).map(this::claim).orElse(null));
-            if (job != null) scan(job);
+        int remaining = 4;
+        for (UUID id : assets.scansDue(Instant.now(), PageRequest.of(0, remaining + scanning.size()))) {
+            if (!scanning.add(id)) continue;
+            try {
+                var job = transactions.execute(transaction -> assets.lock(id).map(this::claim).orElse(null));
+                if (job != null) scan(job);
+            } finally {
+                scanning.remove(id);
+            }
+            if (--remaining == 0) break;
         }
     }
 

@@ -106,9 +106,9 @@ class PrivateAssetIntegrationTest {
         registry.add("spring.data.redis.host", REDIS::getHost);
         registry.add("spring.data.redis.port", () -> REDIS.getMappedPort(6379));
         registry.add("app.jwt.secret", () -> "private-asset-integration-key".repeat(3));
-        registry.add("app.storage.private-assets.worker.scan", () -> 2);
-        registry.add("app.storage.private-assets.worker.cleanup", () -> 2);
-        registry.add("app.storage.private-assets.worker.poster", () -> 2);
+        registry.add("app.storage.private-assets.worker.scan", () -> Integer.getInteger("runtime.worker.count", 2));
+        registry.add("app.storage.private-assets.worker.cleanup", () -> Integer.getInteger("runtime.worker.count", 2));
+        registry.add("app.storage.private-assets.worker.poster", () -> Integer.getInteger("runtime.worker.count", 2));
         registry.add("app.storage.private-assets.enabled", () -> true);
         registry.add("app.storage.private-assets.endpoint", PrivateAssetIntegrationTest::s3Endpoint);
         registry.add("app.storage.private-assets.region", () -> "us-east-1");
@@ -170,8 +170,10 @@ class PrivateAssetIntegrationTest {
         String part3 = put(sign(uploads, id, 3, owner), Arrays.copyOfRange(video, 16 * MIB, video.length));
         var manifest = Map.of("parts", List.of(Map.of("number", 1, "etag", part1),
                 Map.of("number", 2, "etag", part2), Map.of("number", 3, "etag", part3)));
+        long completeStarted = System.nanoTime();
         check("POST", uploads + "/" + id + "/complete", owner, manifest, 200);
         waitState(id, "AVAILABLE");
+        long availableObserved = System.nanoTime();
         check("POST", uploads + "/" + id + "/complete", owner, null, 200);
         check("POST", "/reviews", owner, review(fixture.items().get(1), id), 404);
         var created = check("POST", "/reviews", owner, review(fixture.items().get(0), id), 200);
@@ -195,6 +197,7 @@ class PrivateAssetIntegrationTest {
                 "SELECT poster_size_bytes IS NOT NULL FROM stored_assets WHERE id=?", Boolean.class, id)));
         assertThat(jdbc.queryForObject("SELECT scan_attempts FROM stored_assets WHERE id=?", Integer.class, id)).isOne();
         assertThat(jdbc.queryForObject("SELECT poster_attempts FROM stored_assets WHERE id=?", Integer.class, id)).isOne();
+        long posterObserved = System.nanoTime();
         var adminMedia = check("GET", "/admin/reviews/" + reviewId, admin, null, 200).path("media").get(0);
         assertThat(adminMedia.path("posterUrl").asText()).isEqualTo("/api/v1" + poster);
         var adminPage = check("GET", "/admin/reviews?customerId=" + fixture.owner().customerId(), admin, null, 200);
@@ -218,11 +221,18 @@ class PrivateAssetIntegrationTest {
                 + "/private/assets/" + id)).GET().build(), HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(403);
         check("PATCH", "/admin/reviews/" + reviewId + "/status", admin, Map.of("status", "APPROVED"), 200);
         verifyRange(send("GET", product, viewer, null, "bytes=0-15"), video);
+        long deleteStarted = System.nanoTime();
         check("DELETE", "/reviews/" + reviewId, admin, null, 200);
         assertThat(send("GET", own, owner, null, null).statusCode()).isEqualTo(404);
         assertThat(send("GET", product, viewer, null, null).statusCode()).isEqualTo(404);
         assertThat(send("GET", poster, admin, null, null).statusCode()).isEqualTo(404);
         await(() -> state(id).equals("DELETED"));
+        if (Boolean.getBoolean("runtime.worker.measure")) {
+            System.out.printf("WORKER_OBSERVED scanMs=%d posterAfterScanMs=%d deleteMs=%d%n",
+                    (availableObserved - completeStarted) / 1_000_000,
+                    (posterObserved - availableObserved) / 1_000_000,
+                    (System.nanoTime() - deleteStarted) / 1_000_000);
+        }
         try (var storage = s3()) {
             assertThat(storage.listObjectsV2(r -> r.bucket(BUCKET).prefix("private/posters/" + id)).contents()).isEmpty();
         }
