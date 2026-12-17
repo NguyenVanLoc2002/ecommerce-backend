@@ -25,6 +25,7 @@ import com.locnguyen.ecommerce.domains.product.service.ProductSearchTextBuilder;
 import com.locnguyen.ecommerce.domains.product.service.ProductService;
 import com.locnguyen.ecommerce.domains.product.specification.ProductSpecification;
 import com.locnguyen.ecommerce.domains.productvariant.repository.ProductVariantRepository;
+import com.locnguyen.ecommerce.domains.productvariant.enums.ProductVariantStatus;
 import com.locnguyen.ecommerce.domains.returns.enums.ReturnPolicy;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -228,7 +229,25 @@ public class ProductServiceImpl implements ProductService {
     public PagedResponse<ProductListItemResponse> getAllProducts(ProductFilter filter,
                                                                  Pageable pageable) {
         Page<Product> page = searchProducts(filter, pageable);
-        return PagedResponse.of(page.map(productMapper::toListItem));
+        if (!page.isEmpty()) {
+            List<UUID> ids = page.getContent().stream().map(Product::getId).toList();
+            productRepository.fetchAdminListVariants(ids);
+            productRepository.fetchAdminListMedia(ids);
+        }
+        return PagedResponse.of(page.map(product -> {
+            long variantCount = 0;
+            long activeVariantCount = 0;
+            for (var variant : product.getVariants()) {
+                if (variant.isDeleted()) continue;
+                variantCount++;
+                if (variant.getStatus() == ProductVariantStatus.ACTIVE) activeVariantCount++;
+            }
+            return productMapper.toListItem(product).toBuilder()
+                    .variantCount(variantCount)
+                    .activeVariantCount(activeVariantCount)
+                    .isDeleted(product.isDeleted())
+                    .build();
+        }));
     }
 
     /**

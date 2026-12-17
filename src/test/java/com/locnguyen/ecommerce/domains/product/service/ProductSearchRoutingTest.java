@@ -18,6 +18,7 @@ import com.locnguyen.ecommerce.domains.product.mapper.ProductVariantMapper;
 import com.locnguyen.ecommerce.domains.product.repository.ProductRepository;
 import com.locnguyen.ecommerce.domains.product.service.impl.ProductServiceImpl;
 import com.locnguyen.ecommerce.domains.productvariant.repository.ProductVariantRepository;
+import com.locnguyen.ecommerce.domains.productvariant.enums.ProductVariantStatus;
 import com.locnguyen.ecommerce.domains.returns.enums.ReturnPolicy;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -43,6 +44,7 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -107,6 +109,43 @@ class ProductSearchRoutingTest {
                 .as("normalized + boolean-mode keyword should be accent-stripped and prefix-matched")
                 .contains("+ao*")
                 .contains("+thun*");
+    }
+
+    @Test
+    void admin_metadata_uses_page_ids_and_counts_only_non_deleted_variants() throws Exception {
+        var deletedProduct = new Product();
+        var emptyProduct = new Product();
+        var deletedId = UUID.randomUUID();
+        var emptyId = UUID.randomUUID();
+        ReflectionTestUtils.setField(deletedProduct, "id", deletedId);
+        ReflectionTestUtils.setField(emptyProduct, "id", emptyId);
+        deletedProduct.setDeleted(true);
+        var active = new ProductVariant();
+        var inactive = new ProductVariant();
+        inactive.setStatus(ProductVariantStatus.INACTIVE);
+        var removed = new ProductVariant();
+        removed.setDeleted(true);
+        deletedProduct.getVariants().addAll(List.of(active, inactive, removed));
+        var filter = ProductFilter.builder().includeDeleted(true).build();
+        when(productRepository.findAll(any(Specification.class), eq(pageable)))
+                .thenReturn(new PageImpl<>(List.of(deletedProduct, emptyProduct), pageable, 2));
+        when(productMapper.toListItem(any())).thenAnswer(invocation -> {
+            Product product = invocation.getArgument(0);
+            return ProductListItemResponse.builder().id(product.getId()).build();
+        });
+
+        var items = service.getAllProducts(filter, pageable).getItems();
+        assertThat(items).extracting(ProductListItemResponse::getId).containsExactly(deletedId, emptyId);
+        assertThat(items.get(0).getVariantCount()).isEqualTo(2);
+        assertThat(items.get(0).getActiveVariantCount()).isEqualTo(1);
+        assertThat(items.get(0).getIsDeleted()).isTrue();
+        assertThat(items.get(1).getVariantCount()).isZero();
+        assertThat(items.get(1).getActiveVariantCount()).isZero();
+        assertThat(items.get(1).getIsDeleted()).isFalse();
+        var json = new ObjectMapper().valueToTree(items.get(0));
+        assertThat(json.get("isDeleted").booleanValue()).isTrue();
+        verify(productRepository).fetchAdminListVariants(List.of(deletedId, emptyId));
+        verify(productRepository).fetchAdminListMedia(List.of(deletedId, emptyId));
     }
 
     @Test
