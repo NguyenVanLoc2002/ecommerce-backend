@@ -93,13 +93,13 @@ class ProductSearchRoutingTest {
                 .keyword("Áo Thun")
                 .build();
 
-        when(productRepository.searchByKeyword(any(), eq(filter), eq(pageable)))
+        when(productRepository.searchAdminByKeyword(any(), eq("Áo Thun"), eq("ao* thun*"), eq(filter), eq(pageable)))
                 .thenReturn(new PageImpl<>(List.of(), pageable, 0));
 
         service.getAllProducts(filter, pageable);
 
         ArgumentCaptor<String> keywordCaptor = ArgumentCaptor.forClass(String.class);
-        verify(productRepository).searchByKeyword(keywordCaptor.capture(), eq(filter), eq(pageable));
+        verify(productRepository).searchAdminByKeyword(keywordCaptor.capture(), eq("Áo Thun"), eq("ao* thun*"), eq(filter), eq(pageable));
         verify(productRepository, never()).findAll(any(Specification.class), any(Pageable.class));
 
         String booleanKeyword = keywordCaptor.getValue();

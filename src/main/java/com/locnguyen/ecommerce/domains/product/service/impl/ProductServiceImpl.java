@@ -77,7 +77,7 @@ public class ProductServiceImpl implements ProductService {
                 .maxPrice(filter.getMaxPrice())
                 .build();
 
-        Page<Product> page = searchProducts(publicFilter, pageable);
+        Page<Product> page = searchProducts(publicFilter, pageable, false);
         return PagedResponse.of(page.map(productMapper::toListItem));
     }
 
@@ -227,7 +227,7 @@ public class ProductServiceImpl implements ProductService {
     @Transactional(readOnly = true)
     public PagedResponse<ProductListItemResponse> getAllProducts(ProductFilter filter,
                                                                  Pageable pageable) {
-        Page<Product> page = searchProducts(filter, pageable);
+        Page<Product> page = searchProducts(filter, pageable, true);
         return PagedResponse.of(page.map(productMapper::toListItem));
     }
 
@@ -239,7 +239,7 @@ public class ProductServiceImpl implements ProductService {
      * </ul>
      * Public query params, pagination and response format are unchanged.
      */
-    private Page<Product> searchProducts(ProductFilter filter, Pageable pageable) {
+    private Page<Product> searchProducts(ProductFilter filter, Pageable pageable, boolean admin) {
         if (filter == null || !StringUtils.hasText(filter.getKeyword())) {
             return productRepository.findAll(
                     ProductSpecification.withFilter(filter), pageable);
@@ -251,7 +251,13 @@ public class ProductServiceImpl implements ProductService {
                     ProductSpecification.withFilter(filter), pageable);
         }
 
-        return productRepository.searchByKeyword(toBooleanModeKeyword(normalized), filter, pageable);
+        String fulltext = toBooleanModeKeyword(normalized);
+        if (admin) {
+            String exact = filter.getKeyword().strip();
+            String phrase = normalized.contains(" ") ? fulltext.replace("+", "") : null;
+            return productRepository.searchAdminByKeyword(fulltext, exact, phrase, filter, pageable);
+        }
+        return productRepository.searchByKeyword(fulltext, filter, pageable);
     }
 
     /**
