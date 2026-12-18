@@ -43,6 +43,7 @@ public class CategoryServiceImpl implements CategoryService {
     private final CategoryMapper categoryMapper;
     private final AuditLogService auditLogService;
     private final CatalogAssetService catalogAssetService;
+    private final CategoryHierarchy categoryHierarchy;
 
     @Override
     public PagedResponse<CategoryResponse> getAllCategories(CategoryFilter filter, Pageable pageable) {
@@ -79,6 +80,8 @@ public class CategoryServiceImpl implements CategoryService {
     @CacheEvict(value = AppConstants.CACHE_CATEGORIES, allEntries = true)
     @Transactional
     public CategoryResponse createCategory(CreateCategoryRequest request) {
+        Category parent = request.getParentId() == null
+                ? null : categoryHierarchy.validateParent(null, request.getParentId());
         if (categoryRepository.existsBySlug(request.getSlug())) {
             throw new AppException(ErrorCode.SLUG_ALREADY_EXISTS);
         }
@@ -101,11 +104,7 @@ public class CategoryServiceImpl implements CategoryService {
         category.setStatus(CategoryStatus.ACTIVE);
         category.setSortOrder(request.getSortOrder() != null ? request.getSortOrder() : 0);
 
-        if (request.getParentId() != null) {
-            Category parent = categoryRepository.findByIdAndDeletedFalse(request.getParentId())
-                    .orElseThrow(() -> new AppException(ErrorCode.CATEGORY_NOT_FOUND));
-            category.setParent(parent);
-        }
+        category.setParent(parent);
 
         category = categoryRepository.save(category);
         if (category.getAssetStorageKey() != null) catalogAssetService.associateAsset(category.getAssetStorageKey(), CatalogUploadPurpose.CATEGORY_IMAGE, "CATEGORY", category.getId());
@@ -123,6 +122,8 @@ public class CategoryServiceImpl implements CategoryService {
     })
     @Transactional
     public CategoryResponse updateCategory(UUID id, UpdateCategoryRequest request) {
+        Category parent = request.getParentId() == null
+                ? null : categoryHierarchy.validateParent(id, request.getParentId());
         Category category = findOrThrow(id);
         String expectedVersion = request.getWriteVersion();
         if (expectedVersion != null && !expectedVersion.equals(String.valueOf(category.getVersion()))) {
@@ -163,12 +164,7 @@ public class CategoryServiceImpl implements CategoryService {
         if (request.getSortOrder() != null) {
             category.setSortOrder(request.getSortOrder());
         }
-        if (request.getParentId() != null) {
-            if (request.getParentId().equals(id)) {
-                throw new AppException(ErrorCode.BAD_REQUEST, "Category cannot be its own parent");
-            }
-            Category parent = categoryRepository.findByIdAndDeletedFalse(request.getParentId())
-                    .orElseThrow(() -> new AppException(ErrorCode.CATEGORY_NOT_FOUND));
+        if (parent != null) {
             category.setParent(parent);
         }
 
