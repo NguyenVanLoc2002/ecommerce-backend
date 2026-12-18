@@ -23,6 +23,7 @@ import com.locnguyen.ecommerce.domains.productvariant.repository.ProductVariantR
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -53,10 +54,13 @@ public class InventoryServiceImpl implements InventoryService {
 
     @Transactional(readOnly = true)
     public PagedResponse<InventoryListItemResponse> getInventories(InventoryFilter filter, Pageable pageable) {
-        Page<Inventory> page = inventoryRepository.findAll(
-                InventorySpecification.withFilter(filter),
-                pageable
-        );
+        var filterSpec = InventorySpecification.withFilter(filter);
+        if (pageable.getSort().getOrderFor("available") != null) {
+            filterSpec = filterSpec.and(InventorySpecification.withAvailableSort(pageable.getSort()));
+            // A sorted Pageable would override the expression in the Criteria query.
+            pageable = pageable.isPaged() ? PageRequest.of(pageable.getPageNumber(), pageable.getPageSize()) : Pageable.unpaged();
+        }
+        Page<Inventory> page = inventoryRepository.findAll(filterSpec, pageable);
         return PagedResponse.of(page.map(inventoryMapper::toListItemResponse));
     }
 

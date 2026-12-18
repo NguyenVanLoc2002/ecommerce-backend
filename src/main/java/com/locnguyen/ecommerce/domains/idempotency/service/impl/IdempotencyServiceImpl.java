@@ -34,6 +34,12 @@ public class IdempotencyServiceImpl implements IdempotencyService {
             IdempotencyActionType.STOCK_ADJUSTMENT
     );
 
+    /** Recovery requires a matching transaction to hold the claim lock until its side effects commit. */
+    private static final Set<IdempotencyActionType> RECOVERABLE_PROCESSING_ACTIONS = Set.of(
+            IdempotencyActionType.CHECKOUT,
+            IdempotencyActionType.STOCK_ADJUSTMENT
+    );
+
     private final IdempotencyKeyRepository repository;
     private final AppProperties appProperties;
     private final IdempotencyClaimWriter claimWriter;
@@ -64,8 +70,13 @@ public class IdempotencyServiceImpl implements IdempotencyService {
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public void lockCheckoutClaim(Long id) {
-        repository.lockProcessingCheckout(id, IdempotencyActionType.CHECKOUT, IdempotencyStatus.PROCESSING)
-                .orElseThrow(() -> new AppException(ErrorCode.IDEMPOTENCY_REQUEST_IN_PROGRESS));
+        lockProcessingClaim(id, IdempotencyActionType.CHECKOUT);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void lockStockAdjustmentClaim(Long id) {
+        lockProcessingClaim(id, IdempotencyActionType.STOCK_ADJUSTMENT);
     }
 
     @Override
@@ -102,6 +113,11 @@ public class IdempotencyServiceImpl implements IdempotencyService {
 
     // ─── Private helpers ─────────────────────────────────────────────────────
 
+    private void lockProcessingClaim(Long id, IdempotencyActionType action) {
+        repository.lockProcessingClaim(id, action, IdempotencyStatus.PROCESSING)
+                .orElseThrow(() -> new AppException(ErrorCode.IDEMPOTENCY_REQUEST_IN_PROGRESS));
+    }
+
     private IdempotencyKey newProcessing(UUID userId, IdempotencyActionType actionType,
                                             String key, String requestHash) {
         IdempotencyKey record = new IdempotencyKey();
@@ -133,7 +149,7 @@ public class IdempotencyServiceImpl implements IdempotencyService {
 
             case PROCESSING -> {
                 long staleMinutes = appProperties.getIdempotency().getStaleProcessingMinutes();
-                if (actionType == IdempotencyActionType.CHECKOUT && existing.isStaleProcessing(staleMinutes)) {
+                if (RECOVERABLE_PROCESSING_ACTIONS.contains(actionType) && existing.isStaleProcessing(staleMinutes)) {
                     // Previous request crashed — replace stale record with fresh PROCESSING
                     log.warn("Replacing stale PROCESSING idempotency record: id={} key={}",
                             existing.getId(), key);
