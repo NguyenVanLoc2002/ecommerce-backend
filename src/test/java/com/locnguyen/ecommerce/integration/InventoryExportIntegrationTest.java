@@ -2,11 +2,14 @@ package com.locnguyen.ecommerce.integration;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.locnguyen.ecommerce.common.security.JwtTokenProvider;
+import com.locnguyen.ecommerce.domains.inventory.dto.InventoryFilter;
+import com.locnguyen.ecommerce.domains.inventory.repository.InventoryExportRepository;
 import jakarta.persistence.EntityManagerFactory;
 import org.apache.poi.ss.usermodel.CellType;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
-import org.hibernate.SessionFactory;
+import org.hibernate.BaseSessionEventListener;
+import org.hibernate.Session;
 import com.locnguyen.ecommerce.domains.user.repository.RoleRepository;
 import com.locnguyen.ecommerce.domains.user.repository.UserRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -21,6 +24,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.orm.jpa.EntityManagerFactoryUtils;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -36,8 +40,10 @@ import java.io.IOException;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.IntStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -78,6 +84,7 @@ class InventoryExportIntegrationTest {
     @Autowired private JdbcTemplate jdbc;
     @Autowired private ObjectMapper json;
     @Autowired private EntityManagerFactory entityManagerFactory;
+    @Autowired private InventoryExportRepository exportRepository;
     @Autowired private TransactionTemplate transactions;
 
     private String actorEmail(String role) {
@@ -239,8 +246,23 @@ class InventoryExportIntegrationTest {
                 """, product, firstWarehouse, secondWarehouse);
         var filter = Map.of("mode", "FILTERED", "filter", Map.of("productId", product));
         try {
-            var statistics = entityManagerFactory.unwrap(SessionFactory.class).getStatistics();
-            long before = statistics.getQueryExecutionCount();
+            // Measure projection SQL in its own session. HTTP authorization and scheduled jobs
+            // also execute SQL, so a global Hibernate counter cannot identify export N+1s.
+            var statementCount = new AtomicInteger();
+            transactions.executeWithoutResult(status -> {
+                var entityManager = EntityManagerFactoryUtils.getTransactionalEntityManager(entityManagerFactory);
+                var session = java.util.Objects.requireNonNull(entityManager).unwrap(Session.class);
+                session.addEventListeners(new BaseSessionEventListener() {
+                    @Override
+                    public void jdbcPrepareStatementStart() {
+                        statementCount.incrementAndGet();
+                    }
+                });
+                var projectionFilter = new InventoryFilter();
+                projectionFilter.setProductId(UUID.fromString(product));
+                assertThat(exportRepository.findRows(projectionFilter, Set.of(), 10_001)).hasSize(10_000);
+            });
+            assertThat(statementCount.get()).isEqualTo(1);
             for (int attempt = 1; attempt <= 3; attempt++) {
                 long start = System.nanoTime();
                 var response = export("ADMIN", filter);
@@ -254,9 +276,6 @@ class InventoryExportIntegrationTest {
                 System.out.printf("Inventory XLSX 10000 rows run %d: %d ms, %d bytes%n",
                         attempt, elapsed, response.getBody().length);
             }
-            assertThat(statistics.getQueryExecutionCount() - before).isEqualTo(3);
-            assertThat(statistics.getEntityFetchCount()).isZero();
-
             stock(variant(product, "volume-over-limit"), firstWarehouse, 8, 0, 0);
             assertError(export("ADMIN", filter), HttpStatus.UNPROCESSABLE_ENTITY, "INVENTORY_EXPORT_LIMIT_EXCEEDED");
         } finally {

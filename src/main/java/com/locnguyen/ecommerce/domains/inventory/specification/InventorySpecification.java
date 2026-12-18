@@ -5,8 +5,11 @@ import com.locnguyen.ecommerce.domains.inventory.entity.Inventory;
 import com.locnguyen.ecommerce.domains.productvariant.enums.ProductVariantStatus;
 import jakarta.persistence.criteria.Expression;
 import jakarta.persistence.criteria.JoinType;
+import jakarta.persistence.criteria.Order;
 import jakarta.persistence.criteria.Predicate;
+import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
+import org.springframework.data.jpa.repository.query.QueryUtils;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -14,6 +17,31 @@ import java.util.List;
 public class InventorySpecification {
 
     private InventorySpecification() {}
+
+    /**
+     * Applies the derived availability order before SQL pagination. Spring Data handles
+     * normal mapped properties; availability needs the same expression as stock filters.
+     */
+    public static Specification<Inventory> withAvailableSort(Sort sort) {
+        return (root, query, cb) -> {
+            if (query != null && query.getResultType() != Long.class && query.getResultType() != long.class) {
+                List<Order> orders = new ArrayList<>();
+                for (Sort.Order requested : sort) {
+                    if ("available".equals(requested.getProperty())) {
+                        Expression<Integer> available = cb.diff(root.get("onHand"), root.get("reserved"));
+                        orders.add(requested.isAscending() ? cb.asc(available) : cb.desc(available));
+                    } else {
+                        orders.addAll(QueryUtils.toOrders(Sort.by(requested), root, cb));
+                    }
+                }
+                if (sort.getOrderFor("id") == null) {
+                    orders.add(cb.asc(root.get("id")));
+                }
+                query.orderBy(orders);
+            }
+            return null;
+        };
+    }
 
     public static Specification<Inventory> withFilter(InventoryFilter filter) {
         return (root, query, cb) -> {
