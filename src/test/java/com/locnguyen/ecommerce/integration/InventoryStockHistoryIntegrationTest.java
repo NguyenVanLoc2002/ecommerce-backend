@@ -153,6 +153,37 @@ class InventoryStockHistoryIntegrationTest {
         assertThat(listItem.path("version").asLong()).isEqualTo(5);
     }
 
+    @Test
+    void adjustmentReplayReturnsOriginalMovementAndStaleVersionDoesNotWrite() {
+        StockPair pair = createPair(10);
+        String key = UUID.randomUUID().toString();
+        var request = new java.util.HashMap<String, Object>(Map.of(
+                "variantId", pair.variantId(), "warehouseId", pair.warehouseId(),
+                "movementType", "IMPORT", "quantity", 2, "expectedVersion", 0, "note", "idempotent receipt"));
+        var headers = new HttpHeaders();
+        headers.setBearerAuth(tokens.generateAccessToken(actorEmail("ADMIN"), List.of("ADMIN")));
+        headers.set("Idempotency-Key", key);
+
+        JsonNode first = success(http.exchange(INVENTORIES + "/adjust", HttpMethod.POST,
+                new HttpEntity<>(request, headers), JsonNode.class));
+        JsonNode replay = success(http.exchange(INVENTORIES + "/adjust", HttpMethod.POST,
+                new HttpEntity<>(request, headers), JsonNode.class));
+        assertThat(replay.path("id")).isEqualTo(first.path("id"));
+        assertThat(replay.path("beforeOnHand").asInt()).isEqualTo(10);
+
+        request.put("quantity", 3);
+        assertError(http.exchange(INVENTORIES + "/adjust", HttpMethod.POST,
+                new HttpEntity<>(request, headers), JsonNode.class),
+                HttpStatus.CONFLICT, "IDEMPOTENCY_KEY_CONFLICT");
+
+        headers.set("Idempotency-Key", UUID.randomUUID().toString());
+        assertError(http.exchange(INVENTORIES + "/adjust", HttpMethod.POST,
+                new HttpEntity<>(request, headers), JsonNode.class),
+                HttpStatus.CONFLICT, "CONCURRENT_MODIFICATION");
+        assertStock(pair, new Balance(12, 0), 1);
+        assertHistory(pair, first);
+    }
+
     @ParameterizedTest
     @MethodSource("invalidAdjustmentPayloads")
     void rejectsCoercedAdjustmentValuesWithoutChangingStock(Object type, Object quantity) {

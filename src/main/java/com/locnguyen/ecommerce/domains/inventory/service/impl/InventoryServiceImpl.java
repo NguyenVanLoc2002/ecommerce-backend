@@ -168,6 +168,9 @@ public class InventoryServiceImpl implements InventoryService {
         validateVariant(request.getVariantId());
         warehouseService.findOrThrow(request.getWarehouseId());
         Inventory inventory = lockInventory(request.getVariantId(), request.getWarehouseId());
+        if (request.getExpectedVersion() != null && !request.getExpectedVersion().equals(inventory.getVersion())) {
+            throw new AppException(ErrorCode.CONCURRENT_MODIFICATION);
+        }
         return changeOnHand(inventory, type, quantity, request.getNote(), null, null);
     }
 
