@@ -84,6 +84,8 @@ public class ProductSearchRepositoryImpl implements ProductSearchRepository {
                 """;
         if (phraseTerms != null) {
             params.put("phraseTerms", phraseTerms);
+            params.put("namePhrase", "%" + exactKeyword.replace("!", "!!")
+                    .replace("%", "!%").replace("_", "!_") + "%");
             // The name predicate is residual and can only admit a literal phrase
             // from rows selected via the FULLTEXT index. It preserves short terms.
             candidates += """
@@ -91,7 +93,7 @@ public class ProductSearchRepositoryImpl implements ProductSearchRepository {
                     SELECT id, 0, 0
                     FROM products
                     WHERE MATCH(name, slug, search_text) AGAINST (:phraseTerms IN BOOLEAN MODE)
-                      AND LOCATE(:exactKeyword, name) > 0
+                      AND name LIKE :namePhrase ESCAPE '!'
                     """;
         }
 
