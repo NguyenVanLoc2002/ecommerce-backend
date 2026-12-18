@@ -55,6 +55,13 @@ public class IdempotencyServiceImpl implements IdempotencyService {
     }
 
     @Override
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public Claim claim(UUID userId, IdempotencyActionType actionType, String key, String requestHash) {
+        IdempotencyKey result = findOrCreateProcessing(userId, actionType, key, requestHash);
+        return new Claim(result.getId(), result.getStatus() == IdempotencyStatus.COMPLETED, result.getResourceId());
+    }
+
+    @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public void lockCheckoutClaim(Long id) {
         repository.lockProcessingCheckout(id, IdempotencyActionType.CHECKOUT, IdempotencyStatus.PROCESSING)

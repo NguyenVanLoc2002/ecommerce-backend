@@ -37,6 +37,12 @@ public interface IdempotencyService {
     IdempotencyKey findOrCreateProcessing(UUID userId, IdempotencyActionType actionType,
                                           String key, String requestHash);
 
+    /** Exposes the claim without exporting the persistence entity to a new module. */
+    Claim claim(UUID userId, IdempotencyActionType actionType, String key, String requestHash);
+
+    record Claim(Long id, boolean replay, String resourceId) {
+    }
+
     /** Holds the claim through checkout commit, fencing an expired worker before side effects. */
     void lockCheckoutClaim(Long id);
 

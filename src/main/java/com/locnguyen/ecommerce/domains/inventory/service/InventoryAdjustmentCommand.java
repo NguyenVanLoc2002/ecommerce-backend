@@ -4,7 +4,6 @@ import com.locnguyen.ecommerce.common.exception.AppException;
 import com.locnguyen.ecommerce.common.exception.ErrorCode;
 import com.locnguyen.ecommerce.common.utils.RequestHashUtils;
 import com.locnguyen.ecommerce.domains.idempotency.enums.IdempotencyActionType;
-import com.locnguyen.ecommerce.domains.idempotency.enums.IdempotencyStatus;
 import com.locnguyen.ecommerce.domains.idempotency.service.IdempotencyService;
 import com.locnguyen.ecommerce.domains.inventory.dto.AdjustStockRequest;
 import com.locnguyen.ecommerce.domains.inventory.dto.StockMovementResponse;
@@ -33,24 +32,24 @@ public class InventoryAdjustmentCommand {
         }
 
         UUID actor = users.getCurrentUserId();
-        var claim = idempotency.findOrCreateProcessing(actor, IdempotencyActionType.STOCK_ADJUSTMENT,
+        var claim = idempotency.claim(actor, IdempotencyActionType.STOCK_ADJUSTMENT,
                 idempotency.validateKey(rawKey), RequestHashUtils.hash(request, actor));
-        if (claim.getStatus() == IdempotencyStatus.COMPLETED) {
-            return transactions.execute(status -> movements.findById(UUID.fromString(claim.getResourceId()))
+        if (claim.replay()) {
+            return transactions.execute(status -> movements.findById(UUID.fromString(claim.resourceId()))
                     .map(mapper::toResponse)
                     .orElseThrow(() -> new AppException(ErrorCode.IDEMPOTENCY_REPLAY_NOT_AVAILABLE)));
         }
         try {
             return transactions.execute(status -> {
                 StockMovementResponse movement = inventory.adjustStock(request);
-                idempotency.markComplete(claim.getId(), "STOCK_MOVEMENT", movement.getId().toString(), 200);
+                idempotency.markComplete(claim.id(), "STOCK_MOVEMENT", movement.getId().toString(), 200);
                 return movement;
             });
         } catch (RuntimeException ex) {
             ErrorCode code = ex instanceof AppException appError
                     ? appError.getErrorCode() : ErrorCode.INTERNAL_SERVER_ERROR;
             try {
-                idempotency.markFailed(claim.getId(), code.getCode());
+                idempotency.markFailed(claim.id(), code.getCode());
             } catch (RuntimeException markingFailure) {
                 ex.addSuppressed(markingFailure);
             }
