@@ -30,7 +30,8 @@ public class IdempotencyServiceImpl implements IdempotencyService {
     /** Actions where a FAILED record allows an automatic retry with the same key. */
     private static final Set<IdempotencyActionType> RETRYABLE_ACTIONS = Set.of(
             IdempotencyActionType.CHECKOUT,
-            IdempotencyActionType.PAYMENT_INITIATE
+            IdempotencyActionType.PAYMENT_INITIATE,
+            IdempotencyActionType.STOCK_ADJUSTMENT
     );
 
     private final IdempotencyKeyRepository repository;

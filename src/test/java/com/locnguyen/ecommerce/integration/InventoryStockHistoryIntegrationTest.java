@@ -404,19 +404,24 @@ class InventoryStockHistoryIntegrationTest {
     @Test
     void failedMovementInsertRollsBackStockAndVersion() {
         StockPair pair = createPair(10);
+        var headers = new HttpHeaders();
+        headers.setBearerAuth(tokens.generateAccessToken(actorEmail("ADMIN"), List.of("ADMIN")));
+        headers.set("Idempotency-Key", UUID.randomUUID().toString());
+        var payload = new HttpEntity<>(Map.of("variantId", pair.variantId(), "warehouseId", pair.warehouseId(),
+                "movementType", "IMPORT", "quantity", 1, "expectedVersion", 0, "note", "qc reject movement"), headers);
         jdbc.execute("""
                 ALTER TABLE stock_movements ADD CONSTRAINT qc_reject_movement
                 CHECK (note <> 'qc reject movement')
                 """);
         try {
-            assertError(adjust(pair, "IMPORT", 1, "qc reject movement", "ADMIN"),
+            assertError(http.exchange(INVENTORIES + "/adjust", HttpMethod.POST, payload, JsonNode.class),
                     HttpStatus.CONFLICT, "CONFLICT");
             assertStock(pair, new Balance(10, 0), 0);
             assertThat(movements(pair)).isEmpty();
         } finally {
             jdbc.execute("ALTER TABLE stock_movements DROP CONSTRAINT qc_reject_movement");
         }
-        JsonNode retry = success(adjust(pair, "IMPORT", 1, "valid movement", "ADMIN"));
+        JsonNode retry = success(http.exchange(INVENTORIES + "/adjust", HttpMethod.POST, payload, JsonNode.class));
         assertMovement(retry, "IMPORT", 1, new Balance(10, 0), new Balance(11, 0));
         assertHistory(pair, retry);
         assertStock(pair, new Balance(11, 0), 1);
