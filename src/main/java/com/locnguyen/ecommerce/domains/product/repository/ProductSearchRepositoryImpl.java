@@ -53,12 +53,7 @@ public class ProductSearchRepositoryImpl implements ProductSearchRepository {
                 WHERE MATCH(p.name, p.slug, p.search_text) AGAINST (:keyword IN BOOLEAN MODE)
                 """);
 
-        appendSoftDeleteClause(where, filter);
-        appendEqualClause(where, params, filter, "status", "p.status", true);
-        appendEqualClause(where, params, filter, "brandId", "p.brand_id", false);
-        appendEqualClause(where, params, filter, "featured", "p.is_featured", false);
-        appendCategoryClause(where, params, filter);
-        appendPriceRangeClause(where, params, filter);
+        appendFilters(where, params, filter);
 
         String selectSql =
                 "SELECT p.id FROM products p " + where +
@@ -68,6 +63,64 @@ public class ProductSearchRepositoryImpl implements ProductSearchRepository {
 
         String countSql = "SELECT COUNT(*) FROM products p " + where;
 
+        return readRankedPage(selectSql, countSql, params, pageable);
+    }
+
+    @Override
+    public Page<Product> searchAdminByKeyword(String requiredTerms, String exactKeyword, String phraseTerms,
+                                              ProductFilter filter, Pageable pageable) {
+        var params = new HashMap<String, Object>();
+        params.put("requiredTerms", requiredTerms);
+        params.put("exactKeyword", exactKeyword);
+
+        // Independent branches retain the access paths of the slug/name B-trees and FULLTEXT.
+        String candidates = """
+                SELECT id, 1 AS exact_match, 0 AS relevance FROM products WHERE slug = :exactKeyword
+                UNION ALL
+                SELECT id, 1, 0 FROM products WHERE name = :exactKeyword
+                UNION ALL
+                SELECT id, 0, MATCH(name, slug, search_text) AGAINST (:requiredTerms IN BOOLEAN MODE)
+                FROM products WHERE MATCH(name, slug, search_text) AGAINST (:requiredTerms IN BOOLEAN MODE)
+                """;
+        if (phraseTerms != null) {
+            params.put("phraseTerms", phraseTerms);
+            params.put("namePhrase", "%" + exactKeyword.replace("!", "!!")
+                    .replace("%", "!%").replace("_", "!_") + "%");
+            // The name predicate is residual and can only admit a literal phrase
+            // from rows selected via the FULLTEXT index. It preserves short terms.
+            candidates += """
+                    UNION ALL
+                    SELECT id, 0, 0
+                    FROM products
+                    WHERE MATCH(name, slug, search_text) AGAINST (:phraseTerms IN BOOLEAN MODE)
+                      AND name LIKE :namePhrase ESCAPE '!'
+                    """;
+        }
+
+        String from = """
+                FROM products p
+                JOIN (SELECT id, MAX(exact_match) AS exact_match, MAX(relevance) AS relevance
+                      FROM (%s) candidate GROUP BY id) ranked ON ranked.id = p.id
+                """.formatted(candidates);
+        var where = new StringBuilder(" WHERE 1 = 1");
+        appendFilters(where, params, filter);
+        String selectSql = "SELECT p.id " + from + where
+                + " ORDER BY ranked.exact_match DESC, ranked.relevance DESC"
+                + appendPageableSort(pageable) + ", p.id ASC";
+        return readRankedPage(selectSql, "SELECT COUNT(*) " + from + where, params, pageable);
+    }
+
+    private void appendFilters(StringBuilder where, Map<String, Object> params, ProductFilter filter) {
+        appendSoftDeleteClause(where, filter);
+        appendEqualClause(where, params, filter, "status", "p.status", true);
+        appendEqualClause(where, params, filter, "brandId", "p.brand_id", false);
+        appendEqualClause(where, params, filter, "featured", "p.is_featured", false);
+        appendCategoryClause(where, params, filter);
+        appendPriceRangeClause(where, params, filter);
+    }
+
+    private Page<Product> readRankedPage(String selectSql, String countSql, Map<String, Object> params,
+                                         Pageable pageable) {
         Query countQuery = entityManager.createNativeQuery(countSql);
         bind(countQuery, params);
         long total = ((Number) countQuery.getSingleResult()).longValue();
