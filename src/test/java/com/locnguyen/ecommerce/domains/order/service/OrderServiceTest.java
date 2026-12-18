@@ -51,6 +51,9 @@ import com.locnguyen.ecommerce.domains.shipment.service.ShipmentListSummary;
 import com.locnguyen.ecommerce.domains.shipment.service.ShipmentService;
 import com.locnguyen.ecommerce.domains.shippingpolicy.service.FreeShippingPolicyService;
 import com.locnguyen.ecommerce.domains.user.entity.User;
+import com.locnguyen.ecommerce.domains.shipment.service.ShipmentCancellationState;
+import com.locnguyen.ecommerce.domains.shipment.enums.CancellationOperationStatus;
+
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -92,6 +95,7 @@ class OrderServiceTest {
     private static UUID uuid(long n) { return new UUID(0L, n); }
 
     @Mock OrderRepository orderRepository;
+    @Mock ShipmentCancellationState cancellationState;
     @Mock OrderItemRepository orderItemRepository;
     @Mock OrderMapper orderMapper;
     @Mock CartRepository cartRepository;
@@ -396,6 +400,72 @@ class OrderServiceTest {
         assertThat(latePaid.getStatus()).isEqualTo(OrderStatus.CANCELLED);
         verify(orderItemRepository, times(1)).countQuantitiesByOrderIds(anyList());
         verify(shipmentService, times(1)).getListSummaries(anyList());
+    }
+
+    @Test
+    void adminListComputesCancellationBeforeReadinessUsingOneBatch() {
+        List<Order> orders = java.util.stream.IntStream.range(0, 7).mapToObj(i -> {
+            Order order = new Order();
+            setId(order, uuid(520 + i));
+            order.setOrderCode("ORD-GATE-" + i);
+            order.setStatus(i == 5 ? OrderStatus.CONFIRMED : OrderStatus.PROCESSING);
+            order.setPaymentMethod(i == 6 ? PaymentMethod.ONLINE : PaymentMethod.COD);
+            order.setPaymentStatus(PaymentStatus.PENDING);
+            return order;
+        }).toList();
+        List<UUID> ids = orders.stream().map(Order::getId).toList();
+        when(orderRepository.adminSearch(any(), any(), any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(new PageImpl<>(orders));
+        when(cancellationState.statuses(ids)).thenReturn(java.util.Map.of(
+                ids.get(0), CancellationOperationStatus.PENDING,
+                ids.get(1), CancellationOperationStatus.UNKNOWN,
+                ids.get(2), CancellationOperationStatus.CONFIRMED,
+                ids.get(3), CancellationOperationStatus.REJECTED));
+        when(shipmentService.getListSummaries(ids)).thenReturn(List.of(
+                new ShipmentListSummary(ids.get(1), ShipmentStatus.FAILED, "Local", "SIM-1")));
+
+        var result = orderService.getAllOrders(new OrderAdminFilter(), PageRequest.of(0, 20));
+
+        assertThat(result.getItems()).extracting("attention").containsExactly(
+                "CANCELLATION_REQUIRES_VERIFICATION", "CANCELLATION_REQUIRES_VERIFICATION",
+                null, "READY_TO_SHIP", "READY_TO_SHIP", null, null);
+        assertThat(result.getItems()).extracting("shipmentCreationEligible")
+                .containsExactly(false, false, false, true, true, false, false);
+        verify(cancellationState, times(1)).statuses(ids);
+    }
+
+    @Test
+    void adminDetailReportsBlockingCancellationWithoutChangingOrder() {
+        Order order = new Order();
+        setId(order, uuid(530));
+        order.setStatus(OrderStatus.PROCESSING);
+        order.setPaymentMethod(PaymentMethod.COD);
+        order.setPaymentStatus(PaymentStatus.PENDING);
+        order.setItems(new ArrayList<>());
+        when(orderRepository.findAdminByIdWithCurrentCustomer(order.getId())).thenReturn(Optional.of(order));
+        when(cancellationState.statuses(List.of(order.getId())))
+                .thenReturn(java.util.Map.of(order.getId(), CancellationOperationStatus.UNKNOWN));
+
+        var response = orderService.getOrderByIdAdmin(order.getId());
+        assertThat(response.getStatus()).isEqualTo(OrderStatus.PROCESSING);
+        assertThat(response.getAdminFulfillment().cancellationStatus()).isEqualTo(CancellationOperationStatus.UNKNOWN);
+        assertThat(response.getAdminFulfillment().attention()).isEqualTo("CANCELLATION_REQUIRES_VERIFICATION");
+        assertThat(response.getAdminFulfillment().shipmentCreationEligible()).isFalse();
+    }
+
+    @Test
+    void orderProgressIsBlockedBeforeInventoryOrWriteWhenCancellationIsUnresolved() {
+        Order order = new Order();
+        setId(order, uuid(531));
+        order.setStatus(OrderStatus.CONFIRMED);
+        when(orderRepository.findByIdWithLock(order.getId())).thenReturn(Optional.of(order));
+        when(cancellationState.blocksFulfillment(order.getId())).thenReturn(true);
+
+        assertThatThrownBy(() -> orderService.processOrder(order.getId()))
+                .isInstanceOf(AppException.class).hasMessageContaining("Cancellation prevents");
+        assertThat(order.getStatus()).isEqualTo(OrderStatus.CONFIRMED);
+        verify(orderRepository, org.mockito.Mockito.never()).save(any());
+        org.mockito.Mockito.verifyNoInteractions(orderHoldService, inventoryService);
     }
 
     @Test

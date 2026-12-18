@@ -37,6 +37,8 @@ import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import com.locnguyen.ecommerce.domains.shipment.service.ShipmentCancellationState;
+
 import java.util.Optional;
 import java.util.UUID;
 
@@ -55,6 +57,7 @@ class ShipmentBookingCoordinatorTest {
     @Mock private ShipmentEventRepository shipmentEventRepository;
     @Mock private ShipmentBookingAttemptRepository attemptRepository;
     @Mock private OrderRepository orderRepository;
+    @Mock ShipmentCancellationState cancellationState;
     @Mock private OrderHoldService orderHoldService;
     @Mock private CarrierRepository carrierRepository;
     @Mock private CarrierConfigRepository carrierConfigRepository;
@@ -82,7 +85,7 @@ class ShipmentBookingCoordinatorTest {
         carrier.setCode("AHAMOVE");
         carrier.setProviderType(CarrierProviderType.AHAMOVE);
         when(orderRepository.findByIdWithItemsAndLock(orderId)).thenReturn(Optional.of(order));
-        when(shipmentRepository.existsByOrderId(orderId)).thenReturn(false);
+        lenient().when(shipmentRepository.existsByOrderId(orderId)).thenReturn(false);
         lenient().when(shipmentRepository.saveAndFlush(any(Shipment.class))).thenAnswer(invocation -> {
             Shipment shipment = invocation.getArgument(0);
             if (shipment.getId() == null) ReflectionTestUtils.setField(shipment, "id", UUID.randomUUID());
@@ -98,6 +101,15 @@ class ShipmentBookingCoordinatorTest {
         CarrierConfig config = new CarrierConfig();
         config.setEnabled(true);
         lenient().when(carrierConfigRepository.findByCarrierId(carrierId)).thenReturn(Optional.of(config));
+    }
+
+    @Test
+    void prepareRejectsBlockingCancellationBeforeCreatingOrBookingShipment() {
+        when(cancellationState.blocksFulfillment(orderId)).thenReturn(true);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> coordinator.prepare(request))
+                .isInstanceOf(com.locnguyen.ecommerce.common.exception.AppException.class)
+                .hasMessageContaining("Cancellation prevents shipment creation");
+        org.mockito.Mockito.verifyNoInteractions(shipmentRepository, providerRegistry, provider);
     }
 
     @Test

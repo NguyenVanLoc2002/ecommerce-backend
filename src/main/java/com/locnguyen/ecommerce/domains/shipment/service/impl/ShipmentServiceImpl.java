@@ -1,6 +1,7 @@
 package com.locnguyen.ecommerce.domains.shipment.service.impl;
 
 import com.locnguyen.ecommerce.common.exception.AppException;
+import com.locnguyen.ecommerce.domains.shipment.service.ShipmentCancellationState;
 import com.locnguyen.ecommerce.common.exception.ErrorCode;
 import com.locnguyen.ecommerce.common.response.PagedResponse;
 import com.locnguyen.ecommerce.domains.carrier.entity.Carrier;
@@ -58,6 +59,7 @@ public class ShipmentServiceImpl implements ShipmentService {
     private final ShipmentRepository shipmentRepository;
     private final ShipmentEventRepository shipmentEventRepository;
     private final OrderRepository orderRepository;
+    private final ShipmentCancellationState cancellationState;
     private final OrderHoldService orderHoldService;
     private final ShipmentMapper shipmentMapper;
     private final CarrierConfigRepository carrierConfigRepository;
@@ -148,7 +150,9 @@ public class ShipmentServiceImpl implements ShipmentService {
                 }
                 if (lookup.provider().supportsIdempotentBooking()
                         && (!lookup.provider().supportsBookingLookup() || confirmedAbsent)) {
-                    bookingCoordinator.startSafeRetry(lookup.attemptId());
+                    if (!bookingCoordinator.startSafeRetry(lookup.attemptId())) {
+                        return bookingCoordinator.getShipmentResponse(shipmentId);
+                    }
                     ShippingOrderResult retried = lookup.provider().createShipment(
                             lookup.shipment(), lookup.shipment().getOrder(), lookup.config(), lookup.idempotencyKey());
                     if (retried == null) {
@@ -215,6 +219,9 @@ public class ShipmentServiceImpl implements ShipmentService {
         Shipment shipment = findByIdOrThrow(shipmentId);
         Order order = orderRepository.findByIdWithLock(shipment.getOrder().getId())
                 .orElseThrow(() -> new AppException(ErrorCode.ORDER_NOT_FOUND));
+        if (cancellationState.blocksFulfillment(order.getId())) {
+            throw new AppException(ErrorCode.ORDER_STATUS_INVALID, "Cancellation prevents manual shipment progression");
+        }
         ensureShipmentProgressAllowed(order, request.getStatus());
 
         if (!shipment.getStatus().canTransitionTo(request.getStatus())) {
