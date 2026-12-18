@@ -23,7 +23,7 @@ import java.util.concurrent.TimeUnit;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-@SpringBootTest
+@SpringBootTest(properties = "app.payment.paypal.enabled=false")
 @ActiveProfiles("test")
 @Testcontainers
 class CategoryHierarchyIntegrationTest {
