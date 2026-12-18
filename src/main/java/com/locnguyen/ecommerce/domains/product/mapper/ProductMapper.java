@@ -27,6 +27,9 @@ public interface ProductMapper {
     @Mapping(target = "maxPrice", source = ".", qualifiedByName = "extractMaxPrice")
     @Mapping(target = "brandName", source = ".", qualifiedByName = "extractBrandName")
     @Mapping(target = "categoryNames", source = ".", qualifiedByName = "extractCategoryNames")
+    @Mapping(target = "variantCount", ignore = true)
+    @Mapping(target = "activeVariantCount", ignore = true)
+    @Mapping(target = "isDeleted", ignore = true)
     ProductListItemResponse toListItem(Product product);
 
     @Mapping(target = "minPrice", source = ".", qualifiedByName = "extractMinPrice")

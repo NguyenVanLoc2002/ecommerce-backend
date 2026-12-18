@@ -41,4 +41,11 @@ public class ProductListItemResponse implements Serializable {
     private final String brandName;
     private final List<String> categoryNames;
     private final LocalDateTime createdAt;
+
+    @Schema(description = "Admin only. Number of non-deleted variants.")
+    private final Long variantCount;
+    @Schema(description = "Admin only. Number of active, non-deleted variants.")
+    private final Long activeVariantCount;
+    @Schema(description = "Admin only. Whether the product is soft-deleted.")
+    private final Boolean isDeleted;
 }
