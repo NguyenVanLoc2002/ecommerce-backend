@@ -214,12 +214,16 @@ public class ShipmentBookingCoordinator {
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public boolean startSafeRetry(UUID attemptId) {
+    public boolean startSafeRetry(UUID orderId, UUID attemptId) {
+        // A plain read before this lock can freeze a repeatable-read snapshot that misses a concurrent cancellation.
+        orderRepository.findByIdWithLock(orderId).orElseThrow(() -> new AppException(ErrorCode.ORDER_NOT_FOUND));
+        if (cancellationState.blocksFulfillment(orderId)) return false;
         ShipmentBookingAttempt attempt = attemptRepository.findById(attemptId)
                 .orElseThrow(() -> new AppException(ErrorCode.SHIPMENT_NOT_FOUND));
-        UUID orderId = attempt.getShipment().getOrder().getId();
-        orderRepository.findByIdWithLock(orderId).orElseThrow(() -> new AppException(ErrorCode.ORDER_NOT_FOUND));
-        if (attempt.getStatus() == BookingAttemptStatus.SUCCEEDED || cancellationState.blocksFulfillment(orderId)) return false;
+        if (!orderId.equals(attempt.getShipment().getOrder().getId())) {
+            throw new AppException(ErrorCode.SHIPMENT_NOT_FOUND);
+        }
+        if (attempt.getStatus() == BookingAttemptStatus.SUCCEEDED) return false;
         attempt.setAttemptCount(attempt.getAttemptCount() + 1);
         attempt.setStatus(BookingAttemptStatus.PENDING);
         attempt.setStartedAt(LocalDateTime.now());

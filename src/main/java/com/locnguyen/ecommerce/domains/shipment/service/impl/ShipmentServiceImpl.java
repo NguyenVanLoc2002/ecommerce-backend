@@ -150,7 +150,7 @@ public class ShipmentServiceImpl implements ShipmentService {
                 }
                 if (lookup.provider().supportsIdempotentBooking()
                         && (!lookup.provider().supportsBookingLookup() || confirmedAbsent)) {
-                    if (!bookingCoordinator.startSafeRetry(lookup.attemptId())) {
+                    if (!bookingCoordinator.startSafeRetry(lookup.shipment().getOrder().getId(), lookup.attemptId())) {
                         return bookingCoordinator.getShipmentResponse(shipmentId);
                     }
                     ShippingOrderResult retried = lookup.provider().createShipment(
