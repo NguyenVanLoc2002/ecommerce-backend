@@ -30,6 +30,8 @@ import com.locnguyen.ecommerce.domains.order.tax.service.OrderTaxEstimates;
 import com.locnguyen.ecommerce.domains.payment.service.PaymentService;
 import com.locnguyen.ecommerce.domains.product.service.OrderImageLookup;
 import com.locnguyen.ecommerce.domains.shippingpolicy.service.FreeShippingPolicyService;
+import com.locnguyen.ecommerce.domains.shipment.service.ShipmentCancellationState;
+
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Optional;
@@ -66,6 +68,7 @@ class OrderIdempotencyTest {
     private static UUID uuid(long n) { return new UUID(0L, n); }
 
     @Mock OrderRepository orderRepository;
+    @Mock ShipmentCancellationState cancellationState;
     @Mock OrderItemRepository orderItemRepository;
     @Mock OrderMapper orderMapper;
     @Mock CartRepository cartRepository;
