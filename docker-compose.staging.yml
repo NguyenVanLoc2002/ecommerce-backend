@@ -1,0 +1,83 @@
+# Standalone file. The VM runs a host-managed named tunnel to loopback.
+name: ecommerce-staging
+x-service: &service
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options: {max-size: 10m, max-file: "3"}
+services:
+  app:
+    <<: *service
+    image: ${BACKEND_IMAGE:?approved backend digest required}
+    env_file: ${STAGING_APP_ENV:?backend-only environment file required}
+    environment:
+      SPRING_PROFILES_ACTIVE: staging
+      SERVER_PORT: 8080
+      SERVER_SHUTDOWN: graceful
+      APP_SECURITY_CSRF_DOUBLE_SUBMIT_ENABLED: "true"
+      AUTH_REFRESH_COOKIE_SECURE: "true"
+      AUTH_REFRESH_COOKIE_HTTP_ONLY: "true"
+      AUTH_REFRESH_COOKIE_SAME_SITE: Lax
+      DB_URL: jdbc:mariadb://db:3306/ecommerce_staging
+      DB_USERNAME: ecommerce_staging
+      DB_PASSWORD: ${DB_PASSWORD:?required}
+      REDIS_HOST: redis
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?required}
+      APP_STORAGE_PRIVATE_ASSETS_CLAMAV_HOST: clamav
+      APP_STORAGE_PRIVATE_ASSETS_CLAMAV_PORT: 3310
+    stop_grace_period: 120s
+    ports: ["127.0.0.1:18080:8080"]
+    mem_limit: 2g
+    networks: [data, scanner, outbound]
+    depends_on:
+      db: {condition: service_healthy}
+      redis: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD","curl","-fsS","http://localhost:8080/actuator/health"]
+      start_period: 120s
+      interval: 20s
+  db:
+    <<: *service
+    image: mariadb:11.4
+    mem_limit: 2g
+    environment:
+      MARIADB_DATABASE: ecommerce_staging
+      MARIADB_USER: ecommerce_staging
+      MARIADB_PASSWORD: ${DB_PASSWORD:?required}
+      MARIADB_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:?required}
+    volumes: [db_data:/var/lib/mysql]
+    networks: [data]
+    healthcheck:
+      test: ["CMD","healthcheck.sh","--connect","--innodb_initialized"]
+      interval: 10s
+  redis:
+    <<: *service
+    image: redis:7.2-alpine
+    mem_limit: 512m
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?required}
+    command: ["sh","-ec",'exec redis-server --requirepass "$$REDISCLI_AUTH" --appendonly yes']
+    networks: [data]
+    volumes: [redis_data:/data]
+    healthcheck:
+      test: ["CMD-SHELL","redis-cli ping | grep -qx PONG"]
+      interval: 10s
+  clamav:
+    <<: *service
+    extends: {file: docker-compose.storage-dev.yml, service: clamav}
+    image: ${SCANNER_IMAGE:?approved scanner digest required}
+    depends_on:
+      clamav-updater: {condition: service_healthy}
+  clamav-updater:
+    <<: *service
+    extends: {file: docker-compose.storage-dev.yml, service: clamav-updater}
+    image: ${SCANNER_IMAGE:?approved scanner digest required}
+networks:
+  data: {internal: true}
+  scanner: {internal: true}
+  outbound: {}
+  signatures: {}
+volumes:
+  db_data: {}
+  redis_data: {}
+  clamav_signatures: {}
