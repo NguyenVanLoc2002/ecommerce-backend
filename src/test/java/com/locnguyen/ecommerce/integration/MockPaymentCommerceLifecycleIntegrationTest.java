@@ -993,7 +993,7 @@ class MockPaymentCommerceLifecycleIntegrationTest {
         voucher.setStartDate(promotion.getStartDate());
         voucher.setEndDate(promotion.getEndDate());
         voucher.setActive(true);
-        voucherRepository.saveAndFlush(voucher);
+        voucher = voucherRepository.saveAndFlush(voucher);
 
         CreateOrderRequest request = new CreateOrderRequest();
         request.setShippingAddressId(fixture.addressId());
