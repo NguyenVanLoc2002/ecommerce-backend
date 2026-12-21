@@ -993,7 +993,7 @@ class MockPaymentCommerceLifecycleIntegrationTest {
         voucher.setStartDate(promotion.getStartDate());
         voucher.setEndDate(promotion.getEndDate());
         voucher.setActive(true);
-        voucherRepository.saveAndFlush(voucher);
+        voucher = voucherRepository.saveAndFlush(voucher);
 
         CreateOrderRequest request = new CreateOrderRequest();
         request.setShippingAddressId(fixture.addressId());
@@ -1033,8 +1033,15 @@ class MockPaymentCommerceLifecycleIntegrationTest {
         productRepository.saveAndFlush(product);
         variant.setBasePrice(new BigDecimal("140000"));
         productVariantRepository.saveAndFlush(variant);
-        promotion.setDiscountValue(new BigDecimal("25"));
-        promotionRepository.saveAndFlush(promotion);
+        // Checkout consumed both quotas. A subsequent edit must start from the new version.
+        var consumedVoucher = voucherRepository.findById(voucher.getId()).orElseThrow();
+        assertThat(consumedVoucher.getVersion()).isGreaterThan(voucher.getVersion());
+        assertThat(consumedVoucher.getUsageCount()).isEqualTo(1);
+        var currentPromotion = promotionRepository.findById(promotion.getId()).orElseThrow();
+        assertThat(currentPromotion.getVersion()).isGreaterThan(promotion.getVersion());
+        assertThat(currentPromotion.getUsageCount()).isEqualTo(1);
+        currentPromotion.setDiscountValue(new BigDecimal("25"));
+        promotionRepository.saveAndFlush(currentPromotion);
         entityManager.clear();
 
         var historical = orderService.getOrderById(order.getId(), fixture.customer());

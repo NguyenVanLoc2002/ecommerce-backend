@@ -67,6 +67,10 @@ public class PromotionServiceImpl implements PromotionService {
     @Transactional
     public PromotionResponse updatePromotion(UUID promotionId, UpdatePromotionRequest request) {
         Promotion promotion = findByIdOrThrow(promotionId);
+        String expectedVersion = request.getWriteVersion();
+        if (expectedVersion != null && !expectedVersion.equals(String.valueOf(promotion.getVersion()))) {
+            throw new AppException(ErrorCode.CONCURRENT_MODIFICATION);
+        }
 
         if (request.getName() != null) {
             promotion.setName(request.getName().trim());
@@ -98,9 +102,16 @@ public class PromotionServiceImpl implements PromotionService {
 
         validateDateRange(promotion.getStartDate(), promotion.getEndDate());
 
-        promotion = promotionRepository.save(promotion);
+        promotion = promotionRepository.saveAndFlush(promotion);
+        if (expectedVersion != null) {
+            if (expectedVersion.equals(String.valueOf(promotion.getVersion()))) {
+                return promotionMapper.toResponse(promotion);
+            }
+            auditLogService.logInTransaction(AuditAction.PROMOTION_UPDATED, "PROMOTION", String.valueOf(promotionId), null);
+        } else {
+            auditLogService.log(AuditAction.PROMOTION_UPDATED, "PROMOTION", String.valueOf(promotionId));
+        }
         log.info("Promotion updated: id={}", promotionId);
-        auditLogService.log(AuditAction.PROMOTION_UPDATED, "PROMOTION", String.valueOf(promotionId));
         return promotionMapper.toResponse(promotion);
     }
 

@@ -17,6 +17,7 @@ import java.util.UUID;
 public class PromotionResponse {
 
     private final UUID id;
+    private final String writeVersion;
     private final String name;
     private final String description;
     private final String discountType;
