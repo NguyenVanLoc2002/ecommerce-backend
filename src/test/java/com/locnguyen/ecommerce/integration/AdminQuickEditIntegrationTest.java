@@ -6,6 +6,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -148,6 +149,51 @@ class AdminQuickEditIntegrationTest {
 
         expect(200, send("DELETE", row.detail(), firstAdmin, null));
         expect(404, send("PATCH", row.update(), firstAdmin, payload(version, row.resource.first)));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"promotions", "vouchers"})
+    void marketingEditsRejectStaleAndRacingWritesButAcceptLegacyClients(String resource) throws Exception {
+        var now = java.time.LocalDateTime.now().withNano(0);
+        var promotion = expect(201, send("POST", ROOT + "promotions", firstAdmin, Map.of(
+                "name", "Fixture " + UUID.randomUUID(), "discountType", "FIXED_AMOUNT", "discountValue", 100000,
+                "scope", "ORDER", "startDate", now.minusDays(1), "endDate", now.plusDays(7), "usageLimit", 50)));
+        boolean voucher = resource.equals("vouchers");
+        String promotionId = promotion.at("/data/id").asText();
+        String id = voucher ? expect(200, send("POST", ROOT + resource, firstAdmin, Map.of(
+                "promotionId", promotionId, "usageLimit", 40, "startDate", now.minusDays(1),
+                "endDate", now.plusDays(3)))).at("/data/id").asText() : promotionId;
+        String path = ROOT + resource + "/" + id;
+        String action = voucher ? "VOUCHER_UPDATED" : "PROMOTION_UPDATED";
+        String version = expect(200, send("GET", path, firstAdmin, null)).at("/data/writeVersion").asText();
+        assertThat(version).matches("[0-9]+");
+        assertThat(expect(200, send("GET", path, secondAdmin, null)).at("/data/writeVersion").asText()).isEqualTo(version);
+        var change = payload(version, Map.of("usageLimit", 30));
+        expect(403, send("PATCH", path, staff, change));
+        expect(422, send("PATCH", path, firstAdmin, payload("invalid", Map.of("usageLimit", 22))));
+        jdbc.execute("CREATE TRIGGER delay_marketing BEFORE UPDATE ON " + resource + " FOR EACH ROW DO SLEEP(0.4)");
+        try {
+            var a = http.sendAsync(request("PATCH", path, firstAdmin, change), HttpResponse.BodyHandlers.ofString());
+            var b = http.sendAsync(request("PATCH", path, secondAdmin, payload(version, Map.of("usageLimit", 20))),
+                    HttpResponse.BodyHandlers.ofString());
+            CompletableFuture.allOf(a, b).get(25, TimeUnit.SECONDS);
+            var winner = a.join().statusCode() == 200 ? a.join() : b.join();
+            expectConflict(winner == a.join() ? b.join() : a.join());
+            var saved = expect(200, winner).path("data");
+            assertThat(saved.path("writeVersion").asText()).isNotEqualTo(version);
+            expectConflict(send("PATCH", path, firstAdmin, change));
+            var current = expect(200, send("GET", path, secondAdmin, null)).path("data");
+            assertThat(current.path("usageLimit")).isEqualTo(saved.path("usageLimit"));
+            assertThat(current.path("writeVersion")).isEqualTo(saved.path("writeVersion"));
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM audit_logs WHERE entity_id=? AND action=?",
+                    Long.class, id, action)).isEqualTo(1L);
+        } finally {
+            jdbc.execute("DROP TRIGGER delay_marketing");
+        }
+        String beforeLegacy = expect(200, send("GET", path, firstAdmin, null)).at("/data/writeVersion").asText();
+        expect(200, send("PATCH", path, secondAdmin, Map.of("usageLimit", 35)));
+        expectConflict(send("PATCH", path, firstAdmin, payload(beforeLegacy, Map.of("usageLimit", 25))));
+        assertThat(expect(200, send("GET", path, firstAdmin, null)).at("/data/usageLimit").asInt()).isEqualTo(35);
     }
 
     private Target create(Resource resource) throws Exception {

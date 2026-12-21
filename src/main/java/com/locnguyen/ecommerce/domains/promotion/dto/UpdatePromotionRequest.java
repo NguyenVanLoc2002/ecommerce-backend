@@ -13,6 +13,10 @@ import java.time.LocalDateTime;
 @Schema(description = "Request to update an existing promotion. Null fields are ignored.")
 public class UpdatePromotionRequest {
 
+    @Pattern(regexp = "[0-9]{1,19}")
+    @Schema(description = "Optional writeVersion from the edited row. Stale writes return 409. Omit for legacy unconditional updates.")
+    private String writeVersion;
+
     @Size(max = 200)
     private String name;
 

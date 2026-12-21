@@ -18,12 +18,12 @@ public interface PromotionRepository extends JpaRepository<Promotion, UUID>,
      * Atomically increments the promotion usage counter.
      */
     @Modifying
-    @Query("UPDATE Promotion p SET p.usageCount = p.usageCount + 1 WHERE p.id = :id")
+    @Query("UPDATE Promotion p SET p.version = p.version + 1, p.usageCount = p.usageCount + 1 WHERE p.id = :id")
     void incrementUsageCount(@Param("id") UUID id);
 
     @Modifying
     @Query("""
-            UPDATE Promotion p SET p.usageCount = p.usageCount + 1
+            UPDATE Promotion p SET p.version = p.version + 1, p.usageCount = p.usageCount + 1
             WHERE p.id = :id
             AND (p.usageLimit IS NULL OR p.usageCount < p.usageLimit)
             """)
@@ -35,7 +35,7 @@ public interface PromotionRepository extends JpaRepository<Promotion, UUID>,
     @Modifying
     @Query("""
             UPDATE Promotion p
-            SET p.usageCount = CASE WHEN p.usageCount > 0 THEN p.usageCount - 1 ELSE 0 END
+            SET p.version = p.version + 1, p.usageCount = CASE WHEN p.usageCount > 0 THEN p.usageCount - 1 ELSE 0 END
             WHERE p.id = :id
             """)
     void decrementUsageCount(@Param("id") UUID id);
