@@ -8,6 +8,7 @@ import com.locnguyen.ecommerce.common.utils.SecurityUtils;
 import com.locnguyen.ecommerce.domains.auditlog.enums.AuditAction;
 import com.locnguyen.ecommerce.domains.auditlog.service.AuditLogService;
 import com.locnguyen.ecommerce.domains.inventory.service.WarehouseService;
+import com.locnguyen.ecommerce.domains.inventory.service.WarehouseService.AssignmentCandidate;
 import com.locnguyen.ecommerce.domains.user.enums.RoleName;
 import com.locnguyen.ecommerce.domains.user.permission.PermissionModel.Account;
 import com.locnguyen.ecommerce.domains.user.permission.WarehouseAssignment;
@@ -103,15 +104,21 @@ public class WarehouseAssignmentManagement {
     }
 
     private View view(Management scope) {
-        Set<UUID> delegated = scope.actorRole() == RoleName.SUPER_ADMIN ? Set.of() : warehouses.activeWarehouseIds(
-                assignments.warehouseIds(scope.actor().id(), Kind.ADMIN_DELEGATION));
-        if (scope.actorRole() == RoleName.ADMIN && delegated.isEmpty()) {
-            throw new AppException(ErrorCode.FORBIDDEN);
+        boolean superAdmin = scope.actorRole() == RoleName.SUPER_ADMIN;
+        List<AssignmentCandidate> candidates;
+        if (superAdmin) {
+            candidates = warehouses.getActiveAssignmentCandidates();
+        } else {
+            Set<UUID> delegation = assignments.warehouseIds(scope.actor().id(), Kind.ADMIN_DELEGATION);
+            candidates = warehouses.getActiveAssignmentCandidates(delegation);
+            if (candidates.isEmpty()) {
+                throw new AppException(ErrorCode.FORBIDDEN);
+            }
         }
-        List<UUID> visible = warehouses.activeWarehouseIds(assignments.warehouseIds(scope.target().id(), scope.kind()))
-                .stream().filter(id -> scope.actorRole() == RoleName.SUPER_ADMIN || delegated.contains(id))
-                .sorted().toList();
-        return new View(scope.target().id(), scope.kind(), visible, scope.target().version());
+        Set<UUID> assigned = assignments.warehouseIds(scope.target().id(), scope.kind());
+        List<UUID> visible = candidates.stream().map(AssignmentCandidate::id)
+                .filter(assigned::contains).sorted().toList();
+        return new View(scope.target().id(), scope.kind(), visible, scope.target().version(), candidates);
     }
 
     @EventListener
@@ -124,7 +131,8 @@ public class WarehouseAssignmentManagement {
         }
     }
 
-    public record View(UUID userId, Kind kind, List<UUID> warehouseIds, String version) {}
+    public record View(UUID userId, Kind kind, List<UUID> warehouseIds, String version,
+                       List<AssignmentCandidate> candidates) {}
 
     private record Management(Account actor, RoleName actorRole, Account target, Kind kind) {}
 }
