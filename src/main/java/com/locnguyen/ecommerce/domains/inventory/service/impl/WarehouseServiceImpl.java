@@ -47,6 +47,21 @@ public class WarehouseServiceImpl implements WarehouseService {
     }
 
     @Override
+    public List<AssignmentCandidate> getActiveAssignmentCandidates() {
+        return warehouseRepository.findAssignmentCandidates(WarehouseStatus.ACTIVE).stream()
+                .map(row -> new AssignmentCandidate(row.getId(), row.getName())).toList();
+    }
+
+    @Override
+    public List<AssignmentCandidate> getActiveAssignmentCandidates(Set<UUID> warehouseIds) {
+        if (warehouseIds.isEmpty()) {
+            return List.of();
+        }
+        return warehouseRepository.findAssignmentCandidatesIn(warehouseIds, WarehouseStatus.ACTIVE).stream()
+                .map(row -> new AssignmentCandidate(row.getId(), row.getName())).toList();
+    }
+
+    @Override
     @Transactional(readOnly = true)
     public List<WarehouseResponse> getActiveWarehouses() {
         return warehouseRepository.findByStatusAndDeletedFalseOrderByCreatedAtAsc(WarehouseStatus.ACTIVE)

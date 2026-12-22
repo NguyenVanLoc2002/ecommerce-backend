@@ -7,9 +7,8 @@ import com.locnguyen.ecommerce.common.exception.ErrorCode;
 import com.locnguyen.ecommerce.common.utils.SecurityUtils;
 import com.locnguyen.ecommerce.domains.auditlog.enums.AuditAction;
 import com.locnguyen.ecommerce.domains.auditlog.service.AuditLogService;
-import com.locnguyen.ecommerce.domains.inventory.enums.WarehouseStatus;
-import com.locnguyen.ecommerce.domains.inventory.repository.WarehouseRepository;
 import com.locnguyen.ecommerce.domains.inventory.service.WarehouseService;
+import com.locnguyen.ecommerce.domains.inventory.service.WarehouseService.AssignmentCandidate;
 import com.locnguyen.ecommerce.domains.user.enums.RoleName;
 import com.locnguyen.ecommerce.domains.user.permission.PermissionModel.Account;
 import com.locnguyen.ecommerce.domains.user.permission.WarehouseAssignment;
@@ -34,7 +33,6 @@ public class WarehouseAssignmentManagement {
     private final EffectivePermissions permissions;
     private final WarehouseAssignments assignments;
     private final WarehouseService warehouses;
-    private final WarehouseRepository warehouseRepository;
     private final AuditLogService auditLog;
     private final ObjectMapper json;
 
@@ -107,23 +105,19 @@ public class WarehouseAssignmentManagement {
 
     private View view(Management scope) {
         boolean superAdmin = scope.actorRole() == RoleName.SUPER_ADMIN;
-        List<WarehouseRepository.AssignmentCandidate> rows;
+        List<AssignmentCandidate> candidates;
         if (superAdmin) {
-            rows = warehouseRepository.findAssignmentCandidates(WarehouseStatus.ACTIVE);
+            candidates = warehouses.getActiveAssignmentCandidates();
         } else {
             Set<UUID> delegation = assignments.warehouseIds(scope.actor().id(), Kind.ADMIN_DELEGATION);
-            if (delegation.isEmpty()) {
-                throw new AppException(ErrorCode.FORBIDDEN);
-            }
-            rows = warehouseRepository.findAssignmentCandidatesIn(delegation, WarehouseStatus.ACTIVE);
-            if (rows.isEmpty()) {
+            candidates = warehouses.getActiveAssignmentCandidates(delegation);
+            if (candidates.isEmpty()) {
                 throw new AppException(ErrorCode.FORBIDDEN);
             }
         }
         Set<UUID> assigned = assignments.warehouseIds(scope.target().id(), scope.kind());
-        List<UUID> visible = rows.stream().map(WarehouseRepository.AssignmentCandidate::getId)
+        List<UUID> visible = candidates.stream().map(AssignmentCandidate::id)
                 .filter(assigned::contains).sorted().toList();
-        List<Candidate> candidates = rows.stream().map(row -> new Candidate(row.getId(), row.getName())).toList();
         return new View(scope.target().id(), scope.kind(), visible, scope.target().version(), candidates);
     }
 
@@ -137,10 +131,8 @@ public class WarehouseAssignmentManagement {
         }
     }
 
-    public record Candidate(UUID id, String name) {}
-
     public record View(UUID userId, Kind kind, List<UUID> warehouseIds, String version,
-                       List<Candidate> candidates) {}
+                       List<AssignmentCandidate> candidates) {}
 
     private record Management(Account actor, RoleName actorRole, Account target, Kind kind) {}
 }
