@@ -11,6 +11,8 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 
 import java.util.UUID;
@@ -29,6 +31,13 @@ public interface ProductRepository extends JpaRepository<Product, UUID>,
 
     @EntityGraph(attributePaths = {"brand", "categories"})
     Page<Product> findAll(Specification<Product> spec, Pageable pageable);
+
+    // Load each collection independently after pagination to avoid Cartesian products.
+    @Query("SELECT DISTINCT p FROM Product p LEFT JOIN FETCH p.variants WHERE p.id IN :ids")
+    List<Product> fetchAdminListVariants(@Param("ids") Collection<UUID> ids);
+
+    @Query("SELECT DISTINCT p FROM Product p LEFT JOIN FETCH p.media WHERE p.id IN :ids")
+    List<Product> fetchAdminListMedia(@Param("ids") Collection<UUID> ids);
 
     @Query("""
             SELECT DISTINCT p FROM Product p

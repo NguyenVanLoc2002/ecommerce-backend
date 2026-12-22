@@ -7,6 +7,8 @@ import com.locnguyen.ecommerce.common.utils.CodeGenerator;
 import com.locnguyen.ecommerce.common.utils.SecurityUtils;
 import com.locnguyen.ecommerce.domains.customer.entity.Customer;
 import com.locnguyen.ecommerce.domains.order.service.OrderPurchaseHistory;
+import com.locnguyen.ecommerce.domains.auditlog.enums.AuditAction;
+import com.locnguyen.ecommerce.domains.auditlog.service.AuditLogService;
 import com.locnguyen.ecommerce.domains.promotion.dto.*;
 import com.locnguyen.ecommerce.domains.promotion.entity.Promotion;
 import com.locnguyen.ecommerce.domains.promotion.entity.PromotionRule;
@@ -41,6 +43,7 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class VoucherServiceImpl implements VoucherService {
 
+    private final AuditLogService auditLogService;
     private final VoucherRepository voucherRepository;
     private final VoucherUsageRepository voucherUsageRepository;
     private final VoucherMapper voucherMapper;
@@ -77,6 +80,10 @@ public class VoucherServiceImpl implements VoucherService {
     @Transactional
     public VoucherResponse updateVoucher(UUID voucherId, UpdateVoucherRequest request) {
         Voucher voucher = findByIdOrThrow(voucherId);
+        String expectedVersion = request.getWriteVersion();
+        if (expectedVersion != null && !expectedVersion.equals(String.valueOf(voucher.getVersion()))) {
+            throw new AppException(ErrorCode.CONCURRENT_MODIFICATION);
+        }
 
         if (request.getUsageLimit() != null) {
             voucher.setUsageLimit(request.getUsageLimit());
@@ -98,7 +105,13 @@ public class VoucherServiceImpl implements VoucherService {
             validateDateRange(voucher.getStartDate(), voucher.getEndDate());
         }
 
-        voucher = voucherRepository.save(voucher);
+        voucher = voucherRepository.saveAndFlush(voucher);
+        if (expectedVersion != null) {
+            if (expectedVersion.equals(String.valueOf(voucher.getVersion()))) {
+                return voucherMapper.toResponse(voucher);
+            }
+            auditLogService.logInTransaction(AuditAction.VOUCHER_UPDATED, "VOUCHER", String.valueOf(voucherId), null);
+        }
         log.info("Voucher updated: id={}", voucher.getId());
         return voucherMapper.toResponse(voucher);
     }

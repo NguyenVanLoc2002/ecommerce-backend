@@ -1,6 +1,7 @@
 package com.locnguyen.ecommerce.domains.shipment.service.impl;
 
 import com.locnguyen.ecommerce.common.exception.AppException;
+import com.locnguyen.ecommerce.domains.shipment.service.ShipmentCancellationState;
 import com.locnguyen.ecommerce.common.exception.ErrorCode;
 import com.locnguyen.ecommerce.common.utils.CodeGenerator;
 import com.locnguyen.ecommerce.common.utils.SecurityUtils;
@@ -55,6 +56,7 @@ public class ShipmentBookingCoordinator {
     private final ShipmentEventRepository shipmentEventRepository;
     private final ShipmentBookingAttemptRepository attemptRepository;
     private final OrderRepository orderRepository;
+    private final ShipmentCancellationState cancellationState;
     private final OrderHoldService orderHoldService;
     private final CarrierRepository carrierRepository;
     private final CarrierConfigRepository carrierConfigRepository;
@@ -66,6 +68,9 @@ public class ShipmentBookingCoordinator {
     public PreparedBooking prepare(CreateShipmentRequest request) {
         Order order = orderRepository.findByIdWithItemsAndLock(request.getOrderId())
                 .orElseThrow(() -> new AppException(ErrorCode.ORDER_NOT_FOUND));
+        if (cancellationState.blocksFulfillment(order.getId())) {
+            throw new AppException(ErrorCode.ORDER_STATUS_INVALID, "Cancellation prevents shipment creation");
+        }
         if (order.getStatus() != OrderStatus.PROCESSING) {
             throw new AppException(ErrorCode.ORDER_STATUS_INVALID,
                     "Order must be in PROCESSING status to create a shipment. Current: " + order.getStatus());
@@ -209,10 +214,16 @@ public class ShipmentBookingCoordinator {
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public void startSafeRetry(UUID attemptId) {
+    public boolean startSafeRetry(UUID orderId, UUID attemptId) {
+        // A plain read before this lock can freeze a repeatable-read snapshot that misses a concurrent cancellation.
+        orderRepository.findByIdWithLock(orderId).orElseThrow(() -> new AppException(ErrorCode.ORDER_NOT_FOUND));
+        if (cancellationState.blocksFulfillment(orderId)) return false;
         ShipmentBookingAttempt attempt = attemptRepository.findById(attemptId)
                 .orElseThrow(() -> new AppException(ErrorCode.SHIPMENT_NOT_FOUND));
-        if (attempt.getStatus() == BookingAttemptStatus.SUCCEEDED) return;
+        if (!orderId.equals(attempt.getShipment().getOrder().getId())) {
+            throw new AppException(ErrorCode.SHIPMENT_NOT_FOUND);
+        }
+        if (attempt.getStatus() == BookingAttemptStatus.SUCCEEDED) return false;
         attempt.setAttemptCount(attempt.getAttemptCount() + 1);
         attempt.setStatus(BookingAttemptStatus.PENDING);
         attempt.setStartedAt(LocalDateTime.now());
@@ -221,6 +232,7 @@ public class ShipmentBookingCoordinator {
         attempt.getShipment().setBookingStatus(BookingAttemptStatus.PENDING);
         attemptRepository.save(attempt);
         shipmentRepository.save(attempt.getShipment());
+        return true;
     }
 
     @Transactional(readOnly = true)

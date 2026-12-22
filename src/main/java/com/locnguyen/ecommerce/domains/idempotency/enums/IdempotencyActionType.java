@@ -7,5 +7,6 @@ public enum IdempotencyActionType {
     ORDER_CONFIRM,
     ORDER_CANCEL,
     ORDER_STATUS_UPDATE,
-    SHIPMENT_CREATE
+    SHIPMENT_CREATE,
+    STOCK_ADJUSTMENT
 }

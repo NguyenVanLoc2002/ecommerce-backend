@@ -124,7 +124,8 @@ class ShipmentBookingFlowTest {
 
     @BeforeEach
     void setUp() {
-        service = new ShipmentServiceImpl(shipmentRepository, eventRepository, orderRepository, orderHoldService, shipmentMapper,
+        service = new ShipmentServiceImpl(shipmentRepository, eventRepository, orderRepository,
+                org.mockito.Mockito.mock(ShipmentCancellationState.class), orderHoldService, shipmentMapper,
                 carrierConfigRepository, providerRegistry, bookingCoordinator, auditLogService);
         shipment.setOrder(order);
     }

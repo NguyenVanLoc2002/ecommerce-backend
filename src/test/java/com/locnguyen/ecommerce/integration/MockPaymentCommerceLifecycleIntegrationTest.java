@@ -993,7 +993,7 @@ class MockPaymentCommerceLifecycleIntegrationTest {
         voucher.setStartDate(promotion.getStartDate());
         voucher.setEndDate(promotion.getEndDate());
         voucher.setActive(true);
-        voucherRepository.saveAndFlush(voucher);
+        voucher = voucherRepository.saveAndFlush(voucher);
 
         CreateOrderRequest request = new CreateOrderRequest();
         request.setShippingAddressId(fixture.addressId());
@@ -1025,6 +1025,38 @@ class MockPaymentCommerceLifecycleIntegrationTest {
                     assertThat(item.getNetLineAmount()).isEqualByComparingTo(
                             item.getLineTotal().subtract(order.getDiscountAmount()));
                 });
+
+        // Checkout snapshots are evidence, not joins to mutable catalog or promotion settings.
+        var variant = productVariantRepository.findById(fixture.variantId()).orElseThrow();
+        var product = productRepository.findById(variant.getProduct().getId()).orElseThrow();
+        product.setReturnPolicy(ReturnPolicy.CUSTOMIZED_FINAL_SALE);
+        productRepository.saveAndFlush(product);
+        variant.setBasePrice(new BigDecimal("140000"));
+        productVariantRepository.saveAndFlush(variant);
+        // Checkout consumed both quotas. A subsequent edit must start from the new version.
+        var consumedVoucher = voucherRepository.findById(voucher.getId()).orElseThrow();
+        assertThat(consumedVoucher.getVersion()).isGreaterThan(voucher.getVersion());
+        assertThat(consumedVoucher.getUsageCount()).isEqualTo(1);
+        var currentPromotion = promotionRepository.findById(promotion.getId()).orElseThrow();
+        assertThat(currentPromotion.getVersion()).isGreaterThan(promotion.getVersion());
+        assertThat(currentPromotion.getUsageCount()).isEqualTo(1);
+        currentPromotion.setDiscountValue(new BigDecimal("25"));
+        promotionRepository.saveAndFlush(currentPromotion);
+        entityManager.clear();
+
+        var historical = orderService.getOrderById(order.getId(), fixture.customer());
+        assertThat(historical.getSubTotal()).isEqualByComparingTo(order.getSubTotal());
+        assertThat(historical.getDiscountAmount()).isEqualByComparingTo(order.getDiscountAmount());
+        assertThat(historical.getShippingFee()).isEqualByComparingTo(order.getShippingFee());
+        assertThat(historical.getTotalAmount()).isEqualByComparingTo(order.getTotalAmount());
+        assertThat(historical.getVoucherCode()).isEqualTo(order.getVoucherCode());
+        assertThat(historical.getItems()).singleElement().satisfies(item -> {
+            assertThat(item.getUnitPrice()).isEqualByComparingTo("100000");
+            assertThat(item.getReturnPolicySnapshot()).isEqualTo(ReturnPolicy.REVIEW_REQUIRED);
+        });
+        assertThat(orderItemRepository.findByOrderIdOrderByCreatedAtAsc(order.getId())).singleElement()
+                .satisfies(item -> assertThat(item.getVoucherDiscountAmount())
+                        .isEqualByComparingTo(order.getDiscountAmount()));
     }
 
     @Test

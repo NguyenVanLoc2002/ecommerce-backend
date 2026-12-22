@@ -55,12 +55,12 @@ public interface VoucherRepository extends JpaRepository<Voucher, UUID>,
      * Safe under concurrent redemptions because the UPDATE is issued as one DB statement.
      */
     @Modifying
-    @Query("UPDATE Voucher v SET v.usageCount = v.usageCount + 1 WHERE v.id = :id")
+    @Query("UPDATE Voucher v SET v.version = v.version + 1, v.usageCount = v.usageCount + 1 WHERE v.id = :id")
     void incrementUsageCount(@Param("id") UUID id);
 
     @Modifying
     @Query("""
-            UPDATE Voucher v SET v.usageCount = v.usageCount + 1
+            UPDATE Voucher v SET v.version = v.version + 1, v.usageCount = v.usageCount + 1
             WHERE v.id = :id
             AND (v.usageLimit IS NULL OR v.usageCount < v.usageLimit)
             """)
@@ -72,7 +72,7 @@ public interface VoucherRepository extends JpaRepository<Voucher, UUID>,
     @Modifying
     @Query("""
             UPDATE Voucher v
-            SET v.usageCount = CASE WHEN v.usageCount > 0 THEN v.usageCount - 1 ELSE 0 END
+            SET v.version = v.version + 1, v.usageCount = CASE WHEN v.usageCount > 0 THEN v.usageCount - 1 ELSE 0 END
             WHERE v.id = :id
             """)
     void decrementUsageCount(@Param("id") UUID id);
