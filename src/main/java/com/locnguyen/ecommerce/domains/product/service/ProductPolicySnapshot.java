@@ -1,6 +1,5 @@
 package com.locnguyen.ecommerce.domains.product.service;
 
-import com.locnguyen.ecommerce.domains.category.entity.Category;
 import com.locnguyen.ecommerce.domains.product.entity.Product;
 import com.locnguyen.ecommerce.domains.returns.enums.ReturnPolicy;
 import java.nio.charset.StandardCharsets;
