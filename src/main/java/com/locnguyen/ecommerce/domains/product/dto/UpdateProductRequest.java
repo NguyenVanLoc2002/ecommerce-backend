@@ -19,6 +19,9 @@ public class UpdateProductRequest {
 
     private ReturnPolicy returnPolicy;
 
+    @jakarta.validation.constraints.Pattern(regexp = "[0-9]+")
+    private String writeVersion;
+
     @Size(max = 255)
     private String slug;
 

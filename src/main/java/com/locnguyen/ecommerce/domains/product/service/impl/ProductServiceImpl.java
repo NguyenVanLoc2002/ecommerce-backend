@@ -23,6 +23,8 @@ import com.locnguyen.ecommerce.domains.product.mapper.ProductVariantMapper;
 import com.locnguyen.ecommerce.domains.product.repository.ProductRepository;
 import com.locnguyen.ecommerce.domains.product.service.ProductSearchTextBuilder;
 import com.locnguyen.ecommerce.domains.product.service.ProductService;
+import com.locnguyen.ecommerce.domains.product.service.ProductPolicySnapshot;
+import com.locnguyen.ecommerce.domains.product.service.ProductPolicySnapshot.Dependency;
 import com.locnguyen.ecommerce.domains.product.specification.ProductSpecification;
 import com.locnguyen.ecommerce.domains.productvariant.repository.ProductVariantRepository;
 import com.locnguyen.ecommerce.domains.productvariant.enums.ProductVariantStatus;
@@ -144,21 +146,23 @@ public class ProductServiceImpl implements ProductService {
         }
 
         product.setSearchText(productSearchTextBuilder.build(product));
-        product = productRepository.save(product);
+        product = productRepository.saveAndFlush(product);
         log.info("Product created: id={} name={}", product.getId(), product.getName());
         auditLogService.log(AuditAction.PRODUCT_CREATED, "PRODUCT",
                 String.valueOf(product.getId()), "name=" + product.getName());
-        return toDetailResponse(product);
+        return toAdminDetailResponse(product);
     }
 
     @Caching(evict = {
-            @CacheEvict(value = AppConstants.CACHE_PRODUCT_DETAIL, key = "#id"),
-            @CacheEvict(value = AppConstants.CACHE_PRODUCT_DETAIL, key = "'slug:' + #result.slug"),
+            @CacheEvict(value = AppConstants.CACHE_PRODUCT_DETAIL, allEntries = true),
             @CacheEvict(value = AppConstants.CACHE_PRODUCTS, allEntries = true)
     })
     @Transactional
     public ProductDetailResponse updateProduct(UUID id, UpdateProductRequest request) {
         Product product = findOrThrow(id);
+        requireVersion(product, request.getWriteVersion());
+        String before = product.getName() + "|" + product.isFeatured() + "|" + product.getReturnPolicy();
+        Long previousVersion = product.getVersion();
         boolean searchableChanged = false;
 
         if (request.getReturnPolicy() != null) {
@@ -175,7 +179,7 @@ public class ProductServiceImpl implements ProductService {
                     && product.getStatus() != ProductStatus.PUBLISHED;
             product.setStatus(request.getStatus());
             if (publishing) {
-                auditLogService.log(AuditAction.PRODUCT_PUBLISHED, "PRODUCT", String.valueOf(id));
+                auditLogService.logInTransaction(AuditAction.PRODUCT_PUBLISHED, "PRODUCT", String.valueOf(id), null);
             }
         }
         if (request.getFeatured() != null) product.setFeatured(request.getFeatured());
@@ -205,14 +209,83 @@ public class ProductServiceImpl implements ProductService {
             product.setSearchText(productSearchTextBuilder.build(product));
         }
 
-        product = productRepository.save(product);
+        product = productRepository.saveAndFlush(product);
         log.info("Product updated: id={}", id);
-        auditLogService.log(AuditAction.PRODUCT_UPDATED, "PRODUCT", String.valueOf(id));
-        return toDetailResponse(product);
+        if (!java.util.Objects.equals(previousVersion, product.getVersion())) {
+            auditLogService.logInTransaction(AuditAction.PRODUCT_UPDATED, "PRODUCT", String.valueOf(id),
+                    "before=" + before + "; after=" + product.getName() + "|" + product.isFeatured() + "|" + product.getReturnPolicy());
+        }
+        return toAdminDetailResponse(product);
     }
 
     @Caching(evict = {
-            @CacheEvict(value = AppConstants.CACHE_PRODUCT_DETAIL, key = "#id"),
+            @CacheEvict(value = AppConstants.CACHE_PRODUCT_DETAIL, allEntries = true),
+            @CacheEvict(value = AppConstants.CACHE_PRODUCTS, allEntries = true)
+    })
+    @Transactional
+    public ProductDetailResponse quickEdit(UUID id, ProductQuickEditRequest request) {
+        if (!StringUtils.hasText(request.getWriteVersion()) ||
+                (request.getName() == null && request.getFeatured() == null) ||
+                (request.getName() != null && request.getName().isBlank())) {
+            throw new AppException(ErrorCode.VALIDATION_ERROR, "Version and a name or featured change are required");
+        }
+        UpdateProductRequest patch = new UpdateProductRequest();
+        patch.setWriteVersion(request.getWriteVersion());
+        patch.setName(request.getName());
+        patch.setFeatured(request.getFeatured());
+        // Same product version fence and search-index rebuild as legacy full edit.
+        return updateProduct(id, patch);
+    }
+
+    @Transactional(readOnly = true)
+    public ProductReturnPolicyResetPreview previewReturnPolicyReset(UUID id) {
+        Product product = findOrThrow(id);
+        var dependencies = policyDependencies(product);
+        var current = ProductPolicySnapshot.resolve(product.getReturnPolicy(), dependencies);
+        var reset = ProductPolicySnapshot.resolve(null, dependencies);
+        return new ProductReturnPolicyResetPreview(String.valueOf(product.getVersion()),
+                ProductPolicySnapshot.revision(id, dependencies), product.getReturnPolicy(),
+                current.effective(), current.source(), current.categoryIds(),
+                reset.effective(), reset.source(), reset.categoryIds());
+    }
+
+    @Caching(evict = {
+            @CacheEvict(value = AppConstants.CACHE_PRODUCT_DETAIL, allEntries = true),
+            @CacheEvict(value = AppConstants.CACHE_PRODUCTS, allEntries = true)
+    })
+    @Transactional
+    public ProductDetailResponse resetReturnPolicy(UUID id, ProductReturnPolicyResetRequest request) {
+        Product product = productRepository.lockForPolicyReset(id)
+                .orElseThrow(() -> new AppException(ErrorCode.PRODUCT_NOT_FOUND));
+        if (!StringUtils.hasText(request.writeVersion()) || !StringUtils.hasText(request.dependencyRevision())) {
+            throw new AppException(ErrorCode.VALIDATION_ERROR);
+        }
+        requireVersion(product, request.writeVersion());
+        var dependencies = productRepository.lockPolicyDependencies(id.toString()).stream()
+                .filter(row -> row.getDeleted() == 0)
+                .map(row -> new Dependency(UUID.fromString(row.getId()), row.getVersion(),
+                        row.getPolicy() == null ? null : ReturnPolicy.valueOf(row.getPolicy())))
+                .toList();
+        if (!request.dependencyRevision().equals(ProductPolicySnapshot.revision(id, dependencies))) {
+            throw new AppException(ErrorCode.CONCURRENT_MODIFICATION);
+        }
+        ReturnPolicy previous = product.getReturnPolicy();
+        if (previous != null) {
+            var before = ProductPolicySnapshot.resolve(previous, dependencies);
+            var after = ProductPolicySnapshot.resolve(null, dependencies);
+            product.setReturnPolicy(null);
+            product = productRepository.saveAndFlush(product);
+            auditLogService.logInTransaction(AuditAction.PRODUCT_UPDATED, "PRODUCT", id.toString(),
+                    "RESET_TO_CATEGORY; raw_before=" + previous + "; effective_before=" + before.effective()
+                            + "; raw_after=null; effective_after=" + after.effective()
+                            + "; source_before=" + before.source() + "; source_after=" + after.source()
+                            + "; governing_before=" + before.categoryIds() + "; governing_after=" + after.categoryIds());
+        }
+        return toAdminDetailResponse(product);
+    }
+
+    @Caching(evict = {
+            @CacheEvict(value = AppConstants.CACHE_PRODUCT_DETAIL, allEntries = true),
             @CacheEvict(value = AppConstants.CACHE_PRODUCTS, allEntries = true)
     })
     @Transactional
@@ -220,9 +293,9 @@ public class ProductServiceImpl implements ProductService {
         Product product = findOrThrow(id);
         String actor = SecurityUtils.getCurrentUsernameOrSystem();
         product.softDelete(actor);
-        productRepository.save(product);
+        productRepository.saveAndFlush(product);
         log.info("Product deleted: id={} by={}", id, actor);
-        auditLogService.log(AuditAction.PRODUCT_DELETED, "PRODUCT", String.valueOf(id));
+        auditLogService.logInTransaction(AuditAction.PRODUCT_DELETED, "PRODUCT", String.valueOf(id), null);
     }
 
     @Transactional(readOnly = true)
@@ -242,7 +315,15 @@ public class ProductServiceImpl implements ProductService {
                 variantCount++;
                 if (variant.getStatus() == ProductVariantStatus.ACTIVE) activeVariantCount++;
             }
+            var dependencies = policyDependencies(product);
+            var resolved = ProductPolicySnapshot.resolve(product.getReturnPolicy(), dependencies);
             return productMapper.toListItem(product).toBuilder()
+                    .writeVersion(String.valueOf(product.getVersion()))
+                    .dependencyRevision(ProductPolicySnapshot.revision(product.getId(), dependencies))
+                    .rawReturnPolicy(product.getReturnPolicy())
+                    .effectiveReturnPolicy(resolved.effective())
+                    .returnPolicySource(resolved.source())
+                    .returnPolicyCategoryIds(resolved.categoryIds())
                     .variantCount(variantCount)
                     .activeVariantCount(activeVariantCount)
                     .isDeleted(product.isDeleted())
@@ -298,7 +379,7 @@ public class ProductServiceImpl implements ProductService {
 
     @Transactional(readOnly = true)
     public ProductDetailResponse getProductDetailAdmin(UUID id) {
-        return toDetailResponse(findOrThrow(id));
+        return toAdminDetailResponse(findOrThrow(id));
     }
 
     // ─── Internal ────────────────────────────────────────────────────────────
@@ -328,8 +409,29 @@ public class ProductServiceImpl implements ProductService {
         product.setDescription(request.getDescription());
     }
 
-    private ProductDetailResponse toDetailResponse(Product product) {
-        return toDetailResponse(product, null);
+    private List<Dependency> policyDependencies(Product product) {
+        return product.getCategories().stream().filter(category -> !category.isDeleted())
+                .map(category -> new Dependency(category.getId(), category.getVersion(), category.getReturnPolicy()))
+                .sorted(Comparator.comparing(Dependency::id)).toList();
+    }
+
+    private void requireVersion(Product product, String expected) {
+        if (expected != null && !expected.equals(String.valueOf(product.getVersion()))) {
+            throw new AppException(ErrorCode.CONCURRENT_MODIFICATION);
+        }
+    }
+
+    private ProductDetailResponse toAdminDetailResponse(Product product) {
+        var dependencies = policyDependencies(product);
+        var resolved = ProductPolicySnapshot.resolve(product.getReturnPolicy(), dependencies);
+        return toDetailResponse(product, null).toBuilder()
+                .writeVersion(String.valueOf(product.getVersion()))
+                .dependencyRevision(ProductPolicySnapshot.revision(product.getId(), dependencies))
+                .rawReturnPolicy(product.getReturnPolicy())
+                .effectiveReturnPolicy(resolved.effective())
+                .returnPolicySource(resolved.source())
+                .returnPolicyCategoryIds(resolved.categoryIds())
+                .build();
     }
 
     private ProductDetailResponse toDetailResponse(Product product, ReturnPolicy returnPolicy) {

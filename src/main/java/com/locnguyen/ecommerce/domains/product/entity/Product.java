@@ -81,4 +81,9 @@ public class Product extends SoftDeleteEntity {
 
     @Column(name = "is_featured", nullable = false)
     private boolean featured = false;
+
+    /** Common optimistic fence for every product-row writer. */
+    @Version
+    @Column(name = "version", nullable = false)
+    private Long version;
 }

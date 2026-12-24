@@ -23,6 +23,12 @@ import java.util.stream.Collectors;
 public interface ProductMapper {
 
     @Mapping(target = "thumbnailUrl", source = ".", qualifiedByName = "extractThumbnail")
+    @Mapping(target = "writeVersion", ignore = true)
+    @Mapping(target = "dependencyRevision", ignore = true)
+    @Mapping(target = "rawReturnPolicy", ignore = true)
+    @Mapping(target = "effectiveReturnPolicy", ignore = true)
+    @Mapping(target = "returnPolicySource", ignore = true)
+    @Mapping(target = "returnPolicyCategoryIds", ignore = true)
     @Mapping(target = "minPrice", source = ".", qualifiedByName = "extractMinPrice")
     @Mapping(target = "maxPrice", source = ".", qualifiedByName = "extractMaxPrice")
     @Mapping(target = "brandName", source = ".", qualifiedByName = "extractBrandName")
@@ -32,6 +38,12 @@ public interface ProductMapper {
     @Mapping(target = "isDeleted", ignore = true)
     ProductListItemResponse toListItem(Product product);
 
+    @Mapping(target = "writeVersion", ignore = true)
+    @Mapping(target = "dependencyRevision", ignore = true)
+    @Mapping(target = "rawReturnPolicy", ignore = true)
+    @Mapping(target = "effectiveReturnPolicy", ignore = true)
+    @Mapping(target = "returnPolicySource", ignore = true)
+    @Mapping(target = "returnPolicyCategoryIds", ignore = true)
     @Mapping(target = "minPrice", source = ".", qualifiedByName = "extractMinPrice")
     @Mapping(target = "maxPrice", source = ".", qualifiedByName = "extractMaxPrice")
     @Mapping(target = "returnPolicy", source = ".", qualifiedByName = "resolveReturnPolicy")
