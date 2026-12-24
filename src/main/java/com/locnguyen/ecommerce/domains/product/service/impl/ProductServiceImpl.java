@@ -240,7 +240,7 @@ public class ProductServiceImpl implements ProductService {
     @Transactional(readOnly = true)
     public ProductReturnPolicyResetPreview previewReturnPolicyReset(UUID id) {
         Product product = findOrThrow(id);
-        var dependencies = ProductPolicySnapshot.dependencies(product);
+        var dependencies = policyDependencies(product);
         var current = ProductPolicySnapshot.resolve(product.getReturnPolicy(), dependencies);
         var reset = ProductPolicySnapshot.resolve(null, dependencies);
         return new ProductReturnPolicyResetPreview(String.valueOf(product.getVersion()),
@@ -315,7 +315,7 @@ public class ProductServiceImpl implements ProductService {
                 variantCount++;
                 if (variant.getStatus() == ProductVariantStatus.ACTIVE) activeVariantCount++;
             }
-            var dependencies = ProductPolicySnapshot.dependencies(product);
+            var dependencies = policyDependencies(product);
             var resolved = ProductPolicySnapshot.resolve(product.getReturnPolicy(), dependencies);
             return productMapper.toListItem(product).toBuilder()
                     .writeVersion(String.valueOf(product.getVersion()))
@@ -409,6 +409,12 @@ public class ProductServiceImpl implements ProductService {
         product.setDescription(request.getDescription());
     }
 
+    private List<Dependency> policyDependencies(Product product) {
+        return product.getCategories().stream().filter(category -> !category.isDeleted())
+                .map(category -> new Dependency(category.getId(), category.getVersion(), category.getReturnPolicy()))
+                .sorted(Comparator.comparing(Dependency::id)).toList();
+    }
+
     private void requireVersion(Product product, String expected) {
         if (expected != null && !expected.equals(String.valueOf(product.getVersion()))) {
             throw new AppException(ErrorCode.CONCURRENT_MODIFICATION);
@@ -416,7 +422,7 @@ public class ProductServiceImpl implements ProductService {
     }
 
     private ProductDetailResponse toAdminDetailResponse(Product product) {
-        var dependencies = ProductPolicySnapshot.dependencies(product);
+        var dependencies = policyDependencies(product);
         var resolved = ProductPolicySnapshot.resolve(product.getReturnPolicy(), dependencies);
         return toDetailResponse(product, null).toBuilder()
                 .writeVersion(String.valueOf(product.getVersion()))
