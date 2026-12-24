@@ -128,6 +128,10 @@ public class StaffPermissionManagement {
         RoleName actorRole = requireOtherUser(actor, target);
         Policy policy = permissions.currentPolicy();
         Definition definition = requirePermission(policy, code);
+        if ("shipping.policy.read".equals(code)
+                && (!Scope.GLOBAL.equals(scope) || actorRole != RoleName.SUPER_ADMIN)) {
+            throw new AppException(ErrorCode.FORBIDDEN, "Shipping policy read grants are GLOBAL per-account only by SUPER_ADMIN");
+        }
         if (!Scope.GLOBAL.equals(scope)) {
             UUID warehouseId = warehouseKey(scope, definition);
             requireWarehouseScope(actor, actorRole, target, warehouseId);
@@ -170,6 +174,10 @@ public class StaffPermissionManagement {
             case "WAREHOUSE" -> new Scope("WAREHOUSE", "");
             default -> throw new AppException(ErrorCode.BAD_REQUEST, "Unsupported grant scope");
         };
+        if ("shipping.policy.read".equals(code) && granted
+                && (role == RoleName.STAFF || !Scope.GLOBAL.equals(grantScope))) {
+            throw new AppException(ErrorCode.FORBIDDEN, "Shipping policy read cannot be granted to the STAFF role or a warehouse");
+        }
         boolean warehouseOnly = role == RoleName.STAFF && definition.warehouseMinimumRole() == RoleName.STAFF
                 && !permissions.canUseScope(Set.of(role), Scope.GLOBAL, definition);
         boolean warehouseGrant = !Scope.GLOBAL.equals(grantScope);

@@ -22,7 +22,7 @@ public final class ShippingPolicyModels {
                           Instant effectiveFrom, Instant publishedAt) {}
 
     public record Policy(long version, int revision, String title, String content, Status status,
-                         Instant effectiveFrom, Instant publishedAt, UUID publishedBy) {}
+                         Instant effectiveFrom, Instant publishedAt, UUID publishedBy, boolean canPublishRevision) {}
 
     public record PublicPolicy(long version, String title, String content, Instant effectiveFrom,
                                Instant publishedAt) {}
@@ -34,5 +34,5 @@ public final class ShippingPolicyModels {
 
     public record Page(List<Summary> items, boolean hasNext) {}
 
-    public record Capabilities(boolean canEdit, boolean canPublish, boolean publicationEnabled) {}
+    public record Capabilities(boolean canRead, boolean canEdit, boolean canPublish, boolean publicationEnabled) {}
 }

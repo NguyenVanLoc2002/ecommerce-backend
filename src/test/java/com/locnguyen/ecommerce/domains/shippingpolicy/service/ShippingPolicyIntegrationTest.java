@@ -28,6 +28,10 @@ class ShippingPolicyIntegrationTest {
     @Container
     private static final MariaDBContainer<?> DATABASE = new MariaDBContainer<>("mariadb:11.4");
     private static JdbcTemplate jdbc;
+    private static final String DORMANT = UUID.randomUUID().toString();
+    private static final String DENIED = UUID.randomUUID().toString();
+    private static final String ELIGIBLE = UUID.randomUUID().toString();
+    private static long oldPolicyRevision;
     private static TransactionTemplate transaction;
     private final UUID editor = UUID.randomUUID();
     private final UUID publisher = UUID.randomUUID();
@@ -37,8 +41,26 @@ class ShippingPolicyIntegrationTest {
     @BeforeAll
     static void migrate() {
         var source = new DriverManagerDataSource(DATABASE.getJdbcUrl(), DATABASE.getUsername(), DATABASE.getPassword());
-        Flyway.configure().dataSource(source).load().migrate();
+        Flyway.configure().dataSource(source).target("79").load().migrate();
         jdbc = new JdbcTemplate(source);
+        oldPolicyRevision = jdbc.queryForObject("SELECT revision FROM staff_permission_policy WHERE id=1", Long.class);
+        for (String id : java.util.List.of(DORMANT, DENIED, ELIGIBLE)) {
+            jdbc.update("""
+                    INSERT INTO users(id,email,password_hash,first_name,last_name,created_at,updated_at)
+                    VALUES (?,?,'unused','Migration','Fixture',NOW(),NOW())
+                    """, id, id + "@migration.example.test");
+            jdbc.update("INSERT INTO user_roles(user_id,role_id) SELECT ?,id FROM roles WHERE name=?",
+                    id, id.equals(ELIGIBLE) ? "ADMIN" : "STAFF");
+            jdbc.update("""
+                    INSERT INTO staff_permission_overrides(user_id,permission_code,scope_type,scope_key,effect)
+                    VALUES (?,'shipping.policy.read','GLOBAL','',?)
+                    """, id, id.equals(DENIED) ? "DENY" : "ALLOW");
+        }
+        jdbc.update("""
+                INSERT INTO staff_role_permissions(role_id,permission_code)
+                SELECT id,'shipping.policy.read' FROM roles WHERE name='STAFF'
+                """);
+        Flyway.configure().dataSource(source).load().migrate();
         transaction = new TransactionTemplate(new DataSourceTransactionManager(source));
     }
 
@@ -51,6 +73,18 @@ class ShippingPolicyIntegrationTest {
         when(access.requireRead()).thenReturn(editor);
         when(access.publicationEnabled()).thenReturn(true);
         service = new ShippingPolicyService(new ShippingPolicyRepository(JdbcClient.create(jdbc)), access);
+    }
+
+    @Test
+    void upgradeRemovesDormantAllowsAndStaffGrantWithAuditButPreservesDenyAndEligibleAllow() {
+        assertThat(jdbc.queryForObject("SELECT minimum_role FROM staff_permissions WHERE code='shipping.policy.read'", String.class)).isEqualTo("STAFF");
+        assertThat(jdbc.queryForObject("SELECT staff_delegable FROM staff_permissions WHERE code='shipping.policy.read'", Boolean.class)).isFalse();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM staff_permission_overrides WHERE user_id=? AND permission_code='shipping.policy.read'", Long.class, DORMANT)).isZero();
+        assertThat(jdbc.queryForObject("SELECT effect FROM staff_permission_overrides WHERE user_id=? AND permission_code='shipping.policy.read'", String.class, DENIED)).isEqualTo("DENY");
+        assertThat(jdbc.queryForObject("SELECT effect FROM staff_permission_overrides WHERE user_id=? AND permission_code='shipping.policy.read'", String.class, ELIGIBLE)).isEqualTo("ALLOW");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM staff_role_permissions g JOIN roles r ON r.id=g.role_id WHERE r.name='STAFF' AND g.permission_code='shipping.policy.read'", Long.class)).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM audit_logs WHERE actor='system' AND details LIKE '%V80%'", Long.class)).isEqualTo(2L);
+        assertThat(jdbc.queryForObject("SELECT revision FROM staff_permission_policy WHERE id=1", Long.class)).isEqualTo(oldPolicyRevision + 1);
     }
 
     @Test
@@ -86,6 +120,23 @@ class ShippingPolicyIntegrationTest {
     }
 
     @Test
+    void sameLatestEditorCannotPublishAndMissingHistoryFailsClosed() {
+        var draft = transaction.execute(tx -> service.create(new Draft("Title", "Content", Instant.now())));
+        when(access.requirePublish()).thenReturn(editor);
+        assertThatThrownBy(() -> transaction.execute(tx -> service.publish(draft.version(), draft.revision())))
+                .isInstanceOf(AppException.class).hasMessageContaining("editor");
+        var edited = transaction.execute(tx -> service.edit(draft.version(), new Edit(draft.revision(),
+                new Draft("Title", "Edited", Instant.now()))));
+        assertThatThrownBy(() -> transaction.execute(tx -> service.publish(draft.version(), draft.revision())))
+                .isInstanceOf(AppException.class).hasMessageContaining("revision");
+        when(access.requirePublish()).thenReturn(publisher);
+        jdbc.update("DELETE FROM shipping_policy_history WHERE version=? AND revision=?", edited.version(), edited.revision());
+        assertThatThrownBy(() -> transaction.execute(tx -> service.publish(edited.version(), edited.revision())))
+                .isInstanceOf(AppException.class).hasMessageContaining("no verified editor");
+        assertThat(service.get(edited.version()).status()).isEqualTo(Status.DRAFT);
+    }
+
+    @Test
     void rejectsPublicationWhenOperationsGateIsDisabled() {
         when(access.publicationEnabled()).thenReturn(false);
         var draft = transaction.execute(tx -> service.create(new Draft("Title", "Content", Instant.now())));
@@ -93,6 +144,8 @@ class ShippingPolicyIntegrationTest {
                 .isInstanceOf(AppException.class).hasMessageContaining("disabled");
         assertThatThrownBy(service::published).isInstanceOf(AppException.class);
         assertThat(service.history(draft.version(), 0).items()).hasSize(1);
+        // Archive is still available to existing publisher authority while flag is OFF.
+        assertThat(transaction.execute(tx -> service.archive(draft.version(), draft.revision())).status()).isEqualTo(Status.ARCHIVED);
     }
 
     @Test

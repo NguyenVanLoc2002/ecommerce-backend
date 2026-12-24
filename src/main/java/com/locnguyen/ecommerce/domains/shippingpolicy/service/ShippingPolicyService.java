@@ -73,6 +73,14 @@ public class ShippingPolicyService {
         if (!access.publicationEnabled()) {
             throw new AppException(ErrorCode.CONFLICT, "Shipping policy publication is disabled");
         }
+        if (!repository.lockDraftRevision(version, revision)) {
+            requireUpdated(0);
+        }
+        UUID editor = repository.draftEditor(version, revision, true)
+                .orElseThrow(() -> new AppException(ErrorCode.CONFLICT, "The draft revision has no verified editor. Reload the policy."));
+        if (editor.equals(actor)) {
+            throw new AppException(ErrorCode.FORBIDDEN, "The editor of this draft revision cannot publish it");
+        }
         Instant now = Instant.now();
         requireUpdated(repository.publish(version, revision, now, actor));
         return recordChange(version, actor, now);
@@ -92,8 +100,13 @@ public class ShippingPolicyService {
     }
 
     private Policy load(long version) {
-        return repository.find(version)
+        Policy policy = repository.find(version)
                 .orElseThrow(() -> new AppException(ErrorCode.NOT_FOUND));
+        boolean canPublishRevision = policy.status() == Status.DRAFT
+                && repository.draftEditor(version, policy.revision(), false)
+                        .map(access::canPublishRevision).orElse(false);
+        return new Policy(policy.version(), policy.revision(), policy.title(), policy.content(),
+                policy.status(), policy.effectiveFrom(), policy.publishedAt(), policy.publishedBy(), canPublishRevision);
     }
 
     private static void requireUpdated(int count) {

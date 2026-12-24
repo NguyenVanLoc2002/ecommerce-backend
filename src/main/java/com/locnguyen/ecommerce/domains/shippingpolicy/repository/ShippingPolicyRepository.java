@@ -91,12 +91,34 @@ public class ShippingPolicyRepository {
                 .update();
     }
 
+    // Lock the exact draft row before reading actor history. This is a current
+    // locking read even if an earlier permission lookup opened a read snapshot.
+    public boolean lockDraftRevision(long version, int revision) {
+        return jdbc.sql("""
+                SELECT version FROM shipping_policy_versions
+                WHERE version = :version AND revision = :revision AND status = 'DRAFT' FOR UPDATE
+                """).param("version", version).param("revision", revision)
+                .query(Long.class).optional().isPresent();
+    }
+
+    public Optional<UUID> draftEditor(long version, int revision, boolean lock) {
+        String sql = """
+                SELECT actor FROM shipping_policy_history
+                WHERE version = :version AND revision = :revision AND status = 'DRAFT'
+                """ + (lock ? " FOR UPDATE" : "");
+        return jdbc.sql(sql).param("version", version).param("revision", revision)
+                .query(String.class).optional().map(UUID::fromString);
+    }
+
     public int publish(long version, int revision, Instant now, UUID actor) {
         return jdbc.sql("""
                 UPDATE shipping_policy_versions
                 SET status = 'PUBLISHED', revision = revision + 1, published_at = :now, published_by = :actor,
                     effective_from = GREATEST(effective_from, :now)
                 WHERE version = :version AND revision = :revision AND status = 'DRAFT'
+                  AND EXISTS (SELECT 1 FROM shipping_policy_history h
+                    WHERE h.version = :version AND h.revision = :revision AND h.status = 'DRAFT'
+                    AND h.actor <> :actor)
                 """)
                 .param("version", version)
                 .param("revision", revision)
@@ -138,7 +160,7 @@ public class ShippingPolicyRepository {
                     return new Policy(row.getLong("version"), row.getInt("revision"), row.getString("title"),
                             row.getString("content"), Status.valueOf(row.getString("status")),
                             instant(row, "effective_from"), instant(row, "published_at"),
-                            publisher == null ? null : UUID.fromString(publisher));
+                            publisher == null ? null : UUID.fromString(publisher), false);
                 })
                 .optional();
     }

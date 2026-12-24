@@ -150,7 +150,11 @@ public class EffectivePermissions {
     }
 
     private Decision decide(Account account, Scope scope, Definition definition, Set<RoleName> grants, Rule override) {
-        List<RoleName> inherited = account.roles().stream().filter(grants::contains).sorted().toList();
+        List<RoleName> inherited = account.roles().stream().filter(grants::contains)
+                // This permission is intentionally not delegable through the STAFF role,
+                // even if malformed data or an old writer inserts a role-wide grant.
+                .filter(role -> !"shipping.policy.read".equals(definition.code()) || role != RoleName.STAFF)
+                .sorted().toList();
         Effect effect = override == null ? null : override.effect();
         boolean eligible = canUseScope(account.roles(), scope, definition);
         Source source;
