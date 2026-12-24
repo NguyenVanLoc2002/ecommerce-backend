@@ -77,7 +77,8 @@ class ShippingPolicyAuthorizationIntegrationTest {
     void staffReadGrantIsPerAccountAndRevokesWithoutNewLogin() throws Exception {
         UUID staffId = UUID.randomUUID(), otherId = UUID.randomUUID();
         String staff = fixture(staffId, "STAFF"), other = fixture(otherId, "STAFF");
-        String root = fixture(UUID.randomUUID(), "SUPER_ADMIN"), admin = fixture(UUID.randomUUID(), "ADMIN");
+        UUID rootId = UUID.randomUUID();
+        String root = fixture(rootId, "SUPER_ADMIN"), admin = fixture(UUID.randomUUID(), "ADMIN");
         String customer = fixture(UUID.randomUUID(), "CUSTOMER");
         long version = create(editor).path("version").asLong();
         expect(403, send("GET", POLICY, staff, null));
@@ -123,7 +124,8 @@ class ShippingPolicyAuthorizationIntegrationTest {
         expect(403, send("GET", POLICY + "/" + version + "/history", staff, null));
         assertThat(jdbc.queryForObject("""
                 SELECT COUNT(*) FROM audit_logs WHERE entity_id=? AND action='STAFF_PERMISSION_OVERRIDE_CHANGED'
-                """, Long.class, staffId.toString())).isEqualTo(2L);
+                  AND actor=? AND JSON_UNQUOTE(JSON_EXTRACT(details, '$.actorId'))=?
+                """, Long.class, staffId.toString(), rootId + "@policy.example.test", rootId.toString())).isEqualTo(2L);
     }
 
     @Test
@@ -201,6 +203,10 @@ class ShippingPolicyAuthorizationIntegrationTest {
                 VALUES (?,?,?,'Policy','Fixture',NOW(),NOW())
                 """, id.toString(), email, encoder.encode(PASSWORD));
         jdbc.update("INSERT IGNORE INTO user_roles(user_id,role_id) SELECT ?,id FROM roles WHERE name=?", id.toString(), role);
+        if ("CUSTOMER".equals(role)) {
+            jdbc.update("INSERT IGNORE INTO customers(id,user_id,created_at,updated_at) VALUES(?,?,NOW(),NOW())",
+                    UUID.randomUUID().toString(), id.toString());
+        }
         return expect(200, send("POST", "/api/v1/auth/login", null, Map.of("email", email, "password", PASSWORD)))
                 .at("/data/tokens/accessToken").asText();
     }
