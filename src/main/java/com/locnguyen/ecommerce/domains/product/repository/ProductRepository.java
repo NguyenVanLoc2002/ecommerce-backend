@@ -2,6 +2,8 @@ package com.locnguyen.ecommerce.domains.product.repository;
 
 import com.locnguyen.ecommerce.domains.product.entity.Product;
 import org.springframework.data.jpa.repository.EntityGraph;
+import org.springframework.data.jpa.repository.Lock;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
@@ -26,6 +28,28 @@ public interface ProductRepository extends JpaRepository<Product, UUID>,
     Optional<Product> findBySlug(String slug);
 
     Optional<Product> findByIdAndDeletedFalse(UUID id);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT p FROM Product p WHERE p.id = :id AND p.deleted = false")
+    Optional<Product> lockForPolicyReset(@Param("id") UUID id);
+
+    // Current locking read, rather than a repeatable-read ORM snapshot. Acquire
+    // category row locks until reset commits; include soft-deleted associations
+    // to serialize deletion; only live rows contribute to the revision.
+    @Query(value = """
+            SELECT c.id AS id, c.version AS version, c.return_policy AS policy,
+                   CASE WHEN c.is_deleted THEN 1 ELSE 0 END AS deleted
+            FROM product_categories pc JOIN categories c ON c.id = pc.category_id
+            WHERE pc.product_id = :id ORDER BY c.id FOR UPDATE
+            """, nativeQuery = true)
+    List<PolicyDependencyRow> lockPolicyDependencies(@Param("id") String id);
+
+    interface PolicyDependencyRow {
+        String getId();
+        Long getVersion();
+        String getPolicy();
+        Integer getDeleted();
+    }
 
     boolean existsByIdAndDeletedFalse(UUID id);
 

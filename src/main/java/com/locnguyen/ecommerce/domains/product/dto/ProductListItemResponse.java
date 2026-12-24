@@ -1,6 +1,7 @@
 package com.locnguyen.ecommerce.domains.product.dto;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.locnguyen.ecommerce.domains.returns.enums.ReturnPolicy;
 import com.locnguyen.ecommerce.domains.product.enums.ProductStatus;
 import com.locnguyen.ecommerce.domains.productbadge.dto.ProductBadgeModels.Display;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -27,6 +28,14 @@ import java.util.UUID;
 @Schema(description = "Product list item (no variant details)")
 public class ProductListItemResponse implements Serializable {
     private static final long serialVersionUID = 1L;
+
+    // Admin-only additive fields. Public mappings deliberately leave them null.
+    private final String writeVersion;
+    private final String dependencyRevision;
+    private final ReturnPolicy rawReturnPolicy;
+    private final ReturnPolicy effectiveReturnPolicy;
+    private final String returnPolicySource;
+    private final List<UUID> returnPolicyCategoryIds;
 
     private final UUID id;
     private final String name;

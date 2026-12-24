@@ -59,6 +59,9 @@ class AdminQuickEditIntegrationTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired ObjectMapper json;
     @Autowired PasswordEncoder encoder;
+    @Autowired org.springframework.transaction.PlatformTransactionManager transactionManager;
+    @Autowired com.locnguyen.ecommerce.domains.product.repository.ProductRepository productRepository;
+    @Autowired com.locnguyen.ecommerce.domains.product.service.ProductService productService;
     private final HttpClient http = HttpClient.newHttpClient();
     private String firstAdmin;
     private String secondAdmin;
@@ -132,6 +135,124 @@ class AdminQuickEditIntegrationTest {
         assertThat(jdbc.queryForObject(
                 "SELECT COUNT(*) FROM audit_logs WHERE entity_id=? AND action=?",
                 Long.class, row.id, resource.action)).isEqualTo(1L);
+    }
+
+    @Test
+    void productQuickEditUsesAdminVersionAndRejectsStaleReplay() throws Exception {
+        String slug = "f10-" + UUID.randomUUID();
+        var created = expect(201, send("POST", ROOT + "products", firstAdmin,
+                Map.of("name", slug, "slug", slug, "returnPolicy", "STANDARD"))).path("data");
+        String path = ROOT + "products/" + created.path("id").asText();
+        String version = created.path("writeVersion").asText();
+        assertThat(version).matches("[0-9]+");
+        assertThat(created.path("rawReturnPolicy").asText()).isEqualTo("STANDARD");
+        assertThat(created.path("effectiveReturnPolicy").asText()).isEqualTo("STANDARD");
+        var listed = expect(200, send("GET", ROOT + "products?keyword=" + slug, firstAdmin, null))
+                .at("/data/items/0");
+        assertThat(listed.path("writeVersion").asText()).isEqualTo(version);
+        expect(403, send("PATCH", path + "/quick-edit", staff, Map.of("writeVersion", version, "featured", true)));
+        expect(422, send("PATCH", path + "/quick-edit", firstAdmin, Map.of("featured", true)));
+        var unsupported = send("PATCH", path + "/quick-edit", firstAdmin,
+                Map.of("writeVersion", version, "status", "PUBLISHED"));
+        assertThat(unsupported.statusCode()).isBetween(400, 499);
+        expect(200, send("PATCH", path, secondAdmin, Map.of("description", "legacy form")));
+        expectConflict(send("PATCH", path + "/quick-edit", firstAdmin, Map.of("writeVersion", version, "featured", true)));
+        String fresh = expect(200, send("GET", path, firstAdmin, null)).at("/data/writeVersion").asText();
+        var accepted = expect(200, send("PATCH", path + "/quick-edit", firstAdmin,
+                Map.of("writeVersion", fresh, "name", "Tên F10 " + slug, "featured", true))).path("data");
+        assertThat(accepted.path("featured").asBoolean()).isTrue();
+        assertThat(accepted.path("writeVersion").asText()).isNotEqualTo(fresh);
+        expectConflict(send("PATCH", path + "/quick-edit", firstAdmin, Map.of("writeVersion", fresh, "featured", true)));
+        assertThat(jdbc.queryForObject("SELECT search_text FROM products WHERE id=?", String.class, created.path("id").asText())).contains("ten f10");
+        assertThat(expect(200, send("GET", path, secondAdmin, null)).path("data").path("description").asText()).isEqualTo("legacy form");
+    }
+
+    @Test
+    void productQuickEditTwoConcurrentTransactionsAndAudit() throws Exception {
+        String slug = "f10-race-" + UUID.randomUUID();
+        var product = expect(201, send("POST", ROOT + "products", firstAdmin,
+                Map.of("name", slug, "slug", slug))).path("data");
+        String id = product.path("id").asText();
+        String endpoint = ROOT + "products/" + id + "/quick-edit";
+        String version = product.path("writeVersion").asText();
+        jdbc.execute("CREATE TRIGGER delay_f10_product BEFORE UPDATE ON products FOR EACH ROW DO SLEEP(0.4)");
+        try {
+            var a = http.sendAsync(request("PATCH", endpoint, firstAdmin, Map.of("writeVersion", version, "name", "First F10")), HttpResponse.BodyHandlers.ofString());
+            var b = http.sendAsync(request("PATCH", endpoint, secondAdmin, Map.of("writeVersion", version, "name", "Second F10")), HttpResponse.BodyHandlers.ofString());
+            CompletableFuture.allOf(a, b).get(25, TimeUnit.SECONDS);
+            assertThat(new int[]{a.join().statusCode(), b.join().statusCode()}).containsExactlyInAnyOrder(200, 409);
+            var winner = expect(200, a.join().statusCode() == 200 ? a.join() : b.join()).path("data");
+            expectConflict(a.join().statusCode() == 409 ? a.join() : b.join());
+            assertThat(jdbc.queryForObject("SELECT name FROM products WHERE id=?", String.class, id)).isEqualTo(winner.path("name").asText());
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM audit_logs WHERE entity_id=? AND action='PRODUCT_UPDATED'", Long.class, id)).isEqualTo(1L);
+        } finally {
+            jdbc.execute("DROP TRIGGER delay_f10_product");
+        }
+    }
+
+    @Test
+    void overlappingLegacyTransactionCannotClobberCommittedQuickEdit() throws Exception {
+        String slug = "f10-legacy-" + UUID.randomUUID();
+        var product = expect(201, send("POST", ROOT + "products", firstAdmin,
+                Map.of("name", slug, "slug", slug))).path("data");
+        UUID id = UUID.fromString(product.path("id").asText());
+        String path = ROOT + "products/" + id;
+        String version = product.path("writeVersion").asText();
+        var tx = new org.springframework.transaction.support.TransactionTemplate(transactionManager);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> tx.executeWithoutResult(status -> {
+            // Load the legacy full-form entity in transaction A. B commits via real HTTP
+            // in a separate server transaction before A attempts its different-field update.
+            productRepository.findByIdAndDeletedFalse(id).orElseThrow();
+            try {
+                expect(200, send("PATCH", path + "/quick-edit", secondAdmin,
+                        Map.of("writeVersion", version, "name", "Fresh F10 name")));
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+            var legacy = new com.locnguyen.ecommerce.domains.product.dto.UpdateProductRequest();
+            legacy.setDescription("legacy stale transaction");
+            productService.updateProduct(id, legacy);
+        })).isInstanceOf(org.springframework.orm.ObjectOptimisticLockingFailureException.class);
+        var current = expect(200, send("GET", path, firstAdmin, null)).path("data");
+        assertThat(current.path("name").asText()).isEqualTo("Fresh F10 name");
+        assertThat(jdbc.queryForObject("SELECT search_text FROM products WHERE id=?", String.class, id.toString())).contains("fresh f10 name");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM audit_logs WHERE entity_id=? AND action='PRODUCT_UPDATED'",
+                Long.class, id.toString())).isEqualTo(1L);
+    }
+
+    @Test
+    void productResetResolvesSortedTiesAndRejectsChangedCategoryRevision() throws Exception {
+        String slug = "f10-policy-" + UUID.randomUUID();
+        var first = expect(201, send("POST", ROOT + "categories", firstAdmin,
+                Map.of("name", slug + "-a", "slug", slug + "-a", "returnPolicy", "SEALED_ONLY"))).path("data");
+        var second = expect(201, send("POST", ROOT + "categories", firstAdmin,
+                Map.of("name", slug + "-b", "slug", slug + "-b", "returnPolicy", "SEALED_ONLY"))).path("data");
+        String a = first.path("id").asText(), b = second.path("id").asText();
+        expect(200, send("PATCH", ROOT + "categories/" + b, firstAdmin, Map.of("status", "INACTIVE")));
+        var product = expect(201, send("POST", ROOT + "products", firstAdmin,
+                Map.of("name", slug, "slug", slug, "returnPolicy", "SEALED_ONLY", "categoryIds", java.util.List.of(b, a)))).path("data");
+        String path = ROOT + "products/" + product.path("id").asText();
+        var preview = expect(200, send("GET", path + "/return-policy/reset-preview", firstAdmin, null)).path("data");
+        assertThat(preview.path("returnPolicySource").asText()).isEqualTo("BOTH");
+        assertThat(preview.path("resetReturnPolicySource").asText()).isEqualTo("CATEGORY");
+        assertThat(preview.path("resetReturnPolicyCategoryIds").size()).isEqualTo(2);
+        assertThat(preview.path("resetReturnPolicyCategoryIds")).isEqualTo(preview.path("returnPolicyCategoryIds"));
+        expect(200, send("PATCH", ROOT + "categories/" + a, secondAdmin, Map.of("description", "new revision")));
+        var stale = Map.<String,Object>of("writeVersion", preview.path("writeVersion").asText(),
+                "dependencyRevision", preview.path("dependencyRevision").asText());
+        expectConflict(send("POST", path + "/return-policy/reset", firstAdmin, stale));
+        var current = expect(200, send("GET", path + "/return-policy/reset-preview", firstAdmin, null)).path("data");
+        var request = Map.<String,Object>of("writeVersion", current.path("writeVersion").asText(),
+                "dependencyRevision", current.path("dependencyRevision").asText());
+        expect(403, send("POST", path + "/return-policy/reset", staff, request));
+        var reset = expect(200, send("POST", path + "/return-policy/reset", firstAdmin, request)).path("data");
+        assertThat(reset.path("rawReturnPolicy").isMissingNode() || reset.path("rawReturnPolicy").isNull()).isTrue();
+        assertThat(reset.path("effectiveReturnPolicy").asText()).isEqualTo("SEALED_ONLY");
+        assertThat(reset.path("returnPolicySource").asText()).isEqualTo("CATEGORY");
+        expectConflict(send("POST", path + "/return-policy/reset", firstAdmin, request));
+        expect(200, send("PATCH", path, firstAdmin, Map.of("returnPolicy", "STANDARD")));
+        var nullPatch = new HashMap<String,Object>(); nullPatch.put("returnPolicy", null);
+        assertThat(expect(200, send("PATCH", path, firstAdmin, nullPatch)).at("/data/rawReturnPolicy").asText()).isEqualTo("STANDARD");
     }
 
     @Test
