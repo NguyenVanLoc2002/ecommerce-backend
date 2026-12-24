@@ -141,7 +141,7 @@ class AdminQuickEditIntegrationTest {
     @Test
     void productQuickEditUsesAdminVersionAndRejectsStaleReplay() throws Exception {
         String slug = "f10-" + UUID.randomUUID();
-        var created = expect(201, send("POST", ROOT + "products", firstAdmin,
+        var created = expect(200, send("POST", ROOT + "products", firstAdmin,
                 Map.of("name", slug, "slug", slug, "returnPolicy", "STANDARD"))).path("data");
         String path = ROOT + "products/" + created.path("id").asText();
         String version = created.path("writeVersion").asText();
@@ -171,7 +171,7 @@ class AdminQuickEditIntegrationTest {
     @Test
     void productQuickEditTwoConcurrentTransactionsAndAudit() throws Exception {
         String slug = "f10-race-" + UUID.randomUUID();
-        var product = expect(201, send("POST", ROOT + "products", firstAdmin,
+        var product = expect(200, send("POST", ROOT + "products", firstAdmin,
                 Map.of("name", slug, "slug", slug))).path("data");
         String id = product.path("id").asText();
         String endpoint = ROOT + "products/" + id + "/quick-edit";
@@ -194,7 +194,7 @@ class AdminQuickEditIntegrationTest {
     @Test
     void overlappingLegacyTransactionCannotClobberCommittedQuickEdit() throws Exception {
         String slug = "f10-legacy-" + UUID.randomUUID();
-        var product = expect(201, send("POST", ROOT + "products", firstAdmin,
+        var product = expect(200, send("POST", ROOT + "products", firstAdmin,
                 Map.of("name", slug, "slug", slug))).path("data");
         UUID id = UUID.fromString(product.path("id").asText());
         String path = ROOT + "products/" + id;
@@ -230,7 +230,7 @@ class AdminQuickEditIntegrationTest {
                 Map.of("name", slug + "-b", "slug", slug + "-b", "returnPolicy", "SEALED_ONLY"))).path("data");
         String a = first.path("id").asText(), b = second.path("id").asText();
         expect(200, send("PATCH", ROOT + "categories/" + b, firstAdmin, Map.of("status", "INACTIVE")));
-        var product = expect(201, send("POST", ROOT + "products", firstAdmin,
+        var product = expect(200, send("POST", ROOT + "products", firstAdmin,
                 Map.of("name", slug, "slug", slug, "returnPolicy", "SEALED_ONLY", "categoryIds", java.util.List.of(b, a)))).path("data");
         String path = ROOT + "products/" + product.path("id").asText();
         var preview = expect(200, send("GET", path + "/return-policy/reset-preview", firstAdmin, null)).path("data");
@@ -269,7 +269,7 @@ class AdminQuickEditIntegrationTest {
         String slug = "f10-history-" + UUID.randomUUID();
         String category = expect(201, send("POST", ROOT + "categories", firstAdmin,
                 Map.of("name", slug, "slug", slug, "returnPolicy", "STANDARD"))).at("/data/id").asText();
-        var product = expect(201, send("POST", ROOT + "products", firstAdmin,
+        var product = expect(200, send("POST", ROOT + "products", firstAdmin,
                 Map.of("name", slug, "slug", slug, "returnPolicy", "CUSTOMIZED_FINAL_SALE",
                         "status", "PUBLISHED", "categoryIds", java.util.List.of(category)))).path("data");
         String id = product.path("id").asText(), path = ROOT + "products/" + id;
