@@ -152,6 +152,14 @@ public class ShippingPolicyRepository {
                 .update();
     }
 
+    public Optional<MutationReceipt> findReceipt(long version) {
+        return jdbc.sql("SELECT version, revision, status FROM shipping_policy_versions WHERE version = :version")
+                .param("version", version)
+                .query((row, index) -> new MutationReceipt(row.getLong("version"), row.getInt("revision"),
+                        Status.valueOf(row.getString("status"))))
+                .optional();
+    }
+
     public Optional<Policy> find(long version) {
         return jdbc.sql("SELECT * FROM shipping_policy_versions WHERE version = :version")
                 .param("version", version)

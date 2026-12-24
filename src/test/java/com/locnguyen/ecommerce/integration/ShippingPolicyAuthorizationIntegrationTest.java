@@ -179,6 +179,92 @@ class ShippingPolicyAuthorizationIntegrationTest {
         assertThat(expect(200, send("GET", "/api/v1/policies/shipping", null, null)).path("data").path("version").asLong()).isEqualTo(version);
     }
 
+    @Test
+    void readDeniedWritersReceiveOnlyReceiptAcrossCreateEditPublishArchive() throws Exception {
+        String root = fixture(UUID.randomUUID(), "SUPER_ADMIN");
+        String reader = fixture(UUID.randomUUID(), "ADMIN");
+        String secret = "F11 private draft " + UUID.randomUUID();
+        var privateDraft = Map.<String,Object>of("title", secret, "content", secret + " content",
+                "effectiveFrom", Instant.now().minusSeconds(60).toString());
+        // Both already-open ADMIN sessions had successful read preflight, then lose read only.
+        assertThat(expect(200, send("GET", POLICY + "/capabilities", editor, null)).at("/data/canRead").asBoolean()).isTrue();
+        assertThat(expect(200, send("GET", POLICY + "/capabilities", publisher, null)).at("/data/canRead").asBoolean()).isTrue();
+        // Both retain write and both allowlists.
+        denyRead(root, EDITOR, "DENY");
+        denyRead(root, PUBLISHER, "DENY");
+        try {
+            for (String writer : java.util.List.of(editor, publisher)) {
+                var grants = expect(200, send("GET", "/api/v1/admin/permissions/me", writer, null)).path("data").path("permissions");
+                assertThat(findPermission(grants, "shipping.policy.write").path("allowed").asBoolean()).isTrue();
+                assertThat(findPermission(grants, CODE).path("allowed").asBoolean()).isFalse();
+                noLeak(403, send("GET", POLICY, writer, null), secret);
+                noLeak(403, send("GET", POLICY + "/capabilities", writer, null), secret);
+            }
+            var created = receipt(send("POST", POLICY, editor, privateDraft), 1, "DRAFT", secret);
+            long version = created.path("version").asLong();
+            String path = POLICY + "/" + version;
+            for (String writer : java.util.List.of(editor, publisher)) {
+                noLeak(403, send("GET", path, writer, null), secret);
+                noLeak(403, send("GET", path + "/history", writer, null), secret);
+            }
+            var readback = expect(200, send("GET", path, reader, null)).path("data");
+            assertThat(readback.path("title").asText()).isEqualTo(secret);
+            assertThat(readback.path("content").asText()).isEqualTo(secret + " content");
+            assertThat(receipt(send("PUT", path, editor, Map.of("revision", 1, "draft", privateDraft)),
+                    2, "DRAFT", secret).path("version").asLong()).isEqualTo(version);
+            noLeak(409, send("PUT", path, editor, Map.of("revision", 1, "draft", privateDraft)), secret);
+            noLeak(409, send("POST", path + "/publish", editor, Map.of("revision", 1)), secret);
+            noLeak(403, send("POST", path + "/publish", editor, Map.of("revision", 2)), secret);
+            assertThat(historyCount(version)).isEqualTo(2L);
+            assertThat(receipt(send("POST", path + "/publish", publisher, Map.of("revision", 2)),
+                    3, "PUBLISHED", secret).path("version").asLong()).isEqualTo(version);
+            assertThat(receipt(send("POST", path + "/archive", publisher, Map.of("revision", 3)),
+                    4, "ARCHIVED", secret).path("version").asLong()).isEqualTo(version);
+            noLeak(409, send("POST", path + "/archive", publisher, Map.of("revision", 3)), secret);
+            assertThat(historyCount(version)).isEqualTo(4L);
+            assertThat(expect(200, send("GET", path, reader, null)).at("/data/content").asText()).isEqualTo(secret + " content");
+            assertThat(expect(200, send("GET", path + "/history", reader, null)).at("/data/items").size()).isEqualTo(4);
+        } finally {
+            denyRead(root, EDITOR, "INHERIT");
+            denyRead(root, PUBLISHER, "INHERIT");
+        }
+        // Same existing session sees full mutation response once read is restored.
+        assertThat(create(editor).path("title").asText()).isEqualTo("F11 fixture");
+    }
+
+    private static JsonNode findPermission(JsonNode permissions, String code) {
+        for (JsonNode permission : permissions) {
+            if (permission.path("code").asText().equals(code)) return permission;
+        }
+        throw new AssertionError("Missing permission " + code);
+    }
+
+    private void denyRead(String root, UUID actor, String mode) throws Exception {
+        String path = USERS + actor + "/permissions";
+        String version = expect(200, send("GET", path, root, null)).at("/data/version").asText();
+        expect(200, send("PUT", path + "/" + CODE + "/override", root, override("GLOBAL", "", mode, version)));
+    }
+
+    private JsonNode receipt(HttpResponse<String> response, int revision, String status, String secret) throws Exception {
+        JsonNode result = noLeak(200, response, secret).path("data");
+        var fields = new java.util.HashSet<String>();
+        result.fieldNames().forEachRemaining(fields::add);
+        assertThat(fields).containsExactlyInAnyOrder("version", "revision", "status");
+        assertThat(result.path("revision").asInt()).isEqualTo(revision);
+        assertThat(result.path("status").asText()).isEqualTo(status);
+        assertThat(result.path("version").asLong()).isPositive();
+        return result;
+    }
+
+    private JsonNode noLeak(int status, HttpResponse<String> response, String secret) throws Exception {
+        var result = expect(status, response);
+        assertThat(response.body()).doesNotContain(secret);
+        if (status >= 400) {
+            assertThat(result.path("data").isMissingNode() || result.path("data").isNull()).isTrue();
+        }
+        return result;
+    }
+
     private long historyCount(long version) {
         return jdbc.queryForObject("SELECT COUNT(*) FROM shipping_policy_history WHERE version=?", Long.class, version);
     }

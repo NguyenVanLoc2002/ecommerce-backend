@@ -31,7 +31,11 @@ class ShippingPolicyIntegrationTest {
     private static final String DORMANT = UUID.randomUUID().toString();
     private static final String DENIED = UUID.randomUUID().toString();
     private static final String ELIGIBLE = UUID.randomUUID().toString();
+    private static final String WAREHOUSE = UUID.randomUUID().toString();
     private static long oldPolicyRevision;
+    private static java.util.List<java.util.Map<String, Object>> oldCatalog;
+    private static java.util.List<java.util.Map<String, Object>> oldRoleGrants;
+    private static java.util.List<java.util.Map<String, Object>> oldOverrides;
     private static TransactionTemplate transaction;
     private final UUID editor = UUID.randomUUID();
     private final UUID publisher = UUID.randomUUID();
@@ -58,8 +62,19 @@ class ShippingPolicyIntegrationTest {
         }
         jdbc.update("""
                 INSERT INTO staff_role_permissions(role_id,permission_code)
-                SELECT id,'shipping.policy.read' FROM roles WHERE name='STAFF'
+                SELECT id,'shipping.policy.read' FROM roles WHERE name IN ('STAFF','CUSTOMER')
                 """);
+        // Use an otherwise eligible ADMIN to prove invalid scopes (not just the role ceiling)
+        // are quarantined. Preserve the eligible global grant and unrelated rows.
+        jdbc.update("""
+                INSERT INTO staff_permission_overrides(user_id,permission_code,scope_type,scope_key,effect)
+                VALUES (?,'shipping.policy.read','WAREHOUSE',?,'ALLOW'),
+                       (?,'shipping.policy.read','GLOBAL','malformed','ALLOW'),
+                       (?,'voucher.read','GLOBAL','','ALLOW')
+                """, ELIGIBLE, WAREHOUSE, ELIGIBLE, DORMANT);
+        oldCatalog = jdbc.queryForList("SELECT * FROM staff_permissions WHERE code <> 'shipping.policy.read' ORDER BY code");
+        oldRoleGrants = jdbc.queryForList("SELECT * FROM staff_role_permissions WHERE permission_code <> 'shipping.policy.read' ORDER BY role_id, permission_code");
+        oldOverrides = jdbc.queryForList("SELECT * FROM staff_permission_overrides WHERE permission_code <> 'shipping.policy.read' ORDER BY user_id, permission_code, scope_type, scope_key");
         Flyway.configure().dataSource(source).load().migrate();
         transaction = new TransactionTemplate(new DataSourceTransactionManager(source));
     }
@@ -71,6 +86,7 @@ class ShippingPolicyIntegrationTest {
         when(access.requireEdit()).thenReturn(editor);
         when(access.requirePublish()).thenReturn(publisher);
         when(access.requireRead()).thenReturn(editor);
+        when(access.canRead()).thenReturn(true);
         when(access.publicationEnabled()).thenReturn(true);
         service = new ShippingPolicyService(new ShippingPolicyRepository(JdbcClient.create(jdbc)), access);
     }
@@ -81,9 +97,35 @@ class ShippingPolicyIntegrationTest {
         assertThat(jdbc.queryForObject("SELECT staff_delegable FROM staff_permissions WHERE code='shipping.policy.read'", Boolean.class)).isFalse();
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM staff_permission_overrides WHERE user_id=? AND permission_code='shipping.policy.read'", Long.class, DORMANT)).isZero();
         assertThat(jdbc.queryForObject("SELECT effect FROM staff_permission_overrides WHERE user_id=? AND permission_code='shipping.policy.read'", String.class, DENIED)).isEqualTo("DENY");
-        assertThat(jdbc.queryForObject("SELECT effect FROM staff_permission_overrides WHERE user_id=? AND permission_code='shipping.policy.read'", String.class, ELIGIBLE)).isEqualTo("ALLOW");
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM staff_role_permissions g JOIN roles r ON r.id=g.role_id WHERE r.name='STAFF' AND g.permission_code='shipping.policy.read'", Long.class)).isZero();
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM audit_logs WHERE actor='system' AND details LIKE '%V80%'", Long.class)).isEqualTo(2L);
+        assertThat(jdbc.queryForList("""
+                SELECT scope_type,scope_key,effect FROM staff_permission_overrides
+                WHERE user_id=? AND permission_code='shipping.policy.read'
+                """, ELIGIBLE)).hasSize(1);
+        assertThat(jdbc.queryForObject("""
+                SELECT effect FROM staff_permission_overrides WHERE user_id=? AND permission_code='shipping.policy.read'
+                  AND scope_type='GLOBAL' AND scope_key=''
+                """, String.class, ELIGIBLE)).isEqualTo("ALLOW");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM staff_role_permissions g JOIN roles r ON r.id=g.role_id WHERE r.name IN ('STAFF','CUSTOMER') AND g.permission_code='shipping.policy.read'", Long.class)).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM audit_logs WHERE actor='system' AND details LIKE '%V80%'", Long.class)).isEqualTo(5L);
+        var discardedScopes = jdbc.queryForList("""
+                SELECT CONCAT(JSON_UNQUOTE(JSON_EXTRACT(details,'$.scopeType')), ':',
+                              JSON_UNQUOTE(JSON_EXTRACT(details,'$.scopeKey')))
+                FROM audit_logs WHERE actor='system' AND action='STAFF_PERMISSION_OVERRIDE_CHANGED'
+                  AND entity_type='USER' AND entity_id=?
+                  AND JSON_UNQUOTE(JSON_EXTRACT(details,'$.migration'))='V80'
+                  AND JSON_UNQUOTE(JSON_EXTRACT(details,'$.code'))='shipping.policy.read'
+                  AND JSON_UNQUOTE(JSON_EXTRACT(details,'$.before'))='ALLOW'
+                """, String.class, ELIGIBLE);
+        assertThat(discardedScopes).containsExactlyInAnyOrder("WAREHOUSE:" + WAREHOUSE, "GLOBAL:malformed");
+        var discardedRoles = jdbc.queryForList("""
+                SELECT entity_id FROM audit_logs WHERE actor='system' AND action='STAFF_ROLE_PERMISSION_CHANGED'
+                  AND entity_type='ROLE' AND JSON_UNQUOTE(JSON_EXTRACT(details,'$.migration'))='V80'
+                  AND JSON_UNQUOTE(JSON_EXTRACT(details,'$.code'))='shipping.policy.read'
+                """, String.class);
+        assertThat(discardedRoles).containsExactlyInAnyOrder("STAFF", "CUSTOMER");
+        assertThat(jdbc.queryForList("SELECT * FROM staff_permissions WHERE code <> 'shipping.policy.read' ORDER BY code")).isEqualTo(oldCatalog);
+        assertThat(jdbc.queryForList("SELECT * FROM staff_role_permissions WHERE permission_code <> 'shipping.policy.read' ORDER BY role_id, permission_code")).isEqualTo(oldRoleGrants);
+        assertThat(jdbc.queryForList("SELECT * FROM staff_permission_overrides WHERE permission_code <> 'shipping.policy.read' ORDER BY user_id, permission_code, scope_type, scope_key")).isEqualTo(oldOverrides);
         assertThat(jdbc.queryForObject("SELECT revision FROM staff_permission_policy WHERE id=1", Long.class)).isEqualTo(oldPolicyRevision + 1);
     }
 
@@ -91,28 +133,28 @@ class ShippingPolicyIntegrationTest {
     void publishesOnlyEffectiveVersionAndKeepsImmutableRevisionHistory() {
         Instant now = Instant.now().truncatedTo(ChronoUnit.SECONDS);
         Draft first = new Draft("Chính sách giao hàng", "Giao hàng theo vùng phục vụ.", now.minusSeconds(60));
-        Policy draft = transaction.execute(tx -> service.create(first));
+        MutationResult draft = transaction.execute(tx -> service.create(first));
         assertThatThrownBy(service::published).isInstanceOf(AppException.class);
-        Policy edited = transaction.execute(tx -> service.edit(draft.version(), new Edit(draft.revision(),
+        MutationResult edited = transaction.execute(tx -> service.edit(draft.version(), new Edit(draft.revision(),
                 new Draft(first.title(), "Nội dung đã duyệt.", first.effectiveFrom()))));
         assertThatThrownBy(() -> transaction.execute(tx -> service.edit(draft.version(),
                 new Edit(draft.revision(), first)))).isInstanceOf(AppException.class).hasMessageContaining("revision");
-        Policy published = transaction.execute(tx -> service.publish(edited.version(), edited.revision()));
+        MutationResult published = transaction.execute(tx -> service.publish(edited.version(), edited.revision()));
         assertThat(service.published().content()).isEqualTo("Nội dung đã duyệt.");
-        assertThat(published.publishedBy()).isEqualTo(publisher);
+        assertThat(((Policy) published).publishedBy()).isEqualTo(publisher);
         assertThat(service.history(draft.version(), 0).items())
                 .extracting(Change::actor).containsExactly(publisher, editor, editor);
         assertThatThrownBy(() -> transaction.execute(tx -> service.edit(published.version(),
                 new Edit(published.revision(), first)))).isInstanceOf(AppException.class);
 
-        Policy upcoming = transaction.execute(tx -> service.create(new Draft("Scheduled", "Future", now.plusSeconds(3600))));
-        Policy scheduled = transaction.execute(tx -> service.publish(upcoming.version(), upcoming.revision()));
+        MutationResult upcoming = transaction.execute(tx -> service.create(new Draft("Scheduled", "Future", now.plusSeconds(3600))));
+        MutationResult scheduled = transaction.execute(tx -> service.publish(upcoming.version(), upcoming.revision()));
         assertThat(service.published().version()).isEqualTo(published.version());
         transaction.execute(tx -> service.archive(scheduled.version(), scheduled.revision()));
         assertThat(service.published().version()).isEqualTo(published.version());
 
-        Policy next = transaction.execute(tx -> service.create(new Draft("Replacement", "Current", now)));
-        Policy replacement = transaction.execute(tx -> service.publish(next.version(), next.revision()));
+        MutationResult next = transaction.execute(tx -> service.create(new Draft("Replacement", "Current", now)));
+        MutationResult replacement = transaction.execute(tx -> service.publish(next.version(), next.revision()));
         assertThat(service.published().version()).isEqualTo(next.version());
         transaction.execute(tx -> service.archive(replacement.version(), replacement.revision()));
         assertThatThrownBy(service::published).isInstanceOf(AppException.class);

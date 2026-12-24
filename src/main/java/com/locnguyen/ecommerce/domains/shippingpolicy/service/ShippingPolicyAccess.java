@@ -66,14 +66,21 @@ public class ShippingPolicyAccess {
                 .isPresent();
     }
 
+    boolean canRead() {
+        return readableAccount().isPresent();
+    }
+
     private Account readAccount() {
+        return readableAccount().orElseThrow(() -> new AppException(ErrorCode.FORBIDDEN));
+    }
+
+    private java.util.Optional<Account> readableAccount() {
         if (!SecurityUtils.hasAuthority("staff-session") || !SecurityUtils.hasPermission("shipping.policy.read")) {
-            throw new AppException(ErrorCode.FORBIDDEN);
+            return java.util.Optional.empty();
         }
         return SecurityUtils.getCurrentUsername().flatMap(permissions::activeAccount)
                 .filter(account -> account.roles().stream().anyMatch(role -> role != RoleName.CUSTOMER))
-                .filter(account -> permissions.hasCurrentGlobalPermission(account.id(), "shipping.policy.read"))
-                .orElseThrow(() -> new AppException(ErrorCode.FORBIDDEN));
+                .filter(account -> permissions.hasCurrentGlobalPermission(account.id(), "shipping.policy.read"));
     }
 
     private boolean canWrite(Account account) {

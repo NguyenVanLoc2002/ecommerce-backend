@@ -145,6 +145,8 @@ class MockPaymentCommerceLifecycleIntegrationTest {
     private static final String TEST_JWT_SECRET = UUID.randomUUID().toString() + UUID.randomUUID();
     private static final int ORDER_QUANTITY = 2;
     private static final int INITIAL_ON_HAND = 10;
+    private static final UUID F11_EDITOR = UUID.randomUUID();
+    private static final UUID F11_PUBLISHER = UUID.randomUUID();
 
     @Container
     static final MariaDBContainer<?> MARIADB = new MariaDBContainer<>("mariadb:11.4")
@@ -167,6 +169,10 @@ class MockPaymentCommerceLifecycleIntegrationTest {
         registry.add("spring.data.redis.host", REDIS::getHost);
         registry.add("spring.data.redis.port", () -> REDIS.getMappedPort(6379));
         registry.add("app.carrier.mock.enabled", () -> true);
+        // Isolated historical snapshot test only; editorial policy is not a checkout pricing rule.
+        registry.add("app.shipping.policy.publication-enabled", () -> true);
+        registry.add("app.shipping.policy.editors", F11_EDITOR::toString);
+        registry.add("app.shipping.policy.publishers", F11_PUBLISHER::toString);
         registry.add("app.tax.storefront-vat-inclusive", () -> true);
         registry.add("app.membership.effective-at", () -> "2020-01-01T00:00:00");
         registry.add("app.jwt.secret", () -> TEST_JWT_SECRET);
@@ -416,6 +422,107 @@ class MockPaymentCommerceLifecycleIntegrationTest {
         request.setConfirmationToken(orderService.previewOrder(other.customer(), request).getConfirmationToken());
         var otherOrder = orderService.createOrder(other.customer(), request, key);
         assertThat(otherOrder.getId()).isNotEqualTo(replay.getId());
+    }
+
+    @Test
+    void historicalCheckoutSnapshotSurvivesEditorialPolicyPublicationAndArchive() throws Exception {
+        String editor = f11PolicyActor(F11_EDITOR), publisher = f11PolicyActor(F11_PUBLISHER);
+        String policyPath = "/api/v1/admin/policies/shipping";
+        long a = -1, b = -1;
+        var previous = freeShippingPolicy.get();
+        try {
+            a = f11Publish(policyPath, "F11 editorial policy A", editor, publisher);
+            mockMvc.perform(get("/api/v1/policies/shipping"))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.version").value(a));
+            var fixture = createFixture();
+            addProductToCart(fixture);
+            configureStorefrontVat();
+            var carrier = new Carrier();
+            carrier.setCode("F11-MOCK-" + UUID.randomUUID());
+            carrier.setName("F11 isolated carrier");
+            carrier.setProviderType(CarrierProviderType.MOCK);
+            carrier = carrierRepository.saveAndFlush(carrier);
+            var savedRule = freeShippingPolicy.update(new Change(true, new BigDecimal("200000"), previous.revision()));
+            String owner = "Bearer " + tokenProvider.generateAccessToken(fixture.customer().getUser().getEmail(), List.of("CUSTOMER"));
+            var payload = new java.util.HashMap<String,Object>();
+            payload.put("shippingAddressId", fixture.addressId().toString());
+            payload.put("carrierId", carrier.getId().toString());
+            payload.put("paymentMethod", "COD");
+            var preview = mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/v1/orders/preview")
+                    .header("Authorization", owner).contentType("application/json").content(objectMapper.writeValueAsString(payload)))
+                    .andExpect(status().isOk()).andReturn();
+            String confirmation = objectMapper.readTree(preview.getResponse().getContentAsString()).at("/data/confirmationToken").asText();
+            assertThat(confirmation).isNotBlank();
+            payload.put("confirmationToken", confirmation);
+            var checkout = mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/v1/orders")
+                    .header("Authorization", owner).header("Idempotency-Key", UUID.randomUUID().toString())
+                    .contentType("application/json").content(objectMapper.writeValueAsString(payload)))
+                    .andExpect(status().isCreated()).andReturn();
+            UUID orderId = UUID.fromString(objectMapper.readTree(checkout.getResponse().getContentAsString()).at("/data/id").asText());
+            var before = f11OrderSnapshot(orderId, fixture);
+            assertThat(before.getFreeShippingSnapshot()).isNotNull();
+            assertThat(before.getFreeShippingSnapshot().policyRevision()).isEqualTo(savedRule.revision());
+            assertThat(before.getShippingFee()).isEqualByComparingTo("0");
+            assertThat(before.getTotalAmount()).isEqualByComparingTo("200000");
+            // Persisted FreeShippingSnapshot is commercial evidence; there is no editorial document version column.
+            b = f11Publish(policyPath, "F11 editorial policy B", editor, publisher);
+            mockMvc.perform(get("/api/v1/policies/shipping"))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.version").value(b));
+            assertF11Snapshot(before, f11OrderSnapshot(orderId, fixture));
+            mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post(policyPath + "/" + b + "/archive")
+                    .header("Authorization", publisher).contentType("application/json").content("{\"revision\":2}"))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value("ARCHIVED"));
+            // Preserve established archive semantics (no fallback once the effective latest version is archived).
+            mockMvc.perform(get("/api/v1/policies/shipping")).andExpect(status().isNotFound());
+            assertF11Snapshot(before, f11OrderSnapshot(orderId, fixture));
+            assertThat(paymentRepository.findByOrderId(orderId).orElseThrow().getAmount()).isEqualByComparingTo("200000");
+        } finally {
+            restoreFreeShipping(previous);
+            for (long version : new long[]{a,b}) {
+                if (version >= 0) {
+                    jdbc.sql("DELETE FROM shipping_policy_history WHERE version=:version").param("version", version).update();
+                    jdbc.sql("DELETE FROM shipping_policy_versions WHERE version=:version").param("version", version).update();
+                }
+            }
+        }
+    }
+
+    private String f11PolicyActor(UUID id) {
+        String email = id + "@f11-history.example.test";
+        jdbc.sql("""
+                INSERT INTO users(id,email,password_hash,first_name,last_name,created_at,updated_at)
+                VALUES(:id,:email,'not-used-by-JWT-fixture','F11','Fixture',NOW(),NOW())
+                """).param("id", id.toString()).param("email", email).update();
+        jdbc.sql("INSERT INTO user_roles(user_id,role_id) SELECT :id,id FROM roles WHERE name='ADMIN'")
+                .param("id", id.toString()).update();
+        return "Bearer " + tokenProvider.generateAccessToken(email, List.of("ADMIN"));
+    }
+
+    private long f11Publish(String path, String title, String editor, String publisher) throws Exception {
+        var result = mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post(path)
+                .header("Authorization", editor).contentType("application/json").content(objectMapper.writeValueAsString(
+                        java.util.Map.of("title", title, "content", "Synthetic editorial document", "effectiveFrom", java.time.Instant.now().minusSeconds(60).toString()))))
+                .andExpect(status().isOk()).andReturn();
+        long version = objectMapper.readTree(result.getResponse().getContentAsString()).at("/data/version").asLong();
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post(path + "/" + version + "/publish")
+                .header("Authorization", publisher).contentType("application/json").content("{\"revision\":1}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value("PUBLISHED"));
+        return version;
+    }
+
+    private OrderResponse f11OrderSnapshot(UUID orderId, CommerceFixture fixture) {
+        entityManager.clear();
+        return orderService.getOrderById(orderId, fixture.customer());
+    }
+
+    private void assertF11Snapshot(OrderResponse before, OrderResponse after) {
+        assertThat(after.getFreeShippingSnapshot()).usingRecursiveComparison()
+                .withComparatorForType(BigDecimal::compareTo, BigDecimal.class)
+                .isEqualTo(before.getFreeShippingSnapshot());
+        assertThat(after.getShippingFee()).isEqualByComparingTo(before.getShippingFee());
+        assertThat(after.getTotalAmount()).isEqualByComparingTo(before.getTotalAmount());
+        assertThat(after.getItems()).usingRecursiveComparison()
+                .withComparatorForType(BigDecimal::compareTo, BigDecimal.class).isEqualTo(before.getItems());
     }
 
     @Test
