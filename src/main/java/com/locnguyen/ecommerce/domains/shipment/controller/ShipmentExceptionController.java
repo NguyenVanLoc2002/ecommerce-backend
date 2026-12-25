@@ -7,6 +7,7 @@ import com.locnguyen.ecommerce.domains.shipment.dto.ShipmentExceptionModels.*;
 import com.locnguyen.ecommerce.common.exception.AppException;
 import com.locnguyen.ecommerce.common.exception.ErrorCode;
 import lombok.RequiredArgsConstructor;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.Locale;
@@ -19,11 +20,13 @@ public class ShipmentExceptionController {
 
     private final ShipmentExceptionService service;
 
+    @PreAuthorize("hasAuthority('staff-session')")
     @GetMapping("/capabilities")
     public ApiResponse<Capabilities> capabilities() {
         return ApiResponse.success(service.capabilities());
     }
 
+    @PreAuthorize("hasAuthority('staff-session')")
     @GetMapping
     public ApiResponse<PagedResponse<Task>> list(@RequestParam(defaultValue = "0") int page,
                                                 @RequestParam(defaultValue = "20") int size,
@@ -35,23 +38,27 @@ public class ShipmentExceptionController {
         return ApiResponse.success(service.list(new Filters(sourceFamily, sourceState, taskState, assigneeId, warehouseId), page, size));
     }
 
+    @PreAuthorize("hasAuthority('staff-session')")
     @GetMapping("/filters/warehouses")
     public ApiResponse<PagedResponse<Warehouse>> warehouseFilters(@RequestParam(defaultValue = "0") int page,
                                                                   @RequestParam(defaultValue = "20") int size) {
         return ApiResponse.success(service.warehouseFilters(page, size));
     }
 
+    @PreAuthorize("hasAuthority('staff-session')")
     @GetMapping("/filters/assignees")
     public ApiResponse<PagedResponse<Candidate>> assigneeFilters(@RequestParam(defaultValue = "0") int page,
                                                                  @RequestParam(defaultValue = "20") int size) {
         return ApiResponse.success(service.assigneeFilters(page, size));
     }
 
+    @PreAuthorize("hasAuthority('staff-session')")
     @GetMapping("/{id}")
     public ApiResponse<Task> detail(@PathVariable UUID id) {
         return ApiResponse.success(service.detail(id));
     }
 
+    @PreAuthorize("hasAuthority('staff-session')")
     @GetMapping("/{id}/history")
     public ApiResponse<PagedResponse<History>> history(@PathVariable UUID id,
                                                        @RequestParam(defaultValue = "0") int page,
@@ -59,6 +66,7 @@ public class ShipmentExceptionController {
         return ApiResponse.success(service.history(id, page, size));
     }
 
+    @PreAuthorize("hasAuthority('staff-session')")
     @GetMapping("/{id}/assignees")
     public ApiResponse<PagedResponse<Candidate>> assignees(@PathVariable UUID id,
                                                            @RequestParam(defaultValue = "0") int page,
@@ -66,6 +74,7 @@ public class ShipmentExceptionController {
         return ApiResponse.success(service.assignees(id, page, size));
     }
 
+    @PreAuthorize("hasAuthority('staff-session')")
     @PostMapping("/{id}/{operation:assign|start|handoff|reopen|close}")
     public ApiResponse<Receipt> mutate(@PathVariable UUID id, @PathVariable String operation, @RequestBody Command command) {
         Action action;
