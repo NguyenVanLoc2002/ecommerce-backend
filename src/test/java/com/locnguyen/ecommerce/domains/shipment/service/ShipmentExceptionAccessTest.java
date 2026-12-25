@@ -1,7 +1,7 @@
 package com.locnguyen.ecommerce.domains.shipment.service;
 
 import com.locnguyen.ecommerce.common.exception.AppException;
-import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import com.locnguyen.ecommerce.domains.shipment.repository.ShipmentExceptionScopeRepository;
 import com.locnguyen.ecommerce.domains.user.enums.RoleName;
 import com.locnguyen.ecommerce.domains.user.permission.PermissionModel.Account;
 import com.locnguyen.ecommerce.domains.user.permission.PermissionModel.Definition;
@@ -40,8 +40,8 @@ class ShipmentExceptionAccessTest {
     private final StaffPermissionRepository repository = mock(StaffPermissionRepository.class);
     private final EffectivePermissions permissions = new EffectivePermissions(repository, mock(RoleRepository.class));
     private final WarehouseAssignments assignments = mock(WarehouseAssignments.class);
-    private final NamedParameterJdbcTemplate jdbc = mock(NamedParameterJdbcTemplate.class);
-    private final ShipmentExceptionAccess access = new ShipmentExceptionAccess(permissions, assignments, jdbc);
+    private final ShipmentExceptionScopeRepository warehouses = mock(ShipmentExceptionScopeRepository.class);
+    private final ShipmentExceptionAccess access = new ShipmentExceptionAccess(permissions, assignments, warehouses);
     private final Definition definition = new Definition(READ, RoleName.ADMIN, false, RoleName.STAFF);
 
     @AfterEach
@@ -76,8 +76,7 @@ class ShipmentExceptionAccessTest {
         when(repository.accountByEmail("staff@example.test")).thenReturn(Optional.of(staff));
         when(repository.policy()).thenReturn(new Policy(1, Map.of(READ, definition), Map.of()));
         when(assignments.warehouseIds(actor, Kind.STAFF_ACCESS)).thenReturn(Set.of(first, second));
-        when(jdbc.queryForList(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.<String, Object>anyMap(),
-                org.mockito.ArgumentMatchers.eq(String.class))).thenReturn(List.of(first.toString(), second.toString()));
+        when(warehouses.activeWarehouseIds(Set.of(first, second))).thenReturn(Set.of(first, second));
         Rule a = new Rule(READ, Scope.warehouse(first), Effect.ALLOW);
         Rule b = new Rule(READ, Scope.warehouse(second), Effect.ALLOW);
         when(repository.overrides(actor)).thenReturn(List.of(a, b));
@@ -89,8 +88,7 @@ class ShipmentExceptionAccessTest {
         assertThat(access.current(READ).covers(true, Set.of(first, second))).isFalse();
         assertThat(access.current(READ).covers(true, Set.of(first))).isTrue();
         when(assignments.warehouseIds(actor, Kind.STAFF_ACCESS)).thenReturn(Set.of(second));
-        when(jdbc.queryForList(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.<String, Object>anyMap(),
-                org.mockito.ArgumentMatchers.eq(String.class))).thenReturn(List.of(second.toString()));
+        when(warehouses.activeWarehouseIds(Set.of(second))).thenReturn(Set.of(second));
         assertThat(access.currentOptional(READ)).isEmpty();
     }
 

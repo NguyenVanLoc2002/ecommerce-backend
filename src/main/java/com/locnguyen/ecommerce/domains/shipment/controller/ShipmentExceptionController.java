@@ -3,7 +3,7 @@ package com.locnguyen.ecommerce.domains.shipment.controller;
 import com.locnguyen.ecommerce.common.response.ApiResponse;
 import com.locnguyen.ecommerce.common.response.PagedResponse;
 import com.locnguyen.ecommerce.domains.shipment.service.ShipmentExceptionService;
-import com.locnguyen.ecommerce.domains.shipment.service.ShipmentExceptionService.*;
+import com.locnguyen.ecommerce.domains.shipment.dto.ShipmentExceptionModels.*;
 import com.locnguyen.ecommerce.common.exception.AppException;
 import com.locnguyen.ecommerce.common.exception.ErrorCode;
 import lombok.RequiredArgsConstructor;

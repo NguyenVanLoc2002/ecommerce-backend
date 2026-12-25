@@ -198,9 +198,8 @@ class ShipmentExceptionQueueIntegrationTest {
         expect(409, send("POST", BASE + "/" + id + "/close", reader, command(fresh, "Not proven")));
         expect(200, send("POST", BASE + "/" + id + "/handoff", reader, command(fresh, "Pass to operations")));
         assertThat(detail(id, reader).path("taskState").asText()).isEqualTo("HANDOFF");
-        expect(200, send("POST", BASE + "/" + id + "/reopen", reader, command(detail(id, reader), "New unresolved evidence")));
-        assertThat(detail(id, reader).path("taskState").asText()).isEqualTo("OPEN");
-        expect(200, send("POST", BASE + "/" + id + "/handoff", reader, command(detail(id, reader), "Second handoff")));
+        assertThat(detail(id, reader).path("canReopen").asBoolean()).isFalse();
+        expect(409, send("POST", BASE + "/" + id + "/reopen", reader, command(detail(id, reader), "No new evidence")));
         assertThat(sourceSnapshot(f)).isEqualTo(source);
 
         var retryEntered = new CountDownLatch(1);
@@ -223,6 +222,13 @@ class ShipmentExceptionQueueIntegrationTest {
         expect(200, retry.get(20, TimeUnit.SECONDS));
         assertThat(oneTask(f, "BOOKING_UNKNOWN").path("id").asText()).isEqualTo(id);
         assertThat(onlyBookingStatus(f)).isEqualTo("UNKNOWN");
+        JsonNode unresolvedAgain = detail(id, reader);
+        assertThat(unresolvedAgain.path("canReopen").asBoolean()).isTrue();
+        var retrySource = sourceSnapshot(f);
+        expect(200, send("POST", BASE + "/" + id + "/reopen", reader, command(unresolvedAgain, "New unresolved evidence")));
+        assertThat(detail(id, reader).path("taskState").asText()).isEqualTo("OPEN");
+        expect(200, send("POST", BASE + "/" + id + "/handoff", reader, command(detail(id, reader), "Second handoff")));
+        assertThat(sourceSnapshot(f)).isEqualTo(retrySource);
 
         bookingAction.set(this::bookingSuccess);
         expect(200, send("POST", SHIPMENTS + "/" + shipmentId + "/booking/reconcile", root, null));
@@ -241,7 +247,7 @@ class ShipmentExceptionQueueIntegrationTest {
 
     @Test
     void cancellationPendingIsNotExceptionAndConfirmedFailureIsNeverDeliveryFailure() throws Exception {
-        Fixture f = fixture(1, false, CarrierProviderType.MOCK);
+        Fixture f = fixture(2, false, CarrierProviderType.MOCK);
         JsonNode shipment = create(f);
         var entered = new CountDownLatch(1);
         var release = new CountDownLatch(1);
@@ -254,6 +260,13 @@ class ShipmentExceptionQueueIntegrationTest {
                 Map.of("reason", "Cancellation fixture")), HttpResponse.BodyHandlers.ofString());
         try {
             assertThat(entered.await(10, TimeUnit.SECONDS)).isTrue();
+            assertThat(cancellationStatus(f)).isEqualTo("PENDING");
+            assertThat(tasksFor(f)).isEmpty();
+            // The cancellation request is still in flight, so a concurrent genuine provider update
+            // mapped to FAILED cannot create an ordinary delivery failure task.
+            rawSync(shipment.path("id").asText(), "FAILED");
+            assertThat(expect(200, send("GET", SHIPMENTS + "/" + shipment.path("id").asText(), root, null))
+                    .at("/data/status").asText()).isEqualTo("FAILED");
             assertThat(cancellationStatus(f)).isEqualTo("PENDING");
             assertThat(tasksFor(f)).isEmpty();
         } finally {
@@ -274,6 +287,18 @@ class ShipmentExceptionQueueIntegrationTest {
         assertThat(task.path("sourceState").asText()).isEqualTo("CONFIRMED");
         assertThat(task.path("sourceResolved").asBoolean()).isTrue();
         assertThat(tasksFor(f)).hasSize(1);
+        assertThat(task.path("scopeStatus").asText()).isEqualTo("COMPLETE");
+        assertThat(task.path("warehouseIds").size()).isEqualTo(2);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM inventory_reservations WHERE reference_type='ORDER' AND reference_id=? AND status='RELEASED'",
+                Long.class, f.orderCode())).isEqualTo(2L);
+        Actor historicalReader = actor("STAFF");
+        for (UUID warehouseId : f.warehouseIds()) {
+            setWarehouse(historicalReader, warehouseId, true);
+            grant(root, historicalReader, warehouseId, READ, "ALLOW", 200);
+        }
+        assertThat(detail(task.path("id").asText(), historicalReader).path("warehouseIds")).isEqualTo(task.path("warehouseIds"));
+        assertThat(expect(200, send("GET", BASE + "?warehouseId=" + f.warehouseIds().get(0), historicalReader, null))
+                .at("/data/totalItems").asLong()).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT status FROM orders WHERE id=?", String.class, f.orderId().toString()))
                 .isEqualTo("CANCELLED");
 
@@ -339,12 +364,30 @@ class ShipmentExceptionQueueIntegrationTest {
         String id = task.path("id").asText();
         Actor staff = actor("STAFF");
         Actor other = actor("STAFF");
+        Actor onlyBActor = actor("STAFF");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM staff_permissions WHERE code IN (?,?,?) AND minimum_role='ADMIN' AND warehouse_minimum_role='STAFF' AND staff_delegable=FALSE",
+                Long.class, READ, MANAGE, CLOSE)).isEqualTo(3L);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM staff_role_permissions WHERE permission_code IN (?,?,?)",
+                Long.class, READ, MANAGE, CLOSE)).isZero();
+        expect(403, send("GET", BASE, staff, null));
         UUID a = f.warehouseIds().get(0), b = f.warehouseIds().get(1);
         for (Actor person : List.of(staff, other)) {
             setWarehouse(person, a, true);
             grant(root, person, a, READ, "ALLOW", 200);
             grant(root, person, a, MANAGE, "ALLOW", 200);
         }
+        setWarehouse(onlyBActor, b, true);
+        grant(root, onlyBActor, b, READ, "ALLOW", 200);
+        grant(root, onlyBActor, b, MANAGE, "ALLOW", 200);
+        JsonNode onlyB = expect(200, send("GET", BASE + "?warehouseId=" + b, onlyBActor, null)).path("data");
+        assertThat(onlyB.path("totalItems").asLong()).isZero();
+        assertThat(onlyB.path("items").size()).isZero();
+        assertThat(expect(200, send("GET", BASE + "/filters/warehouses", onlyBActor, null))
+                .at("/data/totalItems").asLong()).isZero();
+        expect(404, send("GET", BASE + "/" + id, onlyBActor, null));
+        expect(404, send("GET", BASE + "/" + id + "/history", onlyBActor, null));
+        expect(404, send("GET", BASE + "/" + id + "/assignees", onlyBActor, null));
+        expect(404, send("POST", BASE + "/" + id + "/start", onlyBActor, command(task, "B only cannot mutate")));
         expect(403, send("GET", BASE, actor("CUSTOMER"), null));
         grant(root, staff, null, READ, "ALLOW", 403);
         grant(reader, staff, a, READ, "ALLOW", 403);
@@ -371,13 +414,32 @@ class ShipmentExceptionQueueIntegrationTest {
         grant(root, staff, b, MANAGE, "ALLOW", 200);
         expect(403, send("POST", BASE + "/" + id + "/handoff", staff, command(task, "Manage alone cannot hand off")));
         var candidates = expect(200, send("GET", BASE + "/" + id + "/assignees", staff, null));
-        assertThat(candidates.toString()).contains(staff.id().toString()).doesNotContain(other.id().toString());
+        assertThat(candidates.toString()).contains(staff.id().toString()).doesNotContain(other.id().toString(), onlyBActor.id().toString());
         var invalidAssignee = command(detail(id, staff), "Assign cross scope");
         invalidAssignee.put("assigneeId", other.id().toString());
         expect(403, send("POST", BASE + "/" + id + "/assign", staff, invalidAssignee));
         var assignment = command(detail(id, staff), "Self assigned authorized handler");
         assignment.put("assigneeId", staff.id().toString());
-        expect(200, send("POST", BASE + "/" + id + "/assign", staff, assignment));
+        JsonNode assigned = expect(200, send("POST", BASE + "/" + id + "/assign", staff, assignment)).path("data");
+        assertThat(expect(200, send("GET", BASE + "/filters/assignees", staff, null)).toString()).contains(staff.id().toString());
+        assertThat(expect(200, send("GET", BASE + "/filters/assignees", onlyBActor, null)).at("/data/totalItems").asLong()).isZero();
+        var availableWarehouses = expect(200, send("GET", BASE + "/filters/warehouses", staff, null)).path("data");
+        assertThat(availableWarehouses.path("totalItems").asLong()).isEqualTo(2);
+        assertThat(availableWarehouses.toString()).contains(a.toString(), b.toString());
+
+        // Revoke explicit READ without touching assignment or MANAGE. Existing token and
+        // previously committed idempotent replay must not reveal the inaccessible task.
+        grant(root, staff, b, READ, "DENY", 200);
+        expect(404, send("GET", BASE + "/" + id, staff, null));
+        expect(404, send("GET", BASE + "/" + id + "/history", staff, null));
+        expect(404, send("POST", BASE + "/" + id + "/assign", staff, assignment));
+        assertThat(expect(200, send("GET", BASE + "?warehouseId=" + b, staff, null)).at("/data/totalItems").asLong()).isZero();
+        assertThat(expect(200, send("GET", BASE + "/filters/warehouses", staff, null)).at("/data/totalItems").asLong()).isZero();
+        assertThat(expect(200, send("GET", BASE + "/filters/assignees", staff, null)).at("/data/totalItems").asLong()).isZero();
+        grant(root, staff, b, READ, "ALLOW", 200);
+        assertThat(expect(200, send("POST", BASE + "/" + id + "/assign", staff, assignment)).path("data")).isEqualTo(assigned);
+
+        // Independently revoke the warehouse assignment while preserving the same login token.
         setWarehouse(staff, b, false);
         expect(404, send("GET", BASE + "/" + id, staff, null));
         expect(404, send("GET", BASE + "/" + id + "/history", staff, null));

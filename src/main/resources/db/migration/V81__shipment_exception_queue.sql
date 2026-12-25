@@ -20,6 +20,7 @@ CREATE TABLE shipment_exception_tasks (
     source_version BIGINT NULL,
     scope_status VARCHAR(16) NOT NULL CHECK (scope_status IN ('COMPLETE','INCOMPLETE')),
     scope_evidence JSON NOT NULL,
+    handoff_source_version BIGINT NULL,
     task_state VARCHAR(32) NOT NULL CHECK (task_state IN ('OPEN','IN_PROGRESS','HANDOFF','RESOLVED')),
     assignee_id CHAR(36) NULL,
     priority VARCHAR(16) NULL,

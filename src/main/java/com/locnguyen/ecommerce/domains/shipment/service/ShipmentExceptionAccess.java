@@ -3,6 +3,7 @@ package com.locnguyen.ecommerce.domains.shipment.service;
 import com.locnguyen.ecommerce.common.exception.AppException;
 import com.locnguyen.ecommerce.common.exception.ErrorCode;
 import com.locnguyen.ecommerce.common.utils.SecurityUtils;
+import com.locnguyen.ecommerce.domains.shipment.repository.ShipmentExceptionScopeRepository;
 import com.locnguyen.ecommerce.domains.user.enums.RoleName;
 import com.locnguyen.ecommerce.domains.user.permission.PermissionModel.Account;
 import com.locnguyen.ecommerce.domains.user.permission.WarehouseAssignment.Kind;
@@ -10,8 +11,6 @@ import com.locnguyen.ecommerce.domains.user.permission.service.EffectivePermissi
 import com.locnguyen.ecommerce.domains.user.permission.service.WarehouseAssignments;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
-import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
-import java.util.Map;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -35,7 +34,7 @@ public class ShipmentExceptionAccess {
 
     private final EffectivePermissions permissions;
     private final WarehouseAssignments assignments;
-    private final NamedParameterJdbcTemplate jdbc;
+    private final ShipmentExceptionScopeRepository scopeRepository;
 
     @Transactional(propagation = Propagation.MANDATORY)
     public void lockWrites() {
@@ -86,14 +85,8 @@ public class ShipmentExceptionAccess {
         if (assigned.isEmpty()) {
             return Optional.empty();
         }
-        Set<UUID> allowed = permissions.allowedWarehouses(account, code, activeWarehouseIds(assigned));
+        Set<UUID> allowed = permissions.allowedWarehouses(account, code, scopeRepository.activeWarehouseIds(assigned));
         return allowed.isEmpty() ? Optional.empty() : Optional.of(new Access(account.id(), false, allowed));
-    }
-
-    private Set<UUID> activeWarehouseIds(Set<UUID> assigned) {
-        return jdbc.queryForList("SELECT id FROM warehouses WHERE status='ACTIVE' AND is_deleted=FALSE AND id IN (:ids)",
-                Map.of("ids", assigned.stream().map(UUID::toString).toList()), String.class).stream()
-                .map(UUID::fromString).collect(Collectors.toUnmodifiableSet());
     }
 
     public record Access(UUID actorId, boolean global, Set<UUID> warehouseIds) {
