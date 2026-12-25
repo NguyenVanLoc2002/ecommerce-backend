@@ -287,6 +287,7 @@ class ShipmentExceptionQueueIntegrationTest {
         assertThat(task.path("sourceState").asText()).isEqualTo("CONFIRMED");
         assertThat(task.path("sourceResolved").asBoolean()).isTrue();
         assertThat(tasksFor(f)).hasSize(1);
+        assertThat(pendingFailure(shipment.path("id").asText()).get("disposition")).isEqualTo("SUPPRESSED");
         assertThat(task.path("scopeStatus").asText()).isEqualTo("COMPLETE");
         assertThat(task.path("warehouseIds").size()).isEqualTo(2);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM inventory_reservations WHERE reference_type='ORDER' AND reference_id=? AND status='RELEASED'",
@@ -312,6 +313,204 @@ class ShipmentExceptionQueueIntegrationTest {
         expect(200, send("POST", ORDERS + "/" + noShipment.orderId() + "/cancel", root,
                 Map.of("reason", "No shipment cancellation")));
         assertThat(tasksFor(noShipment)).isEmpty();
+    }
+
+    @Test
+    void genuineProviderFailureDuringPendingCancellationIsAdmittedOnlyAfterDirectRejection() throws Exception {
+        Fixture f = fixture(2, false, CarrierProviderType.MOCK);
+        String shipmentId = create(f).path("id").asText();
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        when(provider.cancelShipment(any(), anyString(), any())).thenAnswer(invocation -> {
+            entered.countDown();
+            await(release);
+            return false;
+        });
+        var pending = http.sendAsync(request("POST", ORDERS + "/" + f.orderId() + "/cancel", root,
+                Map.of("reason", "Deterministic pending direct reject")), HttpResponse.BodyHandlers.ofString());
+        Map<String, Object> originalEvidence;
+        try {
+            assertThat(entered.await(10, TimeUnit.SECONDS)).isTrue();
+            assertThat(cancellationStatus(f)).isEqualTo("PENDING");
+            rawSync(shipmentId, "FAILED");
+            rawSync(shipmentId, "FAILED");
+            assertThat(tasksFor(f)).isEmpty();
+            originalEvidence = pendingFailure(shipmentId);
+            assertThat(originalEvidence.get("disposition")).isEqualTo("PENDING");
+            assertThat(originalEvidence.get("scope_status")).isEqualTo("COMPLETE");
+        } finally {
+            release.countDown();
+        }
+        assertThat(expect(200, pending.get(20, TimeUnit.SECONDS)).at("/data/status").asText()).isEqualTo("REJECTED");
+        JsonNode failed = oneTask(f, "DELIVERY_FAILED");
+        assertOriginalFailure(failed, originalEvidence);
+        assertThat(failed.path("warehouseIds").size()).isEqualTo(2);
+        assertThat(pendingFailure(shipmentId).get("disposition")).isEqualTo("ADMITTED");
+        expect(200, send("POST", ORDERS + "/" + f.orderId() + "/cancel", root, Map.of("reason", "Duplicate request")));
+        rawSync(shipmentId, "FAILED");
+        assertThat(tasksFor(f)).hasSize(1);
+        assertThat(oneTask(f, "DELIVERY_FAILED").path("id")).isEqualTo(failed.path("id"));
+        assertThat(jdbc.queryForObject("SELECT status FROM orders WHERE id=?", String.class, f.orderId().toString()))
+                .isEqualTo("PROCESSING");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM inventory_reservations WHERE reference_type='ORDER' AND reference_id=? AND status='PENDING'",
+                Long.class, f.orderCode())).isEqualTo(2L);
+
+        // Opposite ordering: accepted delivery failure after the provider has already rejected cancellation.
+        Fixture rejectedFirst = fixture(1, false, CarrierProviderType.MOCK);
+        String otherShipment = create(rejectedFirst).path("id").asText();
+        when(provider.cancelShipment(any(), anyString(), any())).thenReturn(false);
+        assertThat(expect(200, send("POST", ORDERS + "/" + rejectedFirst.orderId() + "/cancel", root,
+                Map.of("reason", "Provider rejection precedes failure"))).at("/data/status").asText()).isEqualTo("REJECTED");
+        assertThat(tasksFor(rejectedFirst)).isEmpty();
+        rawSync(otherShipment, "FAILED");
+        rawSync(otherShipment, "FAILED");
+        assertThat(oneTask(rejectedFirst, "DELIVERY_FAILED").path("sourceState").asText()).isEqualTo("FAILED");
+        assertThat(tasksFor(rejectedFirst)).hasSize(1);
+    }
+
+    @Test
+    void unknownCancellationRejectionAdmitsOriginalFailureAndRollsBackTogetherWithAudit() throws Exception {
+        Fixture f = fixture(2, false, CarrierProviderType.MOCK);
+        String shipmentId = create(f).path("id").asText();
+        when(provider.cancelShipment(any(), anyString(), any())).thenThrow(new IllegalStateException("Synthetic timeout"));
+        assertThat(expect(200, send("POST", ORDERS + "/" + f.orderId() + "/cancel", root,
+                Map.of("reason", "Cancellation uncertain"))).at("/data/status").asText()).isEqualTo("UNKNOWN");
+        rawSync(shipmentId, "FAILED");
+        rawSync(shipmentId, "FAILED");
+        JsonNode cancellation = oneTask(f, "CANCELLATION_UNKNOWN");
+        assertThat(tasksFor(f)).hasSize(1);
+        Map<String, Object> evidence = pendingFailure(shipmentId);
+        assertThat(evidence.get("disposition")).isEqualTo("PENDING");
+        var before = sourceSnapshot(f);
+        var reconcile = Map.<String, Object>of("confirmed", false, "note", "Verified by operator: not cancelled");
+        String path = ORDERS + "/" + f.orderId() + "/cancellation/reconcile";
+        // Reject specifically the new DELIVERY_FAILED history (not the existing cancellation task).
+        String cancellationId = UUID.fromString(cancellation.path("id").asText()).toString();
+        jdbc.execute("CREATE TRIGGER f09_r1_reject_admission BEFORE INSERT ON shipment_exception_task_history FOR EACH ROW "
+                + "BEGIN IF NEW.task_id <> '" + cancellationId + "' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='F09 admission rollback'; END IF; END");
+        try {
+            assertThat(send("POST", path, root, reconcile).statusCode()).isGreaterThanOrEqualTo(400);
+            assertThat(sourceSnapshot(f)).isEqualTo(before);
+            assertThat(cancellationStatus(f)).isEqualTo("UNKNOWN");
+            assertThat(pendingFailure(shipmentId).get("disposition")).isEqualTo("PENDING");
+            assertThat(tasksFor(f)).hasSize(1);
+            assertThat(oneTask(f, "CANCELLATION_UNKNOWN").path("writeVersion")).isEqualTo(cancellation.path("writeVersion"));
+        } finally {
+            jdbc.execute("DROP TRIGGER IF EXISTS f09_r1_reject_admission");
+        }
+        assertThat(expect(200, send("POST", path, root, reconcile)).at("/data/status").asText()).isEqualTo("REJECTED");
+        assertThat(oneTask(f, "CANCELLATION_UNKNOWN").path("sourceResolved").asBoolean()).isTrue();
+        JsonNode failed = oneTask(f, "DELIVERY_FAILED");
+        assertOriginalFailure(failed, evidence);
+        assertThat(failed.path("warehouseIds").size()).isEqualTo(2);
+        assertThat(pendingFailure(shipmentId).get("disposition")).isEqualTo("ADMITTED");
+        expect(200, send("POST", path, root, reconcile));
+        rawSync(shipmentId, "FAILED");
+        assertThat(tasksFor(f)).hasSize(2);
+        assertThat(oneTask(f, "DELIVERY_FAILED").path("id")).isEqualTo(failed.path("id"));
+    }
+
+    @Test
+    void operatorRejectionWhileProviderInFlightCannotBeOverriddenByLateConfirmOrUnknown() throws Exception {
+        for (boolean lateSuccess : List.of(true, false)) {
+            Fixture f = fixture(1, false, CarrierProviderType.MOCK);
+            String shipmentId = create(f).path("id").asText();
+            var entered = new CountDownLatch(1);
+            var release = new CountDownLatch(1);
+            when(provider.cancelShipment(any(), anyString(), any())).thenAnswer(invocation -> {
+                entered.countDown();
+                await(release);
+                if (lateSuccess) return true;
+                throw new IllegalStateException("Late synthetic timeout");
+            });
+            var pending = http.sendAsync(request("POST", ORDERS + "/" + f.orderId() + "/cancel", root,
+                    Map.of("reason", "Provider still in flight")), HttpResponse.BodyHandlers.ofString());
+            JsonNode admitted;
+            Map<String, Object> rejectedSnapshot;
+            try {
+                assertThat(entered.await(10, TimeUnit.SECONDS)).isTrue();
+                assertThat(cancellationStatus(f)).isEqualTo("PENDING");
+                rawSync(shipmentId, "FAILED");
+                assertThat(tasksFor(f)).isEmpty();
+                assertThat(expect(200, send("POST", ORDERS + "/" + f.orderId() + "/cancellation/reconcile", root,
+                        Map.of("confirmed", false, "note", "Verified rejection while provider in flight")))
+                        .at("/data/status").asText()).isEqualTo("REJECTED");
+                admitted = oneTask(f, "DELIVERY_FAILED");
+                rejectedSnapshot = sourceSnapshot(f);
+            } finally {
+                release.countDown();
+            }
+            assertThat(expect(200, pending.get(20, TimeUnit.SECONDS)).at("/data/status").asText()).isEqualTo("REJECTED");
+            assertThat(sourceSnapshot(f)).isEqualTo(rejectedSnapshot);
+            assertThat(tasksFor(f)).hasSize(1);
+            assertThat(oneTask(f, "DELIVERY_FAILED").path("id")).isEqualTo(admitted.path("id"));
+            assertThat(pendingFailure(shipmentId).get("disposition")).isEqualTo("ADMITTED");
+        }
+    }
+
+    @Test
+    void pendingFailureCaptureIsAtomicWithAcceptedProviderTransition() throws Exception {
+        Fixture f = fixture(1, false, CarrierProviderType.MOCK);
+        String shipmentId = create(f).path("id").asText();
+        when(provider.cancelShipment(any(), anyString(), any())).thenThrow(new IllegalStateException("Synthetic timeout"));
+        expect(200, send("POST", ORDERS + "/" + f.orderId() + "/cancel", root, Map.of("reason", "Uncertain cancellation")));
+        JsonNode cancellation = oneTask(f, "CANCELLATION_UNKNOWN");
+        assertThat(cancellationStatus(f)).isEqualTo("UNKNOWN");
+        var before = sourceSnapshot(f);
+        when(provider.getTracking(any(), any())).thenReturn(ShipmentTrackingResult.builder()
+                .rawStatus("FAILED").status(ahamove.mapStatus("FAILED")).description("Provider fixture FAILED").build());
+        jdbc.execute("CREATE TRIGGER f09_r1_reject_capture BEFORE INSERT ON shipment_exception_pending_failures FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='F09 capture rollback'");
+        try {
+            assertThat(send("POST", SHIPMENTS + "/" + shipmentId + "/provider/sync", root, null).statusCode())
+                    .isGreaterThanOrEqualTo(400);
+            assertThat(sourceSnapshot(f)).isEqualTo(before);
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM shipment_exception_pending_failures WHERE shipment_id=?", Long.class, shipmentId)).isZero();
+            assertThat(tasksFor(f)).hasSize(1);
+            assertThat(oneTask(f, "CANCELLATION_UNKNOWN").path("writeVersion")).isEqualTo(cancellation.path("writeVersion"));
+        } finally {
+            jdbc.execute("DROP TRIGGER IF EXISTS f09_r1_reject_capture");
+        }
+        rawSync(shipmentId, "FAILED");
+        Map<String, Object> evidence = pendingFailure(shipmentId);
+        assertThat(evidence.get("disposition")).isEqualTo("PENDING");
+        assertThat(tasksFor(f)).hasSize(1);
+        expect(200, send("POST", ORDERS + "/" + f.orderId() + "/cancellation/reconcile", root,
+                Map.of("confirmed", false, "note", "Verified non-cancellation after retry")));
+        assertOriginalFailure(oneTask(f, "DELIVERY_FAILED"), evidence);
+        assertThat(tasksFor(f)).hasSize(2);
+        assertThat(pendingFailure(shipmentId).get("disposition")).isEqualTo("ADMITTED");
+    }
+
+    @Test
+    void laterAcceptedReturnedDoesNotEraseEarlierFailureAfterCancellationRejected() throws Exception {
+        Fixture f = fixture(1, false, CarrierProviderType.MOCK);
+        String shipmentId = create(f).path("id").asText();
+        when(provider.cancelShipment(any(), anyString(), any())).thenThrow(new IllegalStateException("Synthetic timeout"));
+        expect(200, send("POST", ORDERS + "/" + f.orderId() + "/cancel", root, Map.of("reason", "Uncertain cancellation")));
+        rawSync(shipmentId, "FAILED");
+        Map<String, Object> evidence = pendingFailure(shipmentId);
+        rawSync(shipmentId, "RETURNED");
+        JsonNode returned = oneTask(f, "SHIPMENT_RETURNED");
+        assertThat(tasksFor(f)).hasSize(2); // CANCELLATION_UNKNOWN and RETURNED; FAILED still pending
+        expect(200, send("POST", ORDERS + "/" + f.orderId() + "/cancellation/reconcile", root,
+                Map.of("confirmed", false, "note", "Verified non-cancellation")));
+        JsonNode failed = oneTask(f, "DELIVERY_FAILED");
+        assertOriginalFailure(failed, evidence);
+        assertThat(oneTask(f, "SHIPMENT_RETURNED").path("id")).isEqualTo(returned.path("id"));
+        assertThat(failed.path("id")).isNotEqualTo(returned.path("id"));
+        assertThat(tasksFor(f)).hasSize(3);
+    }
+
+    private void assertOriginalFailure(JsonNode failed, Map<String, Object> evidence) {
+        assertThat(failed.path("sourceState").asText()).isEqualTo("FAILED");
+        assertThat(failed.path("sourceResolved").asBoolean()).isFalse();
+        assertThat(failed.path("sourceEvidenceId").asText()).isEqualTo(evidence.get("evidence_id").toString());
+        assertThat(failed.path("occurrenceId").asText()).isEqualTo(evidence.get("occurrence_id").toString());
+        assertThat(failed.path("sourceVersion").asLong()).isEqualTo(((Number) evidence.get("source_version")).longValue());
+    }
+
+    private Map<String, Object> pendingFailure(String shipmentId) {
+        return jdbc.queryForMap("SELECT * FROM shipment_exception_pending_failures WHERE shipment_id=?", shipmentId);
     }
 
     @Test

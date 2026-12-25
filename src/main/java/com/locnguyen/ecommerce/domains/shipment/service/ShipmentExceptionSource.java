@@ -19,6 +19,14 @@ public class ShipmentExceptionSource {
 
     private final ShipmentExceptionSourceRepository projection;
 
+    public void refreshShipment(Shipment shipment) {
+        projection.refreshShipment(shipment);
+    }
+
+    public boolean blocksManualProgress(UUID orderId) {
+        return projection.blocksManualProgress(orderId);
+    }
+
     public void bookingChanged(ShipmentBookingAttempt attempt, UUID orderId) {
         projection.bookingChanged(attempt, orderId);
     }

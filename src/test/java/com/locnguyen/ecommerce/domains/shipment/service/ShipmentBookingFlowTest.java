@@ -67,6 +67,8 @@ class ShipmentBookingFlowTest {
         order.setPaymentMethod(com.locnguyen.ecommerce.domains.order.enums.PaymentMethod.COD);
         order.setPaymentStatus(com.locnguyen.ecommerce.domains.order.enums.PaymentStatus.PENDING);
         shipment.setStatus(com.locnguyen.ecommerce.domains.shipment.enums.ShipmentStatus.PENDING);
+        when(shipmentRepository.findOrderIdByShipmentId(shipmentId)).thenReturn(java.util.Optional.of(order.getId()));
+        when(shipmentRepository.findByOrderIdWithLock(order.getId())).thenReturn(java.util.Optional.of(shipment));
         when(shipmentRepository.findById(any())).thenReturn(java.util.Optional.of(shipment));
         when(orderRepository.findByIdWithLock(any())).thenReturn(java.util.Optional.of(order));
         service.applyProviderUpdate(ShipmentProviderUpdate.builder().shipmentId(shipmentId)
@@ -86,6 +88,8 @@ class ShipmentBookingFlowTest {
         org.springframework.test.util.ReflectionTestUtils.setField(order, "id", UUID.randomUUID());
         order.setStatus(com.locnguyen.ecommerce.domains.order.enums.OrderStatus.PROCESSING);
         shipment.setStatus(com.locnguyen.ecommerce.domains.shipment.enums.ShipmentStatus.PICKING);
+        when(shipmentRepository.findOrderIdByShipmentId(shipmentId)).thenReturn(java.util.Optional.of(order.getId()));
+        when(shipmentRepository.findByOrderIdWithLock(order.getId())).thenReturn(java.util.Optional.of(shipment));
         when(shipmentRepository.findById(any())).thenReturn(java.util.Optional.of(shipment));
         when(orderRepository.findByIdWithLock(any())).thenReturn(java.util.Optional.of(order));
         var update = new com.locnguyen.ecommerce.domains.shipment.dto.UpdateShipmentStatusRequest();
@@ -113,6 +117,8 @@ class ShipmentBookingFlowTest {
         org.springframework.test.util.ReflectionTestUtils.setField(order, "id", UUID.randomUUID());
         shipment.setStatus(com.locnguyen.ecommerce.domains.shipment.enums.ShipmentStatus.FAILED);
         shipment.setProviderStatus("CANCELLED");
+        when(shipmentRepository.findOrderIdByShipmentId(shipmentId)).thenReturn(java.util.Optional.of(order.getId()));
+        when(shipmentRepository.findByOrderIdWithLock(order.getId())).thenReturn(java.util.Optional.of(shipment));
         when(shipmentRepository.findById(any())).thenReturn(java.util.Optional.of(shipment));
         when(orderRepository.findByIdWithLock(any())).thenReturn(java.util.Optional.of(order));
         service.applyProviderUpdate(ShipmentProviderUpdate.builder().shipmentId(shipmentId)
@@ -128,6 +134,7 @@ class ShipmentBookingFlowTest {
         service = new ShipmentServiceImpl(shipmentRepository, eventRepository, orderRepository,
                 org.mockito.Mockito.mock(ShipmentCancellationState.class), orderHoldService, shipmentMapper,
                 carrierConfigRepository, providerRegistry, bookingCoordinator, auditLogService, exceptionSource);
+        org.springframework.test.util.ReflectionTestUtils.setField(shipment, "id", shipmentId);
         shipment.setOrder(order);
     }
 

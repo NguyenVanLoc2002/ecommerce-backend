@@ -218,10 +218,12 @@ public class ShipmentServiceImpl implements ShipmentService {
     @Override
     @Transactional
     public ShipmentResponse updateStatus(UUID shipmentId, UpdateShipmentStatusRequest request) {
-        Shipment shipment = findByIdOrThrow(shipmentId);
-        Order order = orderRepository.findByIdWithLock(shipment.getOrder().getId())
+        UUID orderId = shipmentRepository.findOrderIdByShipmentId(shipmentId)
+                .orElseThrow(() -> new AppException(ErrorCode.SHIPMENT_NOT_FOUND));
+        Order order = orderRepository.findByIdWithLock(orderId)
                 .orElseThrow(() -> new AppException(ErrorCode.ORDER_NOT_FOUND));
-        if (cancellationState.blocksFulfillment(order.getId())) {
+        Shipment shipment = lockCurrentShipment(orderId, shipmentId);
+        if (exceptionSource.blocksManualProgress(order.getId())) {
             throw new AppException(ErrorCode.ORDER_STATUS_INVALID, "Cancellation prevents manual shipment progression");
         }
         ensureShipmentProgressAllowed(order, request.getStatus());
@@ -330,9 +332,11 @@ public class ShipmentServiceImpl implements ShipmentService {
     @Override
     @Transactional
     public ShipmentResponse applyProviderUpdate(ShipmentProviderUpdate update) {
-        Shipment shipment = findByIdOrThrow(update.shipmentId());
-        Order order = orderRepository.findByIdWithLock(shipment.getOrder().getId())
+        UUID orderId = shipmentRepository.findOrderIdByShipmentId(update.shipmentId())
+                .orElseThrow(() -> new AppException(ErrorCode.SHIPMENT_NOT_FOUND));
+        Order order = orderRepository.findByIdWithLock(orderId)
                 .orElseThrow(() -> new AppException(ErrorCode.ORDER_NOT_FOUND));
+        Shipment shipment = lockCurrentShipment(orderId, update.shipmentId());
 
         if (update.providerStatus() != null && !update.providerStatus().isBlank()
                 && update.status() != null && shouldTransition(shipment, update.status())) {
@@ -378,6 +382,15 @@ public class ShipmentServiceImpl implements ShipmentService {
         }
 
         return shipmentMapper.toResponse(findByIdOrThrow(shipment.getId()));
+    }
+
+    private Shipment lockCurrentShipment(UUID orderId, UUID shipmentId) {
+        Shipment shipment = shipmentRepository.findByOrderIdWithLock(orderId)
+                .filter(item -> item.getId().equals(shipmentId))
+                .orElseThrow(() -> new AppException(ErrorCode.SHIPMENT_NOT_FOUND));
+        // Sync and webhook may already have loaded this entity into the persistence context.
+        exceptionSource.refreshShipment(shipment);
+        return shipment;
     }
 
     private Shipment findByIdOrThrow(UUID id) {
