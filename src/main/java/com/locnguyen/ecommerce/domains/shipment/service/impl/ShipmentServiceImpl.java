@@ -252,7 +252,7 @@ public class ShipmentServiceImpl implements ShipmentService {
 
         recordEvent(shipment, request.getStatus(), request.getLocation(),
                 request.getDescription(), eventTime);
-        exceptionSource.deliveryTransition(shipment, previousStatus, request.getStatus(), true, null);
+        exceptionSource.deliveryTransition(shipment, order.getId(), previousStatus, request.getStatus(), true, null);
 
         log.info("Shipment status updated: id={} {} -> {}",
                 shipmentId, previousStatus, request.getStatus());
@@ -374,7 +374,7 @@ public class ShipmentServiceImpl implements ShipmentService {
             recordEventIfAbsent(shipment, nextStatus, location, description, eventTime);
         }
         if (acceptedTransition) {
-            exceptionSource.deliveryTransition(shipment, previousStatus, nextStatus, false, update.providerStatus());
+            exceptionSource.deliveryTransition(shipment, order.getId(), previousStatus, nextStatus, false, update.providerStatus());
         }
 
         return shipmentMapper.toResponse(findByIdOrThrow(shipment.getId()));

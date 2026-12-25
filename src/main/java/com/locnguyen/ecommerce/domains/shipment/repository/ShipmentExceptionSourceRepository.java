@@ -33,13 +33,13 @@ public class ShipmentExceptionSourceRepository {
     private final EntityManager entityManager;
     private final ObjectMapper json;
 
-    public void bookingChanged(ShipmentBookingAttempt attempt) {
+    public void bookingChanged(ShipmentBookingAttempt attempt, UUID orderId) {
         String status = attempt.getStatus().name();
         if (!Set.of("UNKNOWN", "PENDING", "SUCCEEDED").contains(status)) return;
         entityManager.flush();
         SourceRow source = lockSource("shipment_booking_attempts", attempt.getId(), status);
         Shipment shipment = attempt.getShipment();
-        project("BOOKING_UNKNOWN", attempt.getId(), attempt.getId(), shipment.getOrder().getId(),
+        project("BOOKING_UNKNOWN", attempt.getId(), attempt.getId(), orderId,
                 shipment.getId(), status, attempt.getId(), source.version(), "BOOKING_TRANSITION",
                 status.equals("UNKNOWN"));
     }
@@ -55,7 +55,7 @@ public class ShipmentExceptionSourceRepository {
                 status.equals("UNKNOWN"));
     }
 
-    public void deliveryTransition(Shipment shipment, ShipmentStatus previous, ShipmentStatus next,
+    public void deliveryTransition(Shipment shipment, UUID orderId, ShipmentStatus previous, ShipmentStatus next,
                                    boolean manual, String providerStatus) {
         if (previous == next || (next != ShipmentStatus.FAILED && next != ShipmentStatus.RETURNED)) return;
         // A normalized FAILED can also mean cancellation or IN_RETURN (AhaMove).
@@ -65,13 +65,13 @@ public class ShipmentExceptionSourceRepository {
                 && !"FAILED".equals(providerStatus == null ? "" : providerStatus.trim().toUpperCase(Locale.ROOT))) return;
         entityManager.flush();
         SourceRow source = lockSource("shipments", shipment.getId(), next.name());
-        if (next == ShipmentStatus.FAILED && hasActiveOrConfirmedCancellation(shipment.getOrder().getId())) return;
+        if (next == ShipmentStatus.FAILED && hasActiveOrConfirmedCancellation(orderId)) return;
         String family = next == ShipmentStatus.FAILED ? "DELIVERY_FAILED" : "SHIPMENT_RETURNED";
         // FAILED and RETURNED cannot recur in the approved shipment lifecycle.
         // The stable identity is per accepted source transition kind and shipment.
         UUID occurrenceId = UUID.nameUUIDFromBytes((family + ":" + shipment.getId())
                 .getBytes(StandardCharsets.UTF_8));
-        project(family, shipment.getId(), occurrenceId, shipment.getOrder().getId(), shipment.getId(),
+        project(family, shipment.getId(), occurrenceId, orderId, shipment.getId(),
                 next.name(), UUID.randomUUID(), source.version(),
                 (manual ? "MANUAL_" : "PROVIDER_") + previous.name() + "_TO_" + next.name(), true);
     }

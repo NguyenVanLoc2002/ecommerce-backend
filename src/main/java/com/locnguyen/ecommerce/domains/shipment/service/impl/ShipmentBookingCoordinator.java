@@ -197,7 +197,7 @@ public class ShipmentBookingCoordinator {
         shipmentRepository.save(shipment);
         attemptRepository.save(attempt);
         recordEvent(shipment, "Carrier booking confirmed.");
-        exceptionSource.bookingChanged(attempt);
+        exceptionSource.bookingChanged(attempt, attempt.getShipment().getOrder().getId());
 
     }
 
@@ -214,7 +214,7 @@ public class ShipmentBookingCoordinator {
         attempt.getShipment().setBookingStatus(BookingAttemptStatus.UNKNOWN);
         attemptRepository.save(attempt);
         shipmentRepository.save(attempt.getShipment());
-        exceptionSource.bookingChanged(attempt);
+        exceptionSource.bookingChanged(attempt, attempt.getShipment().getOrder().getId());
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -236,7 +236,7 @@ public class ShipmentBookingCoordinator {
         attempt.getShipment().setBookingStatus(BookingAttemptStatus.PENDING);
         attemptRepository.save(attempt);
         shipmentRepository.save(attempt.getShipment());
-        exceptionSource.bookingChanged(attempt);
+        exceptionSource.bookingChanged(attempt, attempt.getShipment().getOrder().getId());
         return true;
     }
 

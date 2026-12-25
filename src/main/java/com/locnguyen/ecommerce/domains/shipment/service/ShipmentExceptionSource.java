@@ -6,6 +6,7 @@ import com.locnguyen.ecommerce.domains.shipment.entity.ShipmentCancellationOpera
 import com.locnguyen.ecommerce.domains.shipment.enums.ShipmentStatus;
 import com.locnguyen.ecommerce.domains.shipment.repository.ShipmentExceptionSourceRepository;
 import lombok.RequiredArgsConstructor;
+import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -18,16 +19,16 @@ public class ShipmentExceptionSource {
 
     private final ShipmentExceptionSourceRepository projection;
 
-    public void bookingChanged(ShipmentBookingAttempt attempt) {
-        projection.bookingChanged(attempt);
+    public void bookingChanged(ShipmentBookingAttempt attempt, UUID orderId) {
+        projection.bookingChanged(attempt, orderId);
     }
 
     public void cancellationChanged(ShipmentCancellationOperation operation) {
         projection.cancellationChanged(operation);
     }
 
-    public void deliveryTransition(Shipment shipment, ShipmentStatus previous, ShipmentStatus next,
+    public void deliveryTransition(Shipment shipment, UUID orderId, ShipmentStatus previous, ShipmentStatus next,
                                    boolean manual, String providerStatus) {
-        projection.deliveryTransition(shipment, previous, next, manual, providerStatus);
+        projection.deliveryTransition(shipment, orderId, previous, next, manual, providerStatus);
     }
 }
