@@ -1,0 +1,54 @@
+name: F09 R1 isolated concurrent rejection race
+on:
+  push:
+    branches:
+      - 'qa/f09-r1-concurrent-race-955e67b'
+permissions:
+  contents: read
+jobs:
+  race-qa:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      SPRING_PROFILES_ACTIVE: test
+      APP_CANDIDATE: '955e67b36847d0bfd327180f74ed91b51fadb7f5'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify exact application and test-only provenance
+        shell: bash
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor "$APP_CANDIDATE" HEAD
+          test "$(git rev-parse HEAD:src/main)" = "$(git rev-parse "$APP_CANDIDATE":src/main)"
+          test "$(git rev-parse HEAD:pom.xml)" = "$(git rev-parse "$APP_CANDIDATE":pom.xml)"
+          diff -u <(printf '%s\n' '.github/workflows/f09-r1-concurrent-race.yml' 'src/test/java/com/locnguyen/ecommerce/integration/ShipmentExceptionQueueRaceQaTest.java' | sort) <(git diff --name-only "$APP_CANDIDATE" HEAD | sort)
+          mkdir -p qa-evidence
+          printf 'application_sha=%s\nqa_launcher_sha=%s\n' "$APP_CANDIDATE" "$(git rev-parse HEAD)" | tee qa-evidence/provenance.txt
+          sha256sum 'src/test/java/com/locnguyen/ecommerce/integration/ShipmentExceptionQueueRaceQaTest.java' '.github/workflows/f09-r1-concurrent-race.yml' | tee -a qa-evidence/provenance.txt
+          git diff "$APP_CANDIDATE" HEAD -- 'src/test/java/com/locnguyen/ecommerce/integration/ShipmentExceptionQueueRaceQaTest.java' '.github/workflows/f09-r1-concurrent-race.yml' > qa-evidence/test-only.patch
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+      - name: Verify Docker runtime
+        run: docker info --format '{{.ServerVersion}}'
+      - name: Run targeted concurrent HTTP race only
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash ./mvnw -B -ntp -Dapi.version=1.44 -Dtest=ShipmentExceptionQueueRaceQaTest#acceptedFailureAndVerifiedRejectionOverlapAtOrderLock test | tee qa-evidence/test-output.log
+      - name: Upload exact race evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: f09-r1-concurrent-race
+          path: |
+            qa-evidence/
+            target/surefire-reports/TEST-com.locnguyen.ecommerce.integration.ShipmentExceptionQueueRaceQaTest.xml
+            target/surefire-reports/com.locnguyen.ecommerce.integration.ShipmentExceptionQueueRaceQaTest.txt
+          if-no-files-found: error
+          retention-days: 14
