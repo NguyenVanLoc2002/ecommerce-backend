@@ -88,6 +88,7 @@ public class OrderCancellationService {
         orderService.lockCancellationOrder(orderId);
         ShipmentCancellationOperation operation = operationRepository.findByOrderIdWithLock(orderId)
                 .orElseThrow(() -> new AppException(ErrorCode.ORDER_NOT_FOUND, "Cancellation operation not found"));
+        exceptionSource.refreshCancellation(operation);
         if (operation.getStatus() == CancellationOperationStatus.CONFIRMED
                 || operation.getStatus() == CancellationOperationStatus.REJECTED) {
             return response(operation);
@@ -111,7 +112,10 @@ public class OrderCancellationService {
     public StartResult start(UUID orderId, String reason) {
         CancellationOrderContext order = orderService.lockCancellationOrder(orderId);
         ShipmentCancellationOperation previous = operationRepository.findByOrderIdWithLock(orderId).orElse(null);
-        if (previous != null) return new StartResult(previous, null, null, null, false, true);
+        if (previous != null) {
+            exceptionSource.refreshCancellation(previous);
+            return new StartResult(previous, null, null, null, false, true);
+        }
         if (order.status() == OrderStatus.DELIVERED || order.status() == OrderStatus.COMPLETED
                 || order.status() == OrderStatus.REFUNDED || order.status() == OrderStatus.CANCELLED) {
             throw new AppException(ErrorCode.ORDER_CANNOT_CANCEL,
@@ -219,8 +223,10 @@ public class OrderCancellationService {
         UUID orderId = operationRepository.findOrderIdByOperationId(operationId)
                 .orElseThrow(() -> new AppException(ErrorCode.ORDER_NOT_FOUND));
         orderService.lockCancellationOrder(orderId);
-        return operationRepository.findByIdWithLock(operationId)
+        ShipmentCancellationOperation operation = operationRepository.findByIdWithLock(operationId)
                 .orElseThrow(() -> new AppException(ErrorCode.ORDER_NOT_FOUND));
+        exceptionSource.refreshCancellation(operation);
+        return operation;
     }
 
     private static boolean isTerminal(ShipmentCancellationOperation operation) {

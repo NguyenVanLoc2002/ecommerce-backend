@@ -23,6 +23,10 @@ public class ShipmentExceptionSource {
         projection.refreshShipment(shipment);
     }
 
+    public void refreshCancellation(ShipmentCancellationOperation operation) {
+        projection.refreshCancellation(operation);
+    }
+
     public boolean blocksManualProgress(UUID orderId) {
         return projection.blocksManualProgress(orderId);
     }

@@ -39,6 +39,10 @@ public class ShipmentExceptionSourceRepository {
         entityManager.refresh(shipment, LockModeType.PESSIMISTIC_WRITE);
     }
 
+    public void refreshCancellation(ShipmentCancellationOperation operation) {
+        entityManager.refresh(operation, LockModeType.PESSIMISTIC_WRITE);
+    }
+
     public boolean blocksManualProgress(UUID orderId) {
         CancellationState cancellation = currentCancellation(orderId);
         return cancellation != null && !"REJECTED".equals(cancellation.status());
