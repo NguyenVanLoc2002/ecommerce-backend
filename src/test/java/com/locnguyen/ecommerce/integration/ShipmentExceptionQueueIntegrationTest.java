@@ -372,15 +372,31 @@ class ShipmentExceptionQueueIntegrationTest {
     void unknownCancellationRejectionAdmitsOriginalFailureAndRollsBackTogetherWithAudit() throws Exception {
         Fixture f = fixture(2, false, CarrierProviderType.MOCK);
         String shipmentId = create(f).path("id").asText();
-        when(provider.cancelShipment(any(), anyString(), any())).thenThrow(new IllegalStateException("Synthetic timeout"));
-        assertThat(expect(200, send("POST", ORDERS + "/" + f.orderId() + "/cancel", root,
-                Map.of("reason", "Cancellation uncertain"))).at("/data/status").asText()).isEqualTo("UNKNOWN");
-        rawSync(shipmentId, "FAILED");
-        rawSync(shipmentId, "FAILED");
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        when(provider.cancelShipment(any(), anyString(), any())).thenAnswer(invocation -> {
+            entered.countDown();
+            await(release);
+            throw new IllegalStateException("Synthetic timeout after accepted failure");
+        });
+        var pending = http.sendAsync(request("POST", ORDERS + "/" + f.orderId() + "/cancel", root,
+                Map.of("reason", "Cancellation uncertain")), HttpResponse.BodyHandlers.ofString());
+        Map<String, Object> evidence;
+        try {
+            assertThat(entered.await(10, TimeUnit.SECONDS)).isTrue();
+            assertThat(cancellationStatus(f)).isEqualTo("PENDING");
+            rawSync(shipmentId, "FAILED");
+            rawSync(shipmentId, "FAILED");
+            assertThat(tasksFor(f)).isEmpty();
+            evidence = pendingFailure(shipmentId);
+            assertThat(evidence.get("disposition")).isEqualTo("PENDING");
+        } finally {
+            release.countDown();
+        }
+        assertThat(expect(200, pending.get(20, TimeUnit.SECONDS)).at("/data/status").asText()).isEqualTo("UNKNOWN");
         JsonNode cancellation = oneTask(f, "CANCELLATION_UNKNOWN");
         assertThat(tasksFor(f)).hasSize(1);
-        Map<String, Object> evidence = pendingFailure(shipmentId);
-        assertThat(evidence.get("disposition")).isEqualTo("PENDING");
+        assertThat(pendingFailure(shipmentId)).isEqualTo(evidence);
         var before = sourceSnapshot(f);
         var reconcile = Map.<String, Object>of("confirmed", false, "note", "Verified by operator: not cancelled");
         String path = ORDERS + "/" + f.orderId() + "/cancellation/reconcile";
