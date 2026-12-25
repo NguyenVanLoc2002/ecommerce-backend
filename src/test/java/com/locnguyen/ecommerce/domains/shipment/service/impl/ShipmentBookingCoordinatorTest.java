@@ -64,6 +64,7 @@ class ShipmentBookingCoordinatorTest {
     @Mock private CarrierProviderRegistry providerRegistry;
     @Mock private AuditLogService auditLogService;
     @Mock private ShipmentMapper shipmentMapper;
+    @Mock private com.locnguyen.ecommerce.domains.shipment.service.ShipmentExceptionSource exceptionSource;
     @Mock private CarrierProvider provider;
 
     @InjectMocks private ShipmentBookingCoordinator coordinator;

@@ -47,6 +47,7 @@ class ShipmentBookingFlowTest {
     @Mock private ShipmentBookingCoordinator bookingCoordinator;
     @Mock private OrderHoldService orderHoldService;
     @Mock private CarrierProvider provider;
+    @Mock private ShipmentExceptionSource exceptionSource;
     @Mock private com.locnguyen.ecommerce.domains.auditlog.service.AuditLogService auditLogService;
 
     private ShipmentServiceImpl service;
@@ -126,7 +127,7 @@ class ShipmentBookingFlowTest {
     void setUp() {
         service = new ShipmentServiceImpl(shipmentRepository, eventRepository, orderRepository,
                 org.mockito.Mockito.mock(ShipmentCancellationState.class), orderHoldService, shipmentMapper,
-                carrierConfigRepository, providerRegistry, bookingCoordinator, auditLogService);
+                carrierConfigRepository, providerRegistry, bookingCoordinator, auditLogService, exceptionSource);
         shipment.setOrder(order);
     }
 

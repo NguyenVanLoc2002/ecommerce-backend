@@ -2,6 +2,7 @@ package com.locnguyen.ecommerce.domains.shipment.service.impl;
 
 import com.locnguyen.ecommerce.common.exception.AppException;
 import com.locnguyen.ecommerce.domains.shipment.service.ShipmentCancellationState;
+import com.locnguyen.ecommerce.domains.shipment.service.ShipmentExceptionSource;
 import com.locnguyen.ecommerce.common.exception.ErrorCode;
 import com.locnguyen.ecommerce.common.response.PagedResponse;
 import com.locnguyen.ecommerce.domains.carrier.entity.Carrier;
@@ -66,6 +67,7 @@ public class ShipmentServiceImpl implements ShipmentService {
     private final CarrierProviderRegistry carrierProviderRegistry;
     private final ShipmentBookingCoordinator bookingCoordinator;
     private final AuditLogService auditLogService;
+    private final ShipmentExceptionSource exceptionSource;
 
     @Override
     @Transactional(readOnly = true)
@@ -250,6 +252,7 @@ public class ShipmentServiceImpl implements ShipmentService {
 
         recordEvent(shipment, request.getStatus(), request.getLocation(),
                 request.getDescription(), eventTime);
+        exceptionSource.deliveryTransition(shipment, previousStatus, request.getStatus(), true, null);
 
         log.info("Shipment status updated: id={} {} -> {}",
                 shipmentId, previousStatus, request.getStatus());
@@ -342,7 +345,9 @@ public class ShipmentServiceImpl implements ShipmentService {
             shipment.setProviderTrackingUrl(update.trackingUrl().trim());
         }
 
+        ShipmentStatus previousStatus = shipment.getStatus();
         ShipmentStatus nextStatus = update.status();
+        boolean acceptedTransition = nextStatus != null && shouldTransition(shipment, nextStatus);
         LocalDateTime eventTime = update.eventTime() != null ? update.eventTime() : LocalDateTime.now();
         String description = normalizeOptional(update.description());
         String location = normalizeOptional(update.location());
@@ -350,7 +355,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         if (nextStatus != null) {
             ensureShipmentProgressAllowed(order, nextStatus);
         }
-        if (nextStatus != null && shouldTransition(shipment, nextStatus)) {
+        if (acceptedTransition) {
             shipment.setStatus(nextStatus);
             alignOrderMilestone(order, nextStatus);
             if (nextStatus == ShipmentStatus.DELIVERED) {
@@ -367,6 +372,9 @@ public class ShipmentServiceImpl implements ShipmentService {
         if (nextStatus != null) {
             if (description == null) description = "Carrier status: " + nextStatus;
             recordEventIfAbsent(shipment, nextStatus, location, description, eventTime);
+        }
+        if (acceptedTransition) {
+            exceptionSource.deliveryTransition(shipment, previousStatus, nextStatus, false, update.providerStatus());
         }
 
         return shipmentMapper.toResponse(findByIdOrThrow(shipment.getId()));

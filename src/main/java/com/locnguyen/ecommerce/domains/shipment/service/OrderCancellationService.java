@@ -46,6 +46,7 @@ public class OrderCancellationService {
     private final CarrierConfigRepository carrierConfigRepository;
     private final AuditLogService auditLogService;
     private final ObjectProvider<OrderCancellationService> self;
+    private final ShipmentExceptionSource exceptionSource;
 
     public CancellationOperationResponse cancelOrder(UUID orderId, CancelOrderRequest request) {
         StartResult start = self.getObject().start(orderId, request.getReason());
@@ -97,6 +98,7 @@ public class OrderCancellationService {
         operation.setLastErrorCode("MANUALLY_RECONCILED_NOT_CANCELLED");
         operation.setCompletedAt(LocalDateTime.now());
         operationRepository.save(operation);
+        exceptionSource.cancellationChanged(operation);
         CancellationOrderContext order = orderService.getCancellationContext(orderId);
         auditLogService.logWithActor(AuditAction.ORDER_CANCELLATION_RECONCILED, "ORDER", order.orderCode(),
                 SecurityUtils.getCurrentUsernameOrSystem(), "Cancellation manually reconciled as not cancelled: "
@@ -175,6 +177,7 @@ public class OrderCancellationService {
                 operation.getRequestedBy(), "Cancellation requested; operationId=" + operation.getId()
                         + "; reason=" + operation.getReason());
         if (operation.getStatus() == CancellationOperationStatus.UNKNOWN) {
+            exceptionSource.cancellationChanged(operation);
             return new StartResult(operation, null, shipment, null, false, false);
         }
         return new StartResult(operation, provider, shipment, config, interception, false);
@@ -196,7 +199,9 @@ public class OrderCancellationService {
         operation.setStatus(CancellationOperationStatus.REJECTED);
         operation.setLastErrorCode(code);
         operation.setCompletedAt(LocalDateTime.now());
-        return operationRepository.save(operation);
+        operationRepository.save(operation);
+        exceptionSource.cancellationChanged(operation);
+        return operation;
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -207,7 +212,9 @@ public class OrderCancellationService {
         operation.setStatus(CancellationOperationStatus.UNKNOWN);
         operation.setLastErrorCode(code);
         operation.setCompletedAt(null);
-        return operationRepository.save(operation);
+        operationRepository.save(operation);
+        exceptionSource.cancellationChanged(operation);
+        return operation;
     }
 
     private ShipmentCancellationOperation confirmLocked(ShipmentCancellationOperation operation, String note) {
@@ -233,7 +240,9 @@ public class OrderCancellationService {
         operation.setStatus(CancellationOperationStatus.CONFIRMED);
         operation.setLastErrorCode(null);
         operation.setCompletedAt(LocalDateTime.now());
-        return operationRepository.save(operation);
+        operationRepository.save(operation);
+        exceptionSource.cancellationChanged(operation);
+        return operation;
     }
 
     private CancellationOperationResponse response(ShipmentCancellationOperation operation) {

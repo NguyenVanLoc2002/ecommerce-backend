@@ -57,6 +57,7 @@ class OrderCancellationServiceTest {
     @Mock private AuditLogService auditLogService;
     @Mock private ObjectProvider<OrderCancellationService> self;
     @Mock private CarrierProvider provider;
+    @Mock private ShipmentExceptionSource exceptionSource;
 
     private OrderCancellationService service;
     private final UUID orderId = UUID.randomUUID();
@@ -69,7 +70,7 @@ class OrderCancellationServiceTest {
     @BeforeEach
     void setUp() {
         service = new OrderCancellationService(orderService, shipmentRepository, operationRepository,
-                eventRepository, providerRegistry, carrierConfigRepository, auditLogService, self);
+                eventRepository, providerRegistry, carrierConfigRepository, auditLogService, self, exceptionSource);
         ReflectionTestUtils.setField(order, "id", orderId);
         ReflectionTestUtils.setField(shipment, "id", shipmentId);
         ReflectionTestUtils.setField(operation, "id", operationId);
