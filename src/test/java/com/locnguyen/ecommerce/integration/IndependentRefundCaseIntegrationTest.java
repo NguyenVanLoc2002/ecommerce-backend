@@ -180,6 +180,9 @@ class IndependentRefundCaseIntegrationTest {
         Actor staff=actor("STAFF");
         grant(root,staff,"read","ALLOW",403);
         expect(403,send("GET",BASE,staff,null));
+        String rolePath="/api/v1/admin/roles/ADMIN/permissions";
+        String policyVersion=expect(200,send("GET",rolePath,root,null)).at("/data/version").asText();
+        expect(403,send("PUT",rolePath+"/"+PREFIX+"read?scope=GLOBAL",root,Map.of("granted",true,"version",policyVersion,"reason","Role-wide grant must fail")));
     }
 
     @Test
@@ -188,10 +191,16 @@ class IndependentRefundCaseIntegrationTest {
         JsonNode c=create(p,60);
         expect(422,send("POST",BASE,maker,createBody(p,50)));
         expect(409,send("POST",LEGACY+"/"+p.getId()+"/refund",root,Map.of("amount",1,"reason","Blocked legacy")));
+        assertThatThrownBy(()->jdbc.update("INSERT INTO payment_refunds(id,payment_id,refund_code,amount,status,created_at,updated_at) VALUES(?,?,?,?, 'PENDING', NOW(),NOW())",
+                UUID.randomUUID().toString(),p.getId().toString(),"OLD-"+UUID.randomUUID(),BigDecimal.ONE))
+                .isInstanceOf(org.springframework.dao.DataAccessException.class);
         assertThatThrownBy(()->refundService.getReservedReturnAllocations(p.getOrder().getId()))
                 .isInstanceOf(AppException.class).extracting("errorCode").isEqualTo(ErrorCode.RETURN_REFUND_REVIEW_REQUIRED);
         JsonNode unknown=act(act(act(c,"approve",checker),"begin",executor),"mark-unknown",executor);
         expect(422,send("POST",BASE,maker,createBody(p,50)));
+        assertThatThrownBy(()->jdbc.update("UPDATE payment_refunds SET status='COMPLETED' WHERE id=?",unknown.path("refundId").asText()))
+                .isInstanceOf(org.springframework.dao.DataAccessException.class);
+        assertThat(jdbc.queryForObject("SELECT status FROM payment_refunds WHERE id=?",String.class,unknown.path("refundId").asText())).isEqualTo("PROCESSING");
         assertThatThrownBy(()->jdbc.update("UPDATE independent_refund_control SET enabled=FALSE WHERE id=1"))
                 .isInstanceOf(org.springframework.dao.DataAccessException.class);
         Map<String,Object> release=command(unknown);
@@ -257,9 +266,12 @@ class IndependentRefundCaseIntegrationTest {
     void currencyMismatchAndExactOriginalRateAndUnpaidCod() throws Exception {
         Payment usd=paid(true,true);
         JsonNode executing=act(act(create(usd,40),"approve",checker),"begin",executor);
+        var grouped=evidence(executing,"batch-only","USD","4.00");grouped.put("evidenceKind","GROUPED_PAYOUT");
+        expect(400,send("POST",path(executing,"submit-evidence"),executor,grouped));
         expect(400,send("POST",path(executing,"submit-evidence"),executor,evidence(executing,"bad-currency","VND","40.00")));
         expect(409,send("POST",path(executing,"submit-evidence"),executor,evidence(executing,"bad-rate","USD","3.99")));
         JsonNode pending=submit(executing,"exact-rate-"+UUID.randomUUID(),"USD","4.00");
+        expect(400,send("POST",path(pending,"verify"),verifier,command(pending)));
         act(pending,"verify",verifier);
         assertThat(paymentStatus(usd)).isEqualTo("PARTIALLY_REFUNDED");
         Payment mismatched=paid(true,true);
@@ -301,6 +313,31 @@ class IndependentRefundCaseIntegrationTest {
         assertThat(expect(200,send("POST",path(pending,"verify"),verifier,verify)).at("/data/id")).isEqualTo(settled.path("id"));
         assertThat(refundEvents(p)).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM independent_refund_settlements WHERE case_id=?",Integer.class,settled.path("id").asText())).isEqualTo(1);
+    }
+
+    @Test
+    void concurrentReturnEvidenceAndIndependentVerificationSerializeAcrossPayments() throws Exception {
+        Payment p=paid(false,true), other=paid(false,true);
+        String same="race-single-"+UUID.randomUUID();
+        JsonNode candidate=prepare(p,20,same);
+        UUID returnId=createSyntheticReturn(other);
+        refundService.initiateReturnRefund(other.getOrder().getId(),returnId,List.of(),new BigDecimal("10.00"));
+        var start=new java.util.concurrent.CountDownLatch(1);
+        var attempt=java.util.concurrent.CompletableFuture.supplyAsync(()->{
+            try {
+                assertThat(start.await(15,TimeUnit.SECONDS)).isTrue();
+                refundService.submitCodReturnRefundEvidence(other.getOrder().getId(),returnId,same,"return-maker");
+                return 200;
+            } catch(AppException ex) {
+                assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.CONFLICT);return 409;
+            } catch(InterruptedException ex) {Thread.currentThread().interrupt();throw new IllegalStateException(ex);}
+        });
+        var caseAttempt=http.sendAsync(request("POST",path(candidate,"verify"),verifier,verifyCommand(candidate)),HttpResponse.BodyHandlers.ofString());
+        start.countDown();
+        int left=caseAttempt.get(25,TimeUnit.SECONDS).statusCode(),right=attempt.get(25,TimeUnit.SECONDS);
+        assertThat(List.of(left,right)).containsExactlyInAnyOrder(200,409);
+        if(right==200) refundService.confirmCodReturnRefund(other.getOrder().getId(),returnId,"return-checker");
+        assertThat(refundEvents(p)+refundEvents(other)).isEqualTo(1);
     }
 
     @Test

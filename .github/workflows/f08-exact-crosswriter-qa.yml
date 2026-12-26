@@ -1,0 +1,47 @@
+name: F08 targeted exact app and cross-writer QA
+on:
+  push:
+    branches:
+      - 'qa/f08-exact-crosswriter-1fae0a9'
+permissions:
+  contents: read
+jobs:
+  targeted:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      APP_CANDIDATE: '1fae0a9546f0120dced3908c946fe3dc578e108f'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Exact app source provenance
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD:src/main)" = "$(git rev-parse "$APP_CANDIDATE":src/main)"
+          test "$(git rev-parse HEAD:pom.xml)" = "$(git rev-parse "$APP_CANDIDATE":pom.xml)"
+          test "$(git diff --name-only "$APP_CANDIDATE" HEAD | sort)" = "$(printf '%s\n' '.github/workflows/f08-exact-crosswriter-qa.yml' 'src/test/java/com/locnguyen/ecommerce/integration/IndependentRefundCaseIntegrationTest.java' | sort)"
+          mkdir -p qa-evidence
+          printf 'application_sha=%s\nqa_launcher_sha=%s\n' "$APP_CANDIDATE" "$(git rev-parse HEAD)" | tee qa-evidence/provenance.txt
+          sha256sum src/test/java/com/locnguyen/ecommerce/integration/IndependentRefundCaseIntegrationTest.java | tee -a qa-evidence/provenance.txt
+          git diff "$APP_CANDIDATE" HEAD -- src/test/java/com/locnguyen/ecommerce/integration/IndependentRefundCaseIntegrationTest.java > qa-evidence/test-only.patch
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+      - name: Isolated MariaDB Redis real HTTP F08 QA
+        run: |
+          set -euo pipefail
+          docker info --format '{{.ServerVersion}}'
+          bash ./mvnw -B -ntp -Dapi.version=1.44 -Dtest=IndependentRefundCaseIntegrationTest test | tee qa-evidence/test-output.log
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: f08-exact-crosswriter-evidence
+          path: |
+            qa-evidence/
+            target/surefire-reports/TEST-com.locnguyen.ecommerce.integration.IndependentRefundCaseIntegrationTest.xml
+          if-no-files-found: error
+          retention-days: 14
