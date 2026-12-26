@@ -570,6 +570,27 @@ class IndependentRefundCaseIntegrationTest {
         assertThat(customers.findById(customer.getId()).orElseThrow().getQualifyingPoints()).isZero();
         assertThat(orders.findById(order.getId()).orElseThrow().getMembershipSnapshot().isNeedsReconciliation()).isFalse();
         assertThat(refundEvents(p)).isEqualTo(2);
+        // FIN-01 technical coverage proof: only canonical financial rows enter the prospective bucket.
+        Payment legacyUnknown=paid(false,true);
+        long lower=new UtcEpochMicrosConverter().convertToDatabaseColumn(FIN_BOUNDARY.minusSeconds(86_400));
+        long upper=new UtcEpochMicrosConverter().convertToDatabaseColumn(FIN_BOUNDARY.plusSeconds(86_400));
+        String knownPaymentId=p.getId().toString(),unknownPaymentId=legacyUnknown.getId().toString();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM payments WHERE id IN (?,?)",Integer.class,knownPaymentId,unknownPaymentId)).isEqualTo(2);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM payments WHERE id IN (?,?) AND collection_recorded_at_utc_us IS NULL",Integer.class,knownPaymentId,unknownPaymentId)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM payments WHERE id IN (?,?) AND collection_recorded_at_utc_us>=? AND collection_recorded_at_utc_us<?",Integer.class,knownPaymentId,unknownPaymentId,lower,upper)).isEqualTo(1);
+        BigDecimal collected=jdbc.queryForObject("SELECT SUM(amount) FROM payments WHERE id IN (?,?) AND collection_recorded_at_utc_us>=? AND collection_recorded_at_utc_us<?",BigDecimal.class,knownPaymentId,unknownPaymentId,lower,upper);
+        assertThat(collected).isEqualByComparingTo(p.getAmount());
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM orders WHERE id IN (?,?) AND creation_recorded_at_utc_us>=? AND creation_recorded_at_utc_us<?",Integer.class,orderId,legacyUnknown.getOrder().getId().toString(),lower,upper)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT COUNT(DISTINCT id) FROM payment_refunds WHERE payment_id=? AND status='COMPLETED' AND completion_recorded_at_utc_us>=? AND completion_recorded_at_utc_us<?",Integer.class,knownPaymentId,lower,upper)).isEqualTo(2);
+        BigDecimal canonicalRefunded=jdbc.queryForObject("SELECT SUM(amount) FROM payment_refunds WHERE payment_id=? AND status='COMPLETED' AND completion_recorded_at_utc_us>=? AND completion_recorded_at_utc_us<?",BigDecimal.class,knownPaymentId,lower,upper);
+        assertThat(canonicalRefunded).isEqualByComparingTo(p.getAmount());
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM independent_refund_settlements s JOIN payment_refunds r ON r.id=s.refund_id WHERE r.payment_id=?",Integer.class,knownPaymentId)).isEqualTo(2);
+        BigDecimal registryAmount=jdbc.queryForObject("SELECT SUM(s.amount) FROM independent_refund_settlements s JOIN payment_refunds r ON r.id=s.refund_id WHERE r.payment_id=?",BigDecimal.class,knownPaymentId);
+        assertThat(registryAmount).isEqualByComparingTo(canonicalRefunded);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM independent_refund_history h JOIN independent_refund_cases c ON c.id=h.case_id WHERE c.payment_id=?",Integer.class,knownPaymentId)).isGreaterThan(2);
+        assertThat(collected.subtract(canonicalRefunded)).isEqualByComparingTo(BigDecimal.ZERO);
+        assertThat(canonicalRefunded.add(registryAmount)).isEqualByComparingTo(p.getAmount().multiply(BigDecimal.valueOf(2)));
+        System.out.printf("FIN01_COVERAGE known_payment_rows=1 unknown_payment_rows=1 canonical_completed_refunds=2 registry_rows=2 collected=%s refunded=%s net=%s registry_not_a_second_event=true mariadb=%s%n",collected,canonicalRefunded,collected.subtract(canonicalRefunded),jdbc.queryForObject("SELECT VERSION()",String.class));
         assertThat(jdbc.queryForList("SELECT source_type FROM customer_membership_ledger WHERE order_id=?",orderId))
                 .extracting(row->row.get("source_type")).contains("ORDER_COMPLETED","RECONCILIATION_REQUIRED","REFUND_SETTLED");
         assertThat(jdbc.queryForList("SELECT id,on_hand,reserved FROM inventories WHERE id=?",inventoryId)).isEqualTo(stock);

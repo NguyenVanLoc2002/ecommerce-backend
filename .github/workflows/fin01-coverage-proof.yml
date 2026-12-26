@@ -1,0 +1,62 @@
+name: FIN-01 canonical coverage proof
+on:
+  push:
+    branches: ['qa/fin01-coverage-proof-b8d2b97']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      TZ: Asia/Ho_Chi_Minh
+      JAVA_TOOL_OPTIONS: -Duser.timezone=Asia/Ho_Chi_Minh
+      SPRING_PROFILES_ACTIVE: test
+      APP_CANDIDATE: 'b8d2b9720c908df66d3490db8972be023dd9db32'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Exact candidate application and test-only QA delta
+        run: |
+          set -euo pipefail
+          git diff --exit-code "$APP_CANDIDATE" HEAD -- src/main pom.xml
+          test "$(git diff --name-only "$APP_CANDIDATE" HEAD | wc -l)" -eq 2
+          mkdir -p qa-evidence/junit
+          printf 'application_sha=%s\nqa_launcher_sha=%s\nzone=%s\n' "$APP_CANDIDATE" "$(git rev-parse HEAD)" "$TZ" > qa-evidence/provenance.txt
+          git diff "$APP_CANDIDATE" HEAD -- 'src/test/java/com/locnguyen/ecommerce/integration/IndependentRefundCaseIntegrationTest.java' > qa-evidence/test-only.diff
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+      - name: Real F08 settlement and canonical coverage queries
+        run: |
+          set +e
+          bash ./mvnw -B -ntp -Dapi.version=1.44 '-Dtest=IndependentRefundCaseIntegrationTest#actualCheckoutPartialAndFullSettlementPreserveInvoiceMembershipInventoryAndVatSnapshot' test > /tmp/fin01-coverage.log 2>&1
+          result=$?
+          set -e
+          grep -E 'FIN01_COVERAGE|Tests run:|BUILD (SUCCESS|FAILURE)|^\[ERROR\]' /tmp/fin01-coverage.log | tail -40 || true
+          exit "$result"
+      - name: Sanitized output
+        if: always()
+        run: |
+          grep -E '^FIN01_COVERAGE|Tests run:|BUILD (SUCCESS|FAILURE)' /tmp/fin01-coverage.log > qa-evidence/coverage.log || true
+          python3 - <<'PY'
+          import pathlib,xml.etree.ElementTree as E
+          for p in pathlib.Path('target/surefire-reports').glob('TEST-*.xml'):
+              root=E.parse(p).getroot()
+              for node in root.iter():
+                  for child in list(node):
+                      if child.tag in ('properties','system-out','system-err'): node.remove(child)
+                      elif child.tag in ('error','failure'):
+                          child.text='Redacted; consult restricted GitHub CI for details.'
+                          child.attrib.pop('message',None)
+              E.ElementTree(root).write(pathlib.Path('qa-evidence/junit')/p.name,encoding='utf-8',xml_declaration=True)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fin01-canonical-coverage-proof
+          path: qa-evidence/
