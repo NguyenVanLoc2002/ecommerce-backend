@@ -59,17 +59,17 @@ public class IndependentRefundCaseRepository {
         return new PageImpl<>(data, pageable, count == null ? 0 : count);
     }
 
-    public void create(UUID id, UUID actorId, Create command, Snapshot snapshot, LocalDateTime now) {
+    public void create(UUID id, UUID actorId, Create command, Snapshot snapshot, LocalDateTime now, String observedAt) {
         jdbc.update("""
                 INSERT INTO independent_refund_cases
                   (id,payment_id,amount,currency,original_provider_currency,original_provider_amount,
                    original_exchange_rate,collection_evidence_id,reason_category,reason,state,revision,
-                   maker_id,created_at,updated_at)
-                VALUES (?,?,?,?,?,?,?,?,?,?,'REQUESTED',0,?,?,?)
+                   maker_id,created_at,updated_at,collection_observed_at_utc)
+                VALUES (?,?,?,?,?,?,?,?,?,?,'REQUESTED',0,?,?,?,?)
                 """, id.toString(), command.paymentId().toString(), command.amount(), "VND",
                 snapshot.providerCurrency(), snapshot.providerAmount(), snapshot.exchangeRate(),
                 snapshot.eligibility().collectionEvidenceId().toString(), command.reasonCategory().name(),
-                command.reason(), actorId.toString(), now, now);
+                command.reason(), actorId.toString(), now, now, observedAt);
     }
 
     public void bind(UUID caseId, UUID refundId) {
@@ -80,13 +80,13 @@ public class IndependentRefundCaseRepository {
     }
 
     public void transition(Case before, State after, UUID checker, UUID executor, UUID verifier,
-                           Command evidence, LocalDateTime now, String recordedAt, String verifiedAt) {
+                           Command evidence, LocalDateTime now, String recordedAt, String verifiedAt, String approvedAt, Boolean confirmed) {
         int changed = jdbc.update("""
                 UPDATE independent_refund_cases SET state=?, revision=revision+1,
                     checker_id=?,executor_id=?,verifier_id=?,
                     settlement_account=?,settlement_reference=?,settlement_currency=?,settlement_amount=?,evidence_ref=?,
                     evidence_source=?,actual_transfer_at=?,evidence_recorded_at=?,evidence_revision=?,verified_at_utc=?,
-                    updated_at=?
+                    approved_at_utc=?,confirmed_collection_before_transfer=?,updated_at=?
                 WHERE id=? AND revision=? AND state=?
                 """, after.name(), str(checker), str(executor), str(verifier),
                 evidence == null ? before.settlementAccount() : evidence.settlementAccount(),
@@ -98,7 +98,9 @@ public class IndependentRefundCaseRepository {
                 evidence == null ? before.actualTransferAt() : evidence.actualTransferAt(),
                 evidence == null ? before.evidenceRecordedAt() : recordedAt,
                 evidence == null ? before.evidenceRevision() : Long.toString(Long.parseLong(before.writeVersion())+1),
-                verifiedAt == null ? before.verifiedAt() : verifiedAt, now, before.id().toString(),
+                verifiedAt == null ? before.verifiedAt() : verifiedAt,
+                approvedAt == null ? before.approvedAt() : approvedAt,
+                confirmed == null ? before.confirmedCollectionBeforeTransfer() : confirmed, now, before.id().toString(),
                 Long.parseLong(before.writeVersion()), before.state().name());
         if (changed != 1) throw new AppException(ErrorCode.CONCURRENT_MODIFICATION);
     }
@@ -107,8 +109,8 @@ public class IndependentRefundCaseRepository {
                         State before, State after, String evidenceRef, LocalDateTime now) {
         jdbc.update("""
                 INSERT INTO independent_refund_history(case_id,revision,actor_id,action,reason,before_state,
-                    after_state,evidence_ref,created_at,evidence_source,actual_transfer_at,evidence_recorded_at,verified_at_utc,evidence_revision)
-                SELECT ?,?,?,?,?,?,?,?,?,evidence_source,actual_transfer_at,evidence_recorded_at,verified_at_utc,evidence_revision
+                    after_state,evidence_ref,created_at,evidence_source,actual_transfer_at,evidence_recorded_at,verified_at_utc,evidence_revision,collection_observed_at_utc,approved_at_utc,confirmed_collection_before_transfer)
+                SELECT ?,?,?,?,?,?,?,?,?,evidence_source,actual_transfer_at,evidence_recorded_at,verified_at_utc,evidence_revision,collection_observed_at_utc,approved_at_utc,confirmed_collection_before_transfer
                 FROM independent_refund_cases WHERE id=?
                 """, id.toString(), revision, actor.toString(), action, reason,
                 before == null ? null : before.name(), after.name(), evidenceRef, now,id.toString());
@@ -123,7 +125,8 @@ public class IndependentRefundCaseRepository {
                 """, (rs, n) -> new History(rs.getLong("revision"), uuid(rs,"actor_id"),rs.getString("action"),
                 rs.getString("reason"), state(rs,"before_state"),state(rs,"after_state"),rs.getString("evidence_ref"),
                 rs.getString("evidence_source"),rs.getString("actual_transfer_at"),rs.getString("evidence_recorded_at"),
-                rs.getString("verified_at_utc"),rs.getString("evidence_revision"),rs.getTimestamp("created_at").toLocalDateTime()),
+                rs.getString("verified_at_utc"),rs.getString("evidence_revision"),rs.getString("collection_observed_at_utc"),rs.getString("approved_at_utc"),
+                rs.getObject("confirmed_collection_before_transfer",Boolean.class),rs.getTimestamp("created_at").toLocalDateTime()),
                 id.toString(), pageable.getPageSize(), pageable.getOffset());
         return new PageImpl<>(items,pageable,count == null ? 0 : count);
     }
@@ -154,10 +157,10 @@ public class IndependentRefundCaseRepository {
             jdbc.update("""
                     INSERT INTO independent_refund_settlements(identity_hash,reference_key,case_id,refund_id,account_label,
                         currency,amount,evidence_ref,verified_by,verified_at,evidence_source,actual_transfer_at,
-                        evidence_recorded_at,evidence_revision,verified_at_utc) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                        evidence_recorded_at,evidence_revision,verified_at_utc,collection_observed_at_utc,approved_at_utc,confirmed_collection_before_transfer) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                     """, identityHash,referenceKey,view.id().toString(),view.refundId().toString(),
                     view.settlementAccount(),view.settlementCurrency(),view.settlementAmount(),view.evidenceRef(),actor.toString(),now,view.evidenceSource(),view.actualTransferAt(),
-                    view.evidenceRecordedAt(),view.evidenceRevision(),verifiedAt);
+                    view.evidenceRecordedAt(),view.evidenceRevision(),verifiedAt,view.collectionObservedAt(),view.approvedAt(),true);
         } catch (DuplicateKeyException ex) {
             throw new AppException(ErrorCode.CONFLICT, "Actual transfer has already been verified");
         }
@@ -172,7 +175,8 @@ public class IndependentRefundCaseRepository {
                 rs.getString("reason"),rs.getString("settlement_account"),rs.getString("settlement_reference"),
                 rs.getString("settlement_currency"),rs.getBigDecimal("settlement_amount"),rs.getString("evidence_ref"),
                 rs.getString("evidence_source"),rs.getString("actual_transfer_at"),rs.getString("evidence_recorded_at"),
-                rs.getString("verified_at_utc"),rs.getString("evidence_revision"),rs.getTimestamp("created_at").toLocalDateTime(),rs.getTimestamp("updated_at").toLocalDateTime(),List.of());
+                rs.getString("verified_at_utc"),rs.getString("evidence_revision"),rs.getString("collection_observed_at_utc"),rs.getString("approved_at_utc"),
+                rs.getObject("confirmed_collection_before_transfer",Boolean.class),rs.getTimestamp("created_at").toLocalDateTime(),rs.getTimestamp("updated_at").toLocalDateTime(),List.of());
         return new Row(view,rs.getString("original_provider_currency"),rs.getBigDecimal("original_provider_amount"),
                 rs.getBigDecimal("original_exchange_rate"),uuid(rs,"collection_evidence_id"));
     }

@@ -243,6 +243,9 @@ class IndependentRefundCaseIntegrationTest {
         assertThatThrownBy(()->jdbc.update("UPDATE independent_refund_cases SET actual_transfer_at='2025-01-04T09:15:00Z' WHERE id=?",
                 pending.path("id").asText())).isInstanceOf(org.springframework.dao.DataAccessException.class);
         var verify=verifyCommand(pending);
+        var unconfirmed=new HashMap<>(verify);unconfirmed.remove("confirmedCollectionBeforeTransfer");
+        expect(400,send("POST",path(pending,"verify"),verifier,unconfirmed));
+        assertThat(pending.path("chronologyStatus").asText()).isEqualTo("DOCUMENTARY_CONFIRMATION_REQUIRED");
         jdbc.execute("CREATE TRIGGER f08_fixture_provenance_fail BEFORE INSERT ON independent_refund_history FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='F08 synthetic provenance rollback'");
         try {
             assertThat(send("POST",path(pending,"verify"),verifier,verify).statusCode()).isGreaterThanOrEqualTo(400);
@@ -254,13 +257,16 @@ class IndependentRefundCaseIntegrationTest {
         JsonNode settled=expect(200,send("POST",path(pending,"verify"),verifier,verify)).path("data");
         expect(200,send("POST",path(pending,"verify"),verifier,verify));
         JsonNode rebound=detail(settled);
-        for(String field:List.of("actualTransferAt","evidenceSource","evidenceRecordedAt","evidenceRevision")) {
+        for(String field:List.of("actualTransferAt","evidenceSource","evidenceRecordedAt","evidenceRevision","collectionObservedAt","approvedAt")) {
             assertThat(rebound.path(field)).isEqualTo(pending.path(field));
         }
         assertThat(Instant.parse(rebound.path("verifiedAt").asText()))
                 .isAfterOrEqualTo(Instant.parse(rebound.path("evidenceRecordedAt").asText()));
         JsonNode history=expect(200,send("GET",BASE+"/"+settled.path("id").asText()+"/history",maker,null)).path("data");
         assertThat(history.at("/items/0/action").asText()).isEqualTo("verify");
+        assertThat(history.at("/items/0/confirmedCollectionBeforeTransfer").asBoolean()).isTrue();
+        assertThat(rebound.path("confirmedCollectionBeforeTransfer").asBoolean()).isTrue();
+        assertThat(history.at("/items/0/approvedAt")).isEqualTo(rebound.path("approvedAt"));
         assertThat(history.at("/items/0/actualTransferAt")).isEqualTo(rebound.path("actualTransferAt"));
         assertThat(history.at("/items/0/verifiedAt")).isEqualTo(rebound.path("verifiedAt"));
         assertThat(history.at("/items/1/action").asText()).isEqualTo("submit-evidence");
@@ -268,6 +274,50 @@ class IndependentRefundCaseIntegrationTest {
         assertThat(history.at("/items/1/verifiedAt").isNull() || history.at("/items/1/verifiedAt").isMissingNode()).isTrue();
         assertThat(jdbc.queryForObject("SELECT actual_transfer_at FROM independent_refund_settlements WHERE case_id=?",String.class,settled.path("id").asText())).isEqualTo(rebound.path("actualTransferAt").asText());
         assertThat(refundEvents(p)).isEqualTo(1);
+    }
+
+    @Test
+    void chronologyRejectsBeforeApprovalAndMissingTrustedMilestoneAndComparesOffsetsByInstant() throws Exception {
+        Payment p=paid(false,true);
+        JsonNode executing=act(act(create(p,20),"approve",checker),"begin",executor);
+        var early=evidence(executing,"early-"+UUID.randomUUID(),"VND","20.00");
+        Instant approved=Instant.parse(executing.path("approvedAt").asText());
+        early.put("actualTransferAt",java.time.format.DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(approved.minusSeconds(1).atOffset(java.time.ZoneOffset.ofHours(7))));
+        JsonNode pending=expect(200,send("POST",path(executing,"submit-evidence"),executor,early)).path("data");
+        assertThat(pending.path("chronologyStatus").asText()).isEqualTo("CONTRADICTORY");
+        expect(409,send("POST",path(pending,"verify"),verifier,verifyCommand(pending)));
+        assertThat(detail(pending).path("state").asText()).isEqualTo("VERIFY_PENDING");
+        assertThat(detail(pending).path("actualTransferAt")).isEqualTo(pending.path("actualTransferAt"));
+        assertThat(held(p)).isEqualByComparingTo("20");
+        assertThat(refundEvents(p)).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM independent_refund_settlements WHERE case_id=?",Integer.class,pending.path("id").asText())).isZero();
+        assertThatThrownBy(()->jdbc.update("UPDATE independent_refund_cases SET approved_at_utc=NULL WHERE id=?",pending.path("id").asText())).isInstanceOf(org.springframework.dao.DataAccessException.class);
+
+        // Equality at the approval instant is allowed; different source offset is retained.
+        Payment same=paid(false,true);
+        JsonNode second=act(act(create(same,20),"approve",checker),"begin",executor);
+        var exact=evidence(second,"same-instant-"+UUID.randomUUID(),"VND","20.00");
+        exact.put("actualTransferAt",java.time.format.DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(Instant.parse(second.path("approvedAt").asText()).atOffset(java.time.ZoneOffset.ofHours(-5))));
+        JsonNode proof=expect(200,send("POST",path(second,"submit-evidence"),executor,exact)).path("data");
+        assertThat(OffsetDateTime.parse(proof.path("actualTransferAt").asText()).toInstant()).isEqualTo(Instant.parse(proof.path("approvedAt").asText()));
+        var confirmed=verifyCommand(proof);
+        expect(200,send("POST",path(proof,"verify"),verifier,confirmed));
+        expect(200,send("POST",path(proof,"verify"),verifier,confirmed));
+        assertThat(refundEvents(same)).isEqualTo(1);
+
+        // Fixture models an old writer's APPROVED row without timezone provenance.
+        // Its canonical reservation exists; migrated old rows are nullable, never backfilled.
+        Payment old=paid(false,true);
+        JsonNode requested=create(old,20);
+        jdbc.update("UPDATE independent_refund_cases SET state='APPROVED',revision=revision+1,checker_id=? WHERE id=?",checker.id().toString(),requested.path("id").asText());
+        JsonNode oldExecuting=act(detail(requested),"begin",executor);
+        JsonNode oldPending=submit(oldExecuting,"missing-approved-time-"+UUID.randomUUID(),"VND","20.00");
+        assertThat(oldPending.path("chronologyStatus").asText()).isEqualTo("MISSING_TRUSTED_MILESTONE");
+        expect(409,send("POST",path(oldPending,"verify"),verifier,verifyCommand(oldPending)));
+        assertThat(detail(oldPending).path("state").asText()).isEqualTo("VERIFY_PENDING");
+        assertThat(held(old)).isEqualByComparingTo("20");
+        assertThat(refundEvents(old)).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM independent_refund_settlements WHERE case_id=?",Integer.class,oldPending.path("id").asText())).isZero();
     }
 
     @Test
@@ -729,7 +779,7 @@ class IndependentRefundCaseIntegrationTest {
         command.put("evidenceRef","receipt-fixture-"+UUID.randomUUID());
         command.put("evidenceKind","SINGLE_TRANSFER");
         command.put("evidenceSource","BANK_TRANSFER_RECEIPT");
-        command.put("actualTransferAt","2025-01-02T09:15:00+07:00");return command;
+        command.put("actualTransferAt", java.time.format.DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(Instant.now().atOffset(java.time.ZoneOffset.ofHours(7))));return command;
     }
     private JsonNode act(JsonNode c,String action,Actor actor)throws Exception {
         return expect(200,send("POST",path(c,action),actor,"verify".equals(action)?verifyCommand(c):command(c))).path("data");
@@ -745,6 +795,7 @@ class IndependentRefundCaseIntegrationTest {
     private Map<String,Object> verifyCommand(JsonNode c) {
         Map<String,Object> result=command(c);
         result.put("confirmedSingleTransfer",true);
+        result.put("confirmedCollectionBeforeTransfer",true);
         return result;
     }
     private String paymentStatus(Payment p) {return jdbc.queryForObject("SELECT status FROM payments WHERE id=?",String.class,p.getId().toString());}

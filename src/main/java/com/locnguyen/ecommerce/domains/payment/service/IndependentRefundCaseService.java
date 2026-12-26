@@ -117,7 +117,7 @@ public class IndependentRefundCaseService {
         }
         UUID id = UUID.randomUUID();
         LocalDateTime now = LocalDateTime.now();
-        repository.create(id,actor.id(),command,snapshot,now);
+        repository.create(id,actor.id(),command,snapshot,now,Instant.now().toString());
         var reserved = refunds.reserveIndependentRefund(command.paymentId(),
                 new RefundRequest(command.amount(), command.reason(), null),id);
         repository.bind(id,reserved.id());
@@ -148,8 +148,8 @@ public class IndependentRefundCaseService {
         Case before = row.view();
         if (!command.writeVersion().equals(before.writeVersion())) throw new AppException(ErrorCode.CONCURRENT_MODIFICATION);
         if ("verify".equals(action) && before.state()==State.VERIFY_PENDING
-                && !actor.id().equals(before.executorId()) && !completeEvidence(before)) {
-            throw new AppException(ErrorCode.CONFLICT, "Stored transfer provenance incomplete");
+                && !actor.id().equals(before.executorId()) && (!completeEvidence(before) || !chronologyValid(before))) {
+            throw new AppException(ErrorCode.CONFLICT, "Stored transfer provenance or financial chronology incomplete or contradictory");
         }
         if (!actions(before,actor,capabilities(actor)).contains(action)) {
             if (!validState(action,before.state())) throw new AppException(ErrorCode.CONFLICT, "Refund case state changed");
@@ -163,8 +163,9 @@ public class IndependentRefundCaseService {
         LocalDateTime now=LocalDateTime.now();
         String verifiedAt="verify".equals(action) ? Instant.now().toString() : null;
         String recordedAt="submit-evidence".equals(action) ? Instant.now().toString() : null;
+        String approvedAt=null;
         switch (action) {
-            case "approve" -> { next=State.APPROVED; checker=actor.id(); }
+            case "approve" -> { requireCollection(row,snapshot); next=State.APPROVED; checker=actor.id(); approvedAt=Instant.now().toString(); }
             case "reject" -> { next=State.CANCELLED; checker=actor.id(); }
             case "cancel" -> next=State.CANCELLED;
             case "begin" -> {
@@ -188,7 +189,7 @@ public class IndependentRefundCaseService {
                 validateEvidence(row,new Command(before.writeVersion(),command.idempotencyKey(),command.reason(),
                         before.settlementAccount(),before.settlementReference(),before.settlementCurrency(),
                         before.settlementAmount(),before.evidenceRef(),"SINGLE_TRANSFER",true,null,
-                        before.evidenceSource(),before.actualTransferAt()));
+                        before.evidenceSource(),before.actualTransferAt(),true));
                 String referenceKey=before.settlementReference().toLowerCase(Locale.ROOT);
                 String identity=digest(before.settlementAccount().toLowerCase(Locale.ROOT)+"\n"
                         +before.settlementCurrency()+"\n"+referenceKey);
@@ -208,7 +209,8 @@ public class IndependentRefundCaseService {
             default -> throw invalid();
         }
 
-        repository.transition(before,next,checker,executor,verifier,evidence,now,recordedAt,verifiedAt);
+        repository.transition(before,next,checker,executor,verifier,evidence,now,recordedAt,verifiedAt,approvedAt,
+                "verify".equals(action) ? command.confirmedCollectionBeforeTransfer() : null);
         if (next == State.EXECUTING) {
             refunds.changeIndependentReservation(before.paymentId(),before.refundId(),id,RefundStatus.PROCESSING);
         } else if (next == State.CANCELLED) {
@@ -267,27 +269,31 @@ public class IndependentRefundCaseService {
         String why=reason(input.reason()), id=key(input.idempotencyKey());
         if ("submit-evidence".equals(action)) {
             if (!"SINGLE_TRANSFER".equals(input.evidenceKind()) || input.confirmedSingleTransfer()!=null
-                    || input.confirmedNoDebit()!=null) throw invalid();
+                    || input.confirmedNoDebit()!=null || input.confirmedCollectionBeforeTransfer()!=null) throw invalid();
             return new Command(input.writeVersion(),id,why,
                     alias(input.settlementAccount()),reference(input.settlementReference()),
                     currency(input.settlementCurrency()),money(input.settlementAmount()),evidence(input.evidenceRef()),"SINGLE_TRANSFER",null,null,
-                    evidenceSource(input.evidenceSource()),transferAt(input.actualTransferAt()));
+                    evidenceSource(input.evidenceSource()),transferAt(input.actualTransferAt()),null);
         }
         if (input.settlementAccount()!=null || input.settlementReference()!=null || input.settlementCurrency()!=null
                 || input.settlementAmount()!=null || input.evidenceSource()!=null || input.actualTransferAt()!=null) throw invalid();
         if ("release".equals(action)) {
             if (!Boolean.TRUE.equals(input.confirmedNoDebit()) || input.evidenceKind()!=null
-                    || input.confirmedSingleTransfer()!=null) throw invalid();
-            return new Command(input.writeVersion(),id,why,null,null,null,null,evidence(input.evidenceRef()),null,null,true,null,null);
+                    || input.confirmedSingleTransfer()!=null || input.confirmedCollectionBeforeTransfer()!=null) throw invalid();
+            return new Command(input.writeVersion(),id,why,null,null,null,null,evidence(input.evidenceRef()),null,null,true,null,null,null);
         }
         if ("verify".equals(action)) {
             if (!Boolean.TRUE.equals(input.confirmedSingleTransfer()) || input.evidenceKind()!=null
-                    || input.confirmedNoDebit()!=null || input.evidenceRef()!=null) throw invalid();
-            return new Command(input.writeVersion(),id,why,null,null,null,null,null,null,true,null,null,null);
+                    || input.confirmedNoDebit()!=null || input.evidenceRef()!=null || !Boolean.TRUE.equals(input.confirmedCollectionBeforeTransfer())) throw invalid();
+            return new Command(input.writeVersion(),id,why,null,null,null,null,null,null,true,null,null,null,true);
         }
         if (input.evidenceRef()!=null || input.evidenceKind()!=null || input.confirmedSingleTransfer()!=null
                 || input.confirmedNoDebit()!=null) throw invalid();
-        return new Command(input.writeVersion(),id,why,null,null,null,null,null,null,null,null,null,null);
+        return new Command(input.writeVersion(),id,why,null,null,null,null,null,null,null,null,null,null,null);
+    }
+
+    private static boolean chronologyValid(Case c) {
+        return "DOCUMENTARY_CONFIRMATION_REQUIRED".equals(c.chronologyStatus());
     }
 
     private static boolean completeEvidence(Case c) {
@@ -381,7 +387,7 @@ public class IndependentRefundCaseService {
             if (c.state()==State.EXECUTING || c.state()==State.UNKNOWN) actions.add("submit-evidence");
         }
         if (!executor && caps.canVerify()) {
-            if (c.state()==State.VERIFY_PENDING && completeEvidence(c)) actions.add("verify");
+            if (c.state()==State.VERIFY_PENDING && completeEvidence(c) && chronologyValid(c)) actions.add("verify");
             if (c.state()==State.UNKNOWN || c.state()==State.VERIFY_PENDING) actions.add("release");
         }
         return List.copyOf(actions);
