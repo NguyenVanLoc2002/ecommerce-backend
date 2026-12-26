@@ -389,6 +389,7 @@ class IndependentRefundCaseIntegrationTest {
         Payment first=paid(false,true),second=paid(false,true);
         String same="actual-single-"+UUID.randomUUID();
         JsonNode a=prepare(first,30,same),b=prepare(second,30,same);
+        finClock(FIN_BOUNDARY);
         var aa=http.sendAsync(request("POST",path(a,"verify"),verifier,verifyCommand(a)),HttpResponse.BodyHandlers.ofString());
         var bb=http.sendAsync(request("POST",path(b,"verify"),verifier,verifyCommand(b)),HttpResponse.BodyHandlers.ofString());
         assertThat(List.of(aa.get(25,TimeUnit.SECONDS).statusCode(),bb.get(25,TimeUnit.SECONDS).statusCode()))
@@ -397,6 +398,9 @@ class IndependentRefundCaseIntegrationTest {
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM independent_refund_settlements WHERE reference_key=?",Integer.class,same.toLowerCase(java.util.Locale.ROOT))).isEqualTo(1);
         assertThat(List.of(detail(a).path("state").asText(),detail(b).path("state").asText()))
                 .containsExactlyInAnyOrder("SETTLED","VERIFY_PENDING");
+        for (JsonNode result : List.of(a,b)) {
+            finAssertRefund(result.path("refundCode").asText(),detail(result).path("state").asText().equals("SETTLED") ? FIN_BOUNDARY : null);
+        }
     }
 
     @Test

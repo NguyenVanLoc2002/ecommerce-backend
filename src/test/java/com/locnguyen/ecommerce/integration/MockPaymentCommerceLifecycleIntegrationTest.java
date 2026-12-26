@@ -286,6 +286,8 @@ class MockPaymentCommerceLifecycleIntegrationTest {
             // Exercise actual writer at controlled microseconds, not a post-write ORM fixture edit.
             Instant highPrecision = target.plusNanos(789);
             finClock(highPrecision);
+            orderService.previewOrder(fixture.customer(),input);
+            assertThat(finJdbc.queryForObject("SELECT COUNT(*) FROM orders WHERE customer_id=?",Integer.class,fixture.customer().getId().toString())).isZero();
             var order = orderService.createOrder(fixture.customer(), input, key);
             UUID id = order.getId();
             var payment = paymentRepository.findByOrderId(id).orElseThrow();
@@ -413,6 +415,41 @@ class MockPaymentCommerceLifecycleIntegrationTest {
             System.out.printf("FIN01_ONLINE zone=%s path=%s utcMicros=%d%n",
                     ZoneId.systemDefault(),path,finMicros(target));
         }
+    }
+
+    @Test
+    void fin01WebhookReceiptLogSurvivesButCanonicalCollectionRollsBackAndRetryRecordsNewInstant() throws Exception {
+        var fixture = createFixture();
+        addProductToCart(fixture);
+        finClock(FIN_MIDNIGHT.minusNanos(1_000));
+        var order = checkout(fixture);
+        initiateMockPayment(order,fixture);
+        UUID paymentId = paymentRepository.findByOrderId(order.getId()).orElseThrow().getId();
+        String reference = "fin-hook-rollback-" + UUID.randomUUID();
+        String body = objectMapper.writeValueAsString(Map.of("orderCode",order.getOrderCode(),
+                "providerTxnId",reference,"status","SUCCESS"));
+        finJdbc.execute("CREATE TRIGGER fin01_fail_webhook_audit BEFORE INSERT ON payment_transactions FOR EACH ROW "
+                + "SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='FIN01 synthetic webhook canonical rollback'");
+        try {
+            mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/v1/webhooks/payment/MOCK")
+                    .contentType("application/json").content(body)).andExpect(result -> assertThat(result.getResponse().getStatus()).isGreaterThanOrEqualTo(400));
+            assertCanonical("payments","collection",paymentId,null,null);
+            assertThat(paymentTransactionRepository.findByPaymentIdOrderByCreatedAtDesc(paymentId))
+                    .filteredOn(t -> t.getStatus() == TransactionStatus.SUCCESS).isEmpty();
+            // REQUIRES_NEW initial receipt is deliberately independent of the canonical financial transaction.
+            assertThat(finJdbc.queryForObject("SELECT COUNT(*) FROM payment_webhook_logs WHERE provider_txn_id=? OR payload LIKE ?",
+                    Integer.class,reference,"%"+reference+"%")).isPositive();
+        } finally { finJdbc.execute("DROP TRIGGER IF EXISTS fin01_fail_webhook_audit"); }
+        finClock(FIN_MIDNIGHT.plusNanos(1_000));
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/v1/webhooks/payment/MOCK")
+                .contentType("application/json").content(body)).andExpect(status().isNoContent());
+        assertCanonical("payments","collection",paymentId,FIN_MIDNIGHT.plusNanos(1_000),RecordedEventSource.PAYMENT_WEBHOOK_V1);
+        finClock(FIN_MIDNIGHT.plusSeconds(1));
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/v1/webhooks/payment/MOCK")
+                .contentType("application/json").content(body)).andExpect(status().isNoContent());
+        assertCanonical("payments","collection",paymentId,FIN_MIDNIGHT.plusNanos(1_000),RecordedEventSource.PAYMENT_WEBHOOK_V1);
+        assertThat(paymentTransactionRepository.findByPaymentIdOrderByCreatedAtDesc(paymentId))
+                .filteredOn(t -> t.getStatus() == TransactionStatus.SUCCESS).hasSize(1);
     }
 
     @Test
