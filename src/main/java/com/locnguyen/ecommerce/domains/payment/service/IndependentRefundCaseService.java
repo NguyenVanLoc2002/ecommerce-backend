@@ -25,7 +25,10 @@ import java.math.RoundingMode;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
@@ -144,6 +147,10 @@ public class IndependentRefundCaseService {
         Row row = load(id);
         Case before = row.view();
         if (!command.writeVersion().equals(before.writeVersion())) throw new AppException(ErrorCode.CONCURRENT_MODIFICATION);
+        if ("verify".equals(action) && before.state()==State.VERIFY_PENDING
+                && !actor.id().equals(before.executorId()) && !completeEvidence(before)) {
+            throw new AppException(ErrorCode.CONFLICT, "Stored transfer provenance incomplete");
+        }
         if (!actions(before,actor,capabilities(actor)).contains(action)) {
             if (!validState(action,before.state())) throw new AppException(ErrorCode.CONFLICT, "Refund case state changed");
             throw new AppException(ErrorCode.FORBIDDEN);
@@ -154,6 +161,8 @@ public class IndependentRefundCaseService {
         Command evidence=null;
         String historyEvidence=null;
         LocalDateTime now=LocalDateTime.now();
+        String verifiedAt="verify".equals(action) ? Instant.now().toString() : null;
+        String recordedAt="submit-evidence".equals(action) ? Instant.now().toString() : null;
         switch (action) {
             case "approve" -> { next=State.APPROVED; checker=actor.id(); }
             case "reject" -> { next=State.CANCELLED; checker=actor.id(); }
@@ -175,13 +184,15 @@ public class IndependentRefundCaseService {
                 requireCollection(row,snapshot);
                 // Exact revision contains immutable submitted transfer fields. Verifier cannot
                 // replace them in this request; proof and settlement canonical identity are frozen.
+                if (!completeEvidence(before)) throw new AppException(ErrorCode.CONFLICT, "Stored transfer provenance incomplete");
                 validateEvidence(row,new Command(before.writeVersion(),command.idempotencyKey(),command.reason(),
                         before.settlementAccount(),before.settlementReference(),before.settlementCurrency(),
-                        before.settlementAmount(),before.evidenceRef(),"SINGLE_TRANSFER",true,null));
+                        before.settlementAmount(),before.evidenceRef(),"SINGLE_TRANSFER",true,null,
+                        before.evidenceSource(),before.actualTransferAt()));
                 String referenceKey=before.settlementReference().toLowerCase(Locale.ROOT);
                 String identity=digest(before.settlementAccount().toLowerCase(Locale.ROOT)+"\n"
                         +before.settlementCurrency()+"\n"+referenceKey);
-                repository.claimSettlement(before,actor.id(),identity,referenceKey,now);
+                repository.claimSettlement(before,actor.id(),identity,referenceKey,now,verifiedAt);
                 next=State.SETTLED;
                 verifier=actor.id();
                 historyEvidence=before.evidenceRef();
@@ -197,7 +208,7 @@ public class IndependentRefundCaseService {
             default -> throw invalid();
         }
 
-        repository.transition(before,next,checker,executor,verifier,evidence,now);
+        repository.transition(before,next,checker,executor,verifier,evidence,now,recordedAt,verifiedAt);
         if (next == State.EXECUTING) {
             refunds.changeIndependentReservation(before.paymentId(),before.refundId(),id,RefundStatus.PROCESSING);
         } else if (next == State.CANCELLED) {
@@ -239,6 +250,8 @@ public class IndependentRefundCaseService {
     private static void validateEvidence(Row row, Command c) {
         String expected = row.providerCurrency() == null ? "VND" : row.providerCurrency();
         if (!expected.equals(c.settlementCurrency()) || c.settlementAmount() == null) throw invalid();
+        evidenceSource(c.evidenceSource());
+        transferAt(c.actualTransferAt());
         BigDecimal canonical = row.view().amount();
         BigDecimal actual = money(c.settlementAmount());
         if ("VND".equals(expected)) {
@@ -257,23 +270,44 @@ public class IndependentRefundCaseService {
                     || input.confirmedNoDebit()!=null) throw invalid();
             return new Command(input.writeVersion(),id,why,
                     alias(input.settlementAccount()),reference(input.settlementReference()),
-                    currency(input.settlementCurrency()),money(input.settlementAmount()),evidence(input.evidenceRef()),"SINGLE_TRANSFER",null,null);
+                    currency(input.settlementCurrency()),money(input.settlementAmount()),evidence(input.evidenceRef()),"SINGLE_TRANSFER",null,null,
+                    evidenceSource(input.evidenceSource()),transferAt(input.actualTransferAt()));
         }
         if (input.settlementAccount()!=null || input.settlementReference()!=null || input.settlementCurrency()!=null
-                || input.settlementAmount()!=null) throw invalid();
+                || input.settlementAmount()!=null || input.evidenceSource()!=null || input.actualTransferAt()!=null) throw invalid();
         if ("release".equals(action)) {
             if (!Boolean.TRUE.equals(input.confirmedNoDebit()) || input.evidenceKind()!=null
                     || input.confirmedSingleTransfer()!=null) throw invalid();
-            return new Command(input.writeVersion(),id,why,null,null,null,null,evidence(input.evidenceRef()),null,null,true);
+            return new Command(input.writeVersion(),id,why,null,null,null,null,evidence(input.evidenceRef()),null,null,true,null,null);
         }
         if ("verify".equals(action)) {
             if (!Boolean.TRUE.equals(input.confirmedSingleTransfer()) || input.evidenceKind()!=null
                     || input.confirmedNoDebit()!=null || input.evidenceRef()!=null) throw invalid();
-            return new Command(input.writeVersion(),id,why,null,null,null,null,null,null,true,null);
+            return new Command(input.writeVersion(),id,why,null,null,null,null,null,null,true,null,null,null);
         }
         if (input.evidenceRef()!=null || input.evidenceKind()!=null || input.confirmedSingleTransfer()!=null
                 || input.confirmedNoDebit()!=null) throw invalid();
-        return new Command(input.writeVersion(),id,why,null,null,null,null,null,null,null,null);
+        return new Command(input.writeVersion(),id,why,null,null,null,null,null,null,null,null,null,null);
+    }
+
+    private static boolean completeEvidence(Case c) {
+        return c.evidenceSource()!=null && c.actualTransferAt()!=null && c.evidenceRecordedAt()!=null
+                && c.evidenceRevision()!=null && c.evidenceRevision().equals(c.writeVersion());
+    }
+
+    private static String evidenceSource(String value) {
+        if (!List.of("BANK_TRANSFER_RECEIPT","PROVIDER_TRANSACTION_RECORD","SIGNED_INTERNAL_COD_RECEIPT").contains(value == null ? "" : value)) throw invalid();
+        return value;
+    }
+
+    // Preserve the explicit source offset; no server/browser timezone inference.
+    private static String transferAt(String value) {
+        if (value==null || !value.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?(Z|[+-][0-9]{2}:[0-9]{2})")
+                || value.endsWith("-00:00")) throw invalid();
+        try {
+            if (OffsetDateTime.parse(value).toInstant().isAfter(Instant.now())) throw invalid();
+        } catch (DateTimeParseException ex) { throw invalid(); }
+        return value;
     }
 
     private static String alias(String value) {
@@ -336,18 +370,18 @@ public class IndependentRefundCaseService {
         if (!caps.enabled()) return List.of();
         List<String> actions=new ArrayList<>();
         UUID id=actor.id();
-        boolean maker=id.equals(c.makerId()), checker=id.equals(c.checkerId()), executor=id.equals(c.executorId());
+        boolean maker=id.equals(c.makerId()), executor=id.equals(c.executorId());
         if (c.state()==State.REQUESTED && !maker && caps.canApprove()) {
             actions.add("approve"); actions.add("reject");
         }
         if ((c.state()==State.REQUESTED || c.state()==State.APPROVED) && maker && caps.canRequest()) actions.add("cancel");
-        if (c.state()==State.APPROVED && !maker && !checker && caps.canExecute()) actions.add("begin");
+        if (c.state()==State.APPROVED && caps.canExecute()) actions.add("begin");
         if (executor && caps.canExecute()) {
             if (c.state()==State.EXECUTING) actions.add("mark-unknown");
             if (c.state()==State.EXECUTING || c.state()==State.UNKNOWN) actions.add("submit-evidence");
         }
-        if (!maker && !checker && !executor && caps.canVerify()) {
-            if (c.state()==State.VERIFY_PENDING) actions.add("verify");
+        if (!executor && caps.canVerify()) {
+            if (c.state()==State.VERIFY_PENDING && completeEvidence(c)) actions.add("verify");
             if (c.state()==State.UNKNOWN || c.state()==State.VERIFY_PENDING) actions.add("release");
         }
         return List.copyOf(actions);

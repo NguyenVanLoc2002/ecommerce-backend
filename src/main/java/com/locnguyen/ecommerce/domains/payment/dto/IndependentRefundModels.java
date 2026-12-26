@@ -18,7 +18,8 @@ public final class IndependentRefundModels {
                          String idempotencyKey) {}
     public record Command(String writeVersion, String idempotencyKey, String reason, String settlementAccount,
                           String settlementReference, String settlementCurrency, BigDecimal settlementAmount,
-                          String evidenceRef, String evidenceKind, Boolean confirmedSingleTransfer, Boolean confirmedNoDebit) {}
+                          String evidenceRef, String evidenceKind, Boolean confirmedSingleTransfer, Boolean confirmedNoDebit,
+                          String evidenceSource, String actualTransferAt) {}
     public record Eligibility(UUID paymentId, String paymentCode, UUID orderId, String orderCode,
                               @JsonFormat(shape=JsonFormat.Shape.STRING) BigDecimal amount,
                               @JsonFormat(shape=JsonFormat.Shape.STRING) BigDecimal heldAmount,
@@ -32,18 +33,21 @@ public final class IndependentRefundModels {
                       State state, String writeVersion, UUID makerId, UUID checkerId, UUID executorId,
                       UUID verifierId, ReasonCategory reasonCategory, String reason,
                       String settlementAccount, String settlementReference, String settlementCurrency,
-                      @JsonFormat(shape=JsonFormat.Shape.STRING) BigDecimal settlementAmount, String evidenceRef, LocalDateTime createdAt,
+                      @JsonFormat(shape=JsonFormat.Shape.STRING) BigDecimal settlementAmount, String evidenceRef,
+                      String evidenceSource, String actualTransferAt, String evidenceRecordedAt, String verifiedAt,
+                      String evidenceRevision, LocalDateTime createdAt,
                       LocalDateTime updatedAt, List<String> allowedActions) {
         public Case withActions(List<String> actions) {
             return new Case(id,paymentId,paymentCode,orderId,orderCode,refundId,refundCode,amount,currency,
                     state,writeVersion,makerId,checkerId,executorId,verifierId,reasonCategory,reason,
-                    settlementAccount,settlementReference,settlementCurrency,settlementAmount,evidenceRef,
+                    settlementAccount,settlementReference,settlementCurrency,settlementAmount,evidenceRef,evidenceSource,actualTransferAt,evidenceRecordedAt,verifiedAt,evidenceRevision,
                     createdAt,updatedAt,actions);
         }
     }
     public record Row(Case view, String providerCurrency, BigDecimal providerAmount, BigDecimal exchangeRate,
                       UUID collectionEvidenceId) {}
     public record History(long revision, UUID actorId, String action, String reason, State beforeState,
-                          State afterState, String evidenceRef, LocalDateTime createdAt) {}
+                          State afterState, String evidenceRef, String evidenceSource, String actualTransferAt,
+                          String evidenceRecordedAt, String verifiedAt, String evidenceRevision, LocalDateTime createdAt) {}
     public record Replay(String hash, Case receipt) {}
 }
