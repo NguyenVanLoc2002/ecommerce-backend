@@ -4,7 +4,13 @@ import com.locnguyen.ecommerce.common.auditing.BaseEntity;
 import com.locnguyen.ecommerce.domains.order.entity.Order;
 import com.locnguyen.ecommerce.domains.order.enums.PaymentMethod;
 import com.locnguyen.ecommerce.domains.payment.enums.PaymentRecordStatus;
+import com.locnguyen.ecommerce.common.time.RecordedEventSource;
+import com.locnguyen.ecommerce.common.time.UtcEpochMicrosConverter;
 import jakarta.persistence.*;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.Objects;
+import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
@@ -88,4 +94,22 @@ public class Payment extends BaseEntity {
     @Version
     @Column(name = "version", nullable = false)
     private Long version = 0L;
+
+    /** Null means no trusted prospective UTC provenance, not zero or a guessed historical time. */
+    @Convert(converter = UtcEpochMicrosConverter.class)
+    @Column(name = "collection_recorded_at_utc_us")
+    @Setter(AccessLevel.NONE)
+    private Instant collectionRecordedAtUtc;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "collection_recorded_source", length = 40)
+    @Setter(AccessLevel.NONE)
+    private RecordedEventSource collectionRecordedSource;
+
+    public void recordCollection(Instant instant, RecordedEventSource source) {
+        if (collectionRecordedAtUtc != null || paidAt != null || status == PaymentRecordStatus.PAID
+                || status == PaymentRecordStatus.PARTIALLY_REFUNDED || status == PaymentRecordStatus.REFUNDED) return;
+        collectionRecordedAtUtc = Objects.requireNonNull(instant).truncatedTo(ChronoUnit.MICROS);
+        collectionRecordedSource = Objects.requireNonNull(source);
+    }
 }
