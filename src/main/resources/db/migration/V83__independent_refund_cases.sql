@@ -156,10 +156,16 @@ BEGIN
     DECLARE unresolved_count INT;
     IF NEW.enabled AND NOT OLD.enabled THEN
         SELECT COUNT(*) INTO unresolved_count FROM payment_refunds
-        WHERE independent_case_id IS NULL AND return_id IS NULL AND status IN ('PENDING','PROCESSING');
+        WHERE independent_case_id IS NULL AND (
+            (return_id IS NULL AND status IN ('PENDING','PROCESSING'))
+            OR (status='COMPLETED' AND COALESCE(
+                NULLIF(TRIM(provider_refund_id),''),
+                NULLIF(TRIM(SUBSTRING_INDEX(settlement_reference,':',-1)),'')
+            ) IS NULL)
+        );
         IF NOT NEW.legacy_reconciled OR NEW.activation_receipt IS NULL OR TRIM(NEW.activation_receipt)=''
             OR unresolved_count>0 THEN
-            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Legacy refund holds require reconciliation before activation';
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Legacy holds or completed unknown settlement identity require reconciliation before activation';
         END IF;
     END IF;
     IF OLD.enabled AND NOT NEW.enabled THEN

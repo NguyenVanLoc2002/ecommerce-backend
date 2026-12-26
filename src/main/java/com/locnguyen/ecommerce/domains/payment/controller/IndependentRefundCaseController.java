@@ -41,6 +41,7 @@ public class IndependentRefundCaseController {
         return ApiResponse.success(service.eligibility(paymentId));
     }
     @PostMapping
+    @ResponseStatus(org.springframework.http.HttpStatus.CREATED)
     public ApiResponse<Case> create(@RequestBody Create command) {
         return ApiResponse.created(service.create(command));
     }
