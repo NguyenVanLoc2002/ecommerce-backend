@@ -44,7 +44,6 @@ import com.locnguyen.ecommerce.domains.productvariant.repository.ProductVariantR
 import com.locnguyen.ecommerce.domains.user.enums.RoleName;
 import com.locnguyen.ecommerce.domains.user.repository.RoleRepository;
 import com.locnguyen.ecommerce.domains.invoice.service.InvoiceService;
-import java.net.InetSocketAddress;
 import java.math.BigDecimal;
 import java.net.URI;
 import java.net.http.HttpClient;
