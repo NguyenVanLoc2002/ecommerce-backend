@@ -75,7 +75,8 @@ class ShippingPolicyIntegrationTest {
         oldCatalog = jdbc.queryForList("SELECT * FROM staff_permissions WHERE code <> 'shipping.policy.read' ORDER BY code");
         oldRoleGrants = jdbc.queryForList("SELECT * FROM staff_role_permissions WHERE permission_code <> 'shipping.policy.read' ORDER BY role_id, permission_code");
         oldOverrides = jdbc.queryForList("SELECT * FROM staff_permission_overrides WHERE permission_code <> 'shipping.policy.read' ORDER BY user_id, permission_code, scope_type, scope_key");
-        Flyway.configure().dataSource(source).load().migrate();
+        // Isolate the V79 -> V80 upgrade contract from subsequent permission additions.
+        Flyway.configure().dataSource(source).target("80").load().migrate();
         transaction = new TransactionTemplate(new DataSourceTransactionManager(source));
     }
 

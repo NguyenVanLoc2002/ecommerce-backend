@@ -2,6 +2,7 @@ package com.locnguyen.ecommerce.domains.shipment.service.impl;
 
 import com.locnguyen.ecommerce.common.exception.AppException;
 import com.locnguyen.ecommerce.domains.shipment.service.ShipmentCancellationState;
+import com.locnguyen.ecommerce.domains.shipment.service.ShipmentExceptionSource;
 import com.locnguyen.ecommerce.common.exception.ErrorCode;
 import com.locnguyen.ecommerce.common.response.PagedResponse;
 import com.locnguyen.ecommerce.domains.carrier.entity.Carrier;
@@ -66,6 +67,7 @@ public class ShipmentServiceImpl implements ShipmentService {
     private final CarrierProviderRegistry carrierProviderRegistry;
     private final ShipmentBookingCoordinator bookingCoordinator;
     private final AuditLogService auditLogService;
+    private final ShipmentExceptionSource exceptionSource;
 
     @Override
     @Transactional(readOnly = true)
@@ -216,10 +218,12 @@ public class ShipmentServiceImpl implements ShipmentService {
     @Override
     @Transactional
     public ShipmentResponse updateStatus(UUID shipmentId, UpdateShipmentStatusRequest request) {
-        Shipment shipment = findByIdOrThrow(shipmentId);
-        Order order = orderRepository.findByIdWithLock(shipment.getOrder().getId())
+        UUID orderId = shipmentRepository.findOrderIdByShipmentId(shipmentId)
+                .orElseThrow(() -> new AppException(ErrorCode.SHIPMENT_NOT_FOUND));
+        Order order = orderRepository.findByIdWithLock(orderId)
                 .orElseThrow(() -> new AppException(ErrorCode.ORDER_NOT_FOUND));
-        if (cancellationState.blocksFulfillment(order.getId())) {
+        Shipment shipment = lockCurrentShipment(orderId, shipmentId);
+        if (exceptionSource.blocksManualProgress(order.getId())) {
             throw new AppException(ErrorCode.ORDER_STATUS_INVALID, "Cancellation prevents manual shipment progression");
         }
         ensureShipmentProgressAllowed(order, request.getStatus());
@@ -250,6 +254,7 @@ public class ShipmentServiceImpl implements ShipmentService {
 
         recordEvent(shipment, request.getStatus(), request.getLocation(),
                 request.getDescription(), eventTime);
+        exceptionSource.deliveryTransition(shipment, order.getId(), previousStatus, request.getStatus(), true, null);
 
         log.info("Shipment status updated: id={} {} -> {}",
                 shipmentId, previousStatus, request.getStatus());
@@ -327,9 +332,11 @@ public class ShipmentServiceImpl implements ShipmentService {
     @Override
     @Transactional
     public ShipmentResponse applyProviderUpdate(ShipmentProviderUpdate update) {
-        Shipment shipment = findByIdOrThrow(update.shipmentId());
-        Order order = orderRepository.findByIdWithLock(shipment.getOrder().getId())
+        UUID orderId = shipmentRepository.findOrderIdByShipmentId(update.shipmentId())
+                .orElseThrow(() -> new AppException(ErrorCode.SHIPMENT_NOT_FOUND));
+        Order order = orderRepository.findByIdWithLock(orderId)
                 .orElseThrow(() -> new AppException(ErrorCode.ORDER_NOT_FOUND));
+        Shipment shipment = lockCurrentShipment(orderId, update.shipmentId());
 
         if (update.providerStatus() != null && !update.providerStatus().isBlank()
                 && update.status() != null && shouldTransition(shipment, update.status())) {
@@ -342,7 +349,9 @@ public class ShipmentServiceImpl implements ShipmentService {
             shipment.setProviderTrackingUrl(update.trackingUrl().trim());
         }
 
+        ShipmentStatus previousStatus = shipment.getStatus();
         ShipmentStatus nextStatus = update.status();
+        boolean acceptedTransition = nextStatus != null && shouldTransition(shipment, nextStatus);
         LocalDateTime eventTime = update.eventTime() != null ? update.eventTime() : LocalDateTime.now();
         String description = normalizeOptional(update.description());
         String location = normalizeOptional(update.location());
@@ -350,7 +359,7 @@ public class ShipmentServiceImpl implements ShipmentService {
         if (nextStatus != null) {
             ensureShipmentProgressAllowed(order, nextStatus);
         }
-        if (nextStatus != null && shouldTransition(shipment, nextStatus)) {
+        if (acceptedTransition) {
             shipment.setStatus(nextStatus);
             alignOrderMilestone(order, nextStatus);
             if (nextStatus == ShipmentStatus.DELIVERED) {
@@ -368,8 +377,20 @@ public class ShipmentServiceImpl implements ShipmentService {
             if (description == null) description = "Carrier status: " + nextStatus;
             recordEventIfAbsent(shipment, nextStatus, location, description, eventTime);
         }
+        if (acceptedTransition) {
+            exceptionSource.deliveryTransition(shipment, order.getId(), previousStatus, nextStatus, false, update.providerStatus());
+        }
 
         return shipmentMapper.toResponse(findByIdOrThrow(shipment.getId()));
+    }
+
+    private Shipment lockCurrentShipment(UUID orderId, UUID shipmentId) {
+        Shipment shipment = shipmentRepository.findByOrderIdWithLock(orderId)
+                .filter(item -> item.getId().equals(shipmentId))
+                .orElseThrow(() -> new AppException(ErrorCode.SHIPMENT_NOT_FOUND));
+        // Sync and webhook may already have loaded this entity into the persistence context.
+        exceptionSource.refreshShipment(shipment);
+        return shipment;
     }
 
     private Shipment findByIdOrThrow(UUID id) {

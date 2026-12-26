@@ -128,6 +128,9 @@ public class StaffPermissionManagement {
         RoleName actorRole = requireOtherUser(actor, target);
         Policy policy = permissions.currentPolicy();
         Definition definition = requirePermission(policy, code);
+        if (EffectivePermissions.isShipmentExceptionPermission(code) && actorRole != RoleName.SUPER_ADMIN) {
+            throw new AppException(ErrorCode.FORBIDDEN, "Shipment exception permissions require SUPER_ADMIN per-account grants");
+        }
         if ("shipping.policy.read".equals(code)
                 && (!Scope.GLOBAL.equals(scope) || actorRole != RoleName.SUPER_ADMIN)) {
             throw new AppException(ErrorCode.FORBIDDEN, "Shipping policy read grants are GLOBAL per-account only by SUPER_ADMIN");
@@ -174,6 +177,9 @@ public class StaffPermissionManagement {
             case "WAREHOUSE" -> new Scope("WAREHOUSE", "");
             default -> throw new AppException(ErrorCode.BAD_REQUEST, "Unsupported grant scope");
         };
+        if (EffectivePermissions.isShipmentExceptionPermission(code) && granted) {
+            throw new AppException(ErrorCode.FORBIDDEN, "Shipment exception permissions cannot be granted to any role");
+        }
         if ("shipping.policy.read".equals(code) && granted
                 && (role == RoleName.STAFF || !Scope.GLOBAL.equals(grantScope))) {
             throw new AppException(ErrorCode.FORBIDDEN, "Shipping policy read cannot be granted to the STAFF role or a warehouse");

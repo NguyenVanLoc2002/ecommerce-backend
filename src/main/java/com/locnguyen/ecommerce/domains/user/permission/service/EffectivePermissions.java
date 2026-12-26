@@ -70,6 +70,16 @@ public class EffectivePermissions {
                 .orElseThrow(() -> new AppException(ErrorCode.USER_NOT_FOUND));
     }
 
+    public Optional<Account> activeAccount(UUID id) {
+        return repository.accountById(id).filter(Account::active)
+                .filter(account -> account.roles().stream().anyMatch(EffectivePermissions::isStaffRole));
+    }
+
+    public static boolean isShipmentExceptionPermission(String code) {
+        return Set.of("shipment.exceptions.read", "shipment.exceptions.manage",
+                "shipment.exceptions.close").contains(code);
+    }
+
     public Optional<Account> activeAccount(String email) {
         return repository.accountByEmail(email).filter(Account::active);
     }
@@ -99,6 +109,14 @@ public class EffectivePermissions {
     }
 
     public boolean canUseScope(Set<RoleName> roles, Scope scope, Definition definition) {
+        if (isShipmentExceptionPermission(definition.code())) {
+            if (roles.contains(RoleName.CUSTOMER)) {
+                return false;
+            }
+            boolean administrative = roles.contains(RoleName.ADMIN) || roles.contains(RoleName.SUPER_ADMIN);
+            return Scope.GLOBAL.equals(scope) ? administrative
+                    : "WAREHOUSE".equals(scope.type()) && roles.contains(RoleName.STAFF) && !administrative;
+        }
         RoleName minimum = scopeMinimum(scope, definition);
         return minimum != null && switch (minimum) {
             case STAFF -> roles.stream().anyMatch(EffectivePermissions::isStaffRole);
@@ -154,6 +172,7 @@ public class EffectivePermissions {
                 // This permission is intentionally not delegable through the STAFF role,
                 // even if malformed data or an old writer inserts a role-wide grant.
                 .filter(role -> !"shipping.policy.read".equals(definition.code()) || role != RoleName.STAFF)
+                .filter(role -> !isShipmentExceptionPermission(definition.code()))
                 .sorted().toList();
         Effect effect = override == null ? null : override.effect();
         boolean eligible = canUseScope(account.roles(), scope, definition);
@@ -190,6 +209,9 @@ public class EffectivePermissions {
     }
 
     public void setRoleGrant(RoleName role, String code, boolean granted) {
+        if (granted && isShipmentExceptionPermission(code)) {
+            throw new AppException(ErrorCode.FORBIDDEN, "Shipment exception permissions are per-account only");
+        }
         repository.setRoleGrant(role, code, granted);
     }
 

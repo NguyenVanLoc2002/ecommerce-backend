@@ -57,6 +57,7 @@ class OrderCancellationServiceTest {
     @Mock private AuditLogService auditLogService;
     @Mock private ObjectProvider<OrderCancellationService> self;
     @Mock private CarrierProvider provider;
+    @Mock private ShipmentExceptionSource exceptionSource;
 
     private OrderCancellationService service;
     private final UUID orderId = UUID.randomUUID();
@@ -69,7 +70,7 @@ class OrderCancellationServiceTest {
     @BeforeEach
     void setUp() {
         service = new OrderCancellationService(orderService, shipmentRepository, operationRepository,
-                eventRepository, providerRegistry, carrierConfigRepository, auditLogService, self);
+                eventRepository, providerRegistry, carrierConfigRepository, auditLogService, self, exceptionSource);
         ReflectionTestUtils.setField(order, "id", orderId);
         ReflectionTestUtils.setField(shipment, "id", shipmentId);
         ReflectionTestUtils.setField(operation, "id", operationId);
@@ -98,13 +99,14 @@ class OrderCancellationServiceTest {
                 });
         when(operationRepository.save(any(ShipmentCancellationOperation.class)))
                 .thenAnswer(call -> call.getArgument(0));
-        when(operationRepository.findById(operationId)).thenReturn(Optional.of(operation));
+        when(operationRepository.findOrderIdByOperationId(operationId)).thenReturn(Optional.of(orderId));
+        when(operationRepository.findByIdWithLock(operationId)).thenReturn(Optional.of(operation));
     }
 
     @Test
     void cancelOrder_withoutShipment_confirmsAndReleasesInventoryOnceAcrossRetries() {
         operation.setShipment(null);
-        when(operationRepository.findByOrderId(orderId)).thenReturn(Optional.empty(), Optional.of(operation));
+        when(operationRepository.findByOrderIdWithLock(orderId)).thenReturn(Optional.empty(), Optional.of(operation));
         when(shipmentRepository.findByOrderIdWithLock(orderId)).thenReturn(Optional.empty());
         CancelOrderRequest request = request();
 
@@ -123,7 +125,7 @@ class OrderCancellationServiceTest {
         shipment.setCarrierEntity(carrier);
         shipment.setBookingStatus(BookingAttemptStatus.SUCCEEDED);
         shipment.setStatus(ShipmentStatus.PENDING);
-        when(operationRepository.findByOrderId(orderId)).thenReturn(Optional.empty(), Optional.of(operation));
+        when(operationRepository.findByOrderIdWithLock(orderId)).thenReturn(Optional.empty(), Optional.of(operation));
         when(shipmentRepository.findByOrderIdWithLock(orderId)).thenReturn(Optional.of(shipment));
         when(providerRegistry.find(CarrierProviderType.MOCK.name())).thenReturn(Optional.of(provider));
         when(provider.capabilities()).thenReturn(new CarrierProviderCapabilities(true, false, true, false, true));
@@ -152,7 +154,7 @@ class OrderCancellationServiceTest {
     void cancelOrder_whenLegacyProviderBookingStateIsMissing_requiresReconciliation() {
         shipment.setCarrierEntity(carrier());
         shipment.setStatus(ShipmentStatus.PENDING);
-        when(operationRepository.findByOrderId(orderId)).thenReturn(Optional.empty());
+        when(operationRepository.findByOrderIdWithLock(orderId)).thenReturn(Optional.empty());
         when(shipmentRepository.findByOrderIdWithLock(orderId)).thenReturn(Optional.of(shipment));
 
         var response = service.cancelOrder(orderId, request());
@@ -166,7 +168,7 @@ class OrderCancellationServiceTest {
     @Test
     void cancelOrder_whenShipmentIsDelivered_isRejectedWithoutInventoryRelease() {
         shipment.setStatus(ShipmentStatus.DELIVERED);
-        when(operationRepository.findByOrderId(orderId)).thenReturn(Optional.empty());
+        when(operationRepository.findByOrderIdWithLock(orderId)).thenReturn(Optional.empty());
         when(shipmentRepository.findByOrderIdWithLock(orderId)).thenReturn(Optional.of(shipment));
 
         assertThatThrownBy(() -> service.cancelOrder(orderId, request()))
@@ -182,7 +184,7 @@ class OrderCancellationServiceTest {
         order.setStatus(OrderStatus.CONFIRMED);
         order.setPaymentMethod(PaymentMethod.ONLINE);
         order.setPaymentStatus(PaymentStatus.PAID);
-        when(operationRepository.findByOrderId(orderId)).thenReturn(Optional.empty());
+        when(operationRepository.findByOrderIdWithLock(orderId)).thenReturn(Optional.empty());
         when(shipmentRepository.findByOrderIdWithLock(orderId)).thenReturn(Optional.empty());
 
         var response = service.cancelOrder(orderId, request());

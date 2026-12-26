@@ -393,7 +393,8 @@ class AdminUserSecurityIntegrationTest {
             }
             PreAuthorize authorization = handler.getMethodAnnotation(PreAuthorize.class);
             assertThat(authorization).as("%s", mapping).isNotNull();
-            if (mapping.getPatternValues().contains(RESERVATIONS)) {
+            if (mapping.getPatternValues().contains(RESERVATIONS) || controller.equals("ShipmentExceptionController")) {
+                // Warehouse-scoped controls perform current per-account/all-warehouse checks in the use case.
                 assertThat(authorization.value()).isEqualTo("hasAuthority('staff-session')");
             } else if (!controller.equals("StaffPermissionController")) {
                 var permission = codePattern.matcher(authorization.value());
