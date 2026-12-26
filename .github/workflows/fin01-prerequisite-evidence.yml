@@ -1,0 +1,182 @@
+name: FIN-01 prerequisite runtime evidence
+on:
+  push:
+    branches: ['qa/fin01-prerequisite-24b3c3f']
+permissions:
+  contents: read
+jobs:
+  writer:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - zone: UTC
+            artifact: utc
+          - zone: Asia/Ho_Chi_Minh
+            artifact: ict
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      TZ: ${{ matrix.zone }}
+      JAVA_TOOL_OPTIONS: -Duser.timezone=${{ matrix.zone }}
+      SPRING_PROFILES_ACTIVE: test
+      APP_CANDIDATE: '24b3c3f78a3fbd22a5555ac3e9380089c8653853'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Exact immutable candidate (only this QA launcher differs)
+        run: |
+          set -euo pipefail
+          test "$(git diff --name-only "$APP_CANDIDATE" HEAD)" = ".github/workflows/fin01-prerequisite-evidence.yml"
+          git diff --exit-code "$APP_CANDIDATE" HEAD -- src pom.xml
+          mkdir -p qa-evidence
+          printf 'application_sha=%s\nqa_launcher_sha=%s\nzone=%s\n' "$APP_CANDIDATE" "$(git rev-parse HEAD)" "$TZ" > qa-evidence/provenance.txt
+          sha256sum src/main/resources/db/migration/V86__canonical_recorded_event_utc.sql >> qa-evidence/provenance.txt
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+      - name: Actual canonical writer tests and F08 integration
+        run: |
+          set -o pipefail
+          bash ./mvnw -B -ntp -Dapi.version=1.44 '-Dtest=MockPaymentCommerceLifecycleIntegrationTest#fin01*+exchangeReservation_usesHistoricalPriceAndReleasesExpiredStock+expiredUnpaidOrderReleasesStockAndLateSuccessRequiresRefund+mockPaymentCommerceLifecycle_reservesStockMarksPaymentPaidProcessesOrderAndShowsCustomerHistory,IndependentRefundCaseIntegrationTest#actualCheckoutPartialAndFullSettlementPreserveInvoiceMembershipInventoryAndVatSnapshot+lostResponseReplayStaleConflictRollbackAndEmergencyFlagOff+concurrentCrossPaymentActualSettlementIdentityOnlyOneCanonicalRefund,UtcEpochMicrosConverterTest' test > /tmp/fin01-writer.log 2>&1 || result=$?
+          grep -E 'Tests run:|BUILD (SUCCESS|FAILURE)|FIN01_BOUNDARY|FIN01_ONLINE|^\[ERROR\] (COMPILATION ERROR|.*\.java:\[|.*Tests run:)' /tmp/fin01-writer.log | tail -100 || true
+          exit "${result:-0}"
+      - name: Sanitize evidence
+        if: always()
+        run: |
+          mkdir -p qa-evidence/junit
+          grep -E '^FIN01_(BOUNDARY|ONLINE)' /tmp/fin01-writer.log > qa-evidence/controlled-writers.log || true
+          grep -E 'Tests run:|BUILD (SUCCESS|FAILURE)' /tmp/fin01-writer.log | sed -E 's/[^[:print:]]//g' > qa-evidence/summary.log || true
+          python3 - <<'PY'
+          import pathlib,xml.etree.ElementTree as E
+          for p in pathlib.Path('target/surefire-reports').glob('TEST-*.xml'):
+              root=E.parse(p).getroot()
+              for node in root.iter():
+                  for child in list(node):
+                      if child.tag in ('properties','system-out','system-err'): node.remove(child)
+                      elif child.tag in ('error','failure'):
+                          child.text='Redacted; consult restricted GitHub CI for details.'
+                          child.attrib.pop('message',None)
+              E.ElementTree(root).write(pathlib.Path('qa-evidence/junit')/p.name,encoding='utf-8',xml_declaration=True)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fin01-prerequisite-${{ matrix.artifact }}
+          path: qa-evidence/
+          if-no-files-found: error
+  mixed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      SPRING_PROFILES_ACTIVE: test
+      FIN01_MIXED_JDBC: 'jdbc:mariadb://127.0.0.1:3306/fin01_mixed?serverTimezone=UTC'
+      FIN01_MIXED_DB_USER: test
+      FIN01_MIXED_DB_PASSWORD: test
+      FIN01_MIXED_STATE: ${{ runner.temp }}/fin01-mixed-state
+      APP_CANDIDATE: '24b3c3f78a3fbd22a5555ac3e9380089c8653853'
+      OLD_CANDIDATE: '2890e80e616f67914e4a2df636db9e3b03981755'
+    services:
+      mariadb:
+        image: mariadb:11.4
+        env:
+          MARIADB_ROOT_PASSWORD: synthetic-test-only-root
+          MARIADB_DATABASE: fin01_mixed
+          MARIADB_USER: test
+          MARIADB_PASSWORD: test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "healthcheck.sh --connect --innodb_initialized"
+          --health-interval 10s --health-timeout 5s --health-retries 12
+      redis:
+        image: redis:7.2-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '24b3c3f78a3fbd22a5555ac3e9380089c8653853'
+          path: candidate
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: actions/checkout@v4
+        with:
+          ref: '2890e80e616f67914e4a2df636db9e3b03981755'
+          path: v85
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+          cache-dependency-path: candidate/pom.xml
+      - name: Compile two exact application versions and same test-only harness
+        run: |
+          set -euo pipefail
+          test "$(git -C candidate rev-parse HEAD)" = "$APP_CANDIDATE"
+          test "$(git -C v85 rev-parse HEAD)" = "$OLD_CANDIDATE"
+          harness=src/test/java/com/locnguyen/ecommerce/integration/CanonicalUtcMixedWriterIntegrationTest.java
+          cp "candidate/$harness" "v85/$harness"
+          git -C v85 diff --exit-code -- src/main pom.xml
+          mkdir -p qa-evidence/junit "$FIN01_MIXED_STATE"
+          printf 'application_sha=%s\nold_application_sha=%s\nqa_launcher_sha=%s\n' "$APP_CANDIDATE" "$OLD_CANDIDATE" "$GITHUB_SHA" > qa-evidence/provenance.txt
+          sha256sum "candidate/$harness" "v85/$harness" >> qa-evidence/provenance.txt
+          (cd v85; bash ./mvnw -B -ntp -DskipTests test-compile > /tmp/fin01-old-compile.log 2>&1) || { tail -60 /tmp/fin01-old-compile.log; exit 1; }
+          (cd candidate; bash ./mvnw -B -ntp -DskipTests test-compile > /tmp/fin01-new-compile.log 2>&1) || { tail -60 /tmp/fin01-new-compile.log; exit 1; }
+      - name: V85 old context stays live through V86 upgrade and both versions write
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd v85; TZ=UTC JAVA_TOOL_OPTIONS=-Duser.timezone=UTC FIN01_MIXED_ROLE=old bash ./mvnw -B -ntp -Dtest=CanonicalUtcMixedWriterIntegrationTest test > /tmp/fin01-old.log 2>&1) &
+          old_pid=$!
+          trap 'kill "$old_pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 240); do
+            test -f "$FIN01_MIXED_STATE/old-ready" && break
+            kill -0 "$old_pid" 2>/dev/null || { grep -E 'Tests run:|BUILD (SUCCESS|FAILURE)|^\[ERROR\]' /tmp/fin01-old.log | tail -40; exit 1; }
+            sleep 1
+          done
+          test -f "$FIN01_MIXED_STATE/old-ready"
+          set +e
+          (cd candidate; TZ=Asia/Ho_Chi_Minh JAVA_TOOL_OPTIONS=-Duser.timezone=Asia/Ho_Chi_Minh FIN01_MIXED_ROLE=new bash ./mvnw -B -ntp -Dtest=CanonicalUtcMixedWriterIntegrationTest test > /tmp/fin01-new.log 2>&1)
+          new_result=$?
+          if test "$new_result" -ne 0; then kill "$old_pid" 2>/dev/null; fi
+          wait "$old_pid"
+          old_result=$?
+          set -e
+          grep -E 'Tests run:|BUILD (SUCCESS|FAILURE)|FIN01_MIXED|^\[ERROR\]' /tmp/fin01-{old,new}.log | tail -80 || true
+          printf 'old_exit=%s\nnew_exit=%s\n' "$old_result" "$new_result" > qa-evidence/mixed-exits.txt
+          test "$old_result" = 0 && test "$new_result" = 0
+          test -f "$FIN01_MIXED_STATE/new-verified"
+      - name: Sanitized old/new JUnit, evidence markers
+        if: always()
+        run: |
+          mkdir -p qa-evidence/junit
+          grep -E 'FIN01_MIXED|Tests run:|BUILD (SUCCESS|FAILURE)' /tmp/fin01-{old,new}.log > qa-evidence/mixed-summary.log || true
+          python3 - <<'PY'
+          import pathlib,xml.etree.ElementTree as E
+          for name in ['v85','candidate']:
+              for p in pathlib.Path(name+'/target/surefire-reports').glob('TEST-*.xml'):
+                  root=E.parse(p).getroot()
+                  for node in root.iter():
+                      for child in list(node):
+                          if child.tag in ('properties','system-out','system-err'): node.remove(child)
+                          elif child.tag in ('error','failure'):
+                              child.text='Redacted; consult restricted GitHub CI for details.'
+                              child.attrib.pop('message',None)
+                  E.ElementTree(root).write(pathlib.Path('qa-evidence/junit')/(name+'-'+p.name),encoding='utf-8',xml_declaration=True)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fin01-prerequisite-mixed
+          path: qa-evidence/
+          if-no-files-found: error
