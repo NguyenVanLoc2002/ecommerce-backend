@@ -1,5 +1,7 @@
 package com.locnguyen.ecommerce.domains.payment.service;
 
+import com.locnguyen.ecommerce.common.time.RecordedEventClock;
+import org.mockito.Spy;
 import com.locnguyen.ecommerce.common.config.payment.PaymentProperties;
 import com.locnguyen.ecommerce.common.exception.AppException;
 import com.locnguyen.ecommerce.common.exception.ErrorCode;
@@ -77,6 +79,7 @@ class PaymentServiceTest {
 
     @Mock OrderMembership membership;
 
+    @Spy RecordedEventClock recordedEventClock = new RecordedEventClock();
     @InjectMocks PaymentServiceImpl paymentService;
 
     @BeforeEach

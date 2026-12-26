@@ -1,5 +1,7 @@
 package com.locnguyen.ecommerce.domains.order.service.impl;
 
+import com.locnguyen.ecommerce.common.time.RecordedEventClock;
+import com.locnguyen.ecommerce.common.time.RecordedEventSource;
 import com.locnguyen.ecommerce.domains.order.service.OrderMembership;
 import com.locnguyen.ecommerce.common.exception.AppException;
 import com.locnguyen.ecommerce.common.exception.ErrorCode;
@@ -100,6 +102,7 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class OrderServiceImpl implements OrderService {
 
+    private final RecordedEventClock recordedEventClock;
     private final OrderRepository orderRepository;
     private final OrderItemRepository orderItemRepository;
     private final OrderMapper orderMapper;
@@ -211,6 +214,7 @@ public class OrderServiceImpl implements OrderService {
         }
 
         snapshotExchangePrices(order);
+        order.recordCreation(recordedEventClock.now(), RecordedEventSource.ORDER_CHECKOUT_V1);
         Order savedOrder = orderRepository.save(order);
         if (confirmed) {
             applyVoucherForConfirmation(() -> {
@@ -364,6 +368,7 @@ public class OrderServiceImpl implements OrderService {
         item.setNetLineAmount(BigDecimal.ZERO);
         item.setReturnPolicySnapshot(purchased.getReturnPolicySnapshot());
         replacement.getItems().add(item);
+        replacement.recordCreation(recordedEventClock.now(), RecordedEventSource.ORDER_EXCHANGE_V1);
         return Optional.of(orderRepository.save(replacement).getId());
     }
 

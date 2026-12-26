@@ -1,5 +1,7 @@
 package com.locnguyen.ecommerce.domains.order.service;
 
+import com.locnguyen.ecommerce.common.time.RecordedEventClock;
+import org.mockito.Spy;
 import com.locnguyen.ecommerce.common.exception.AppException;
 import com.locnguyen.ecommerce.common.exception.ErrorCode;
 import com.locnguyen.ecommerce.domains.address.entity.Address;
@@ -125,6 +127,7 @@ class OrderServiceTest {
     }
     @Mock OrderMembership membership;
 
+    @Spy RecordedEventClock recordedEventClock = new RecordedEventClock();
     @InjectMocks OrderServiceImpl orderService;
 
     // ─── factories ───────────────────────────────────────────────────────────
