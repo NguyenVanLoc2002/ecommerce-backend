@@ -296,7 +296,7 @@ class IndependentRefundCaseIntegrationTest {
         duplicate.setPayment(ambiguous);duplicate.setTransactionCode("DUP-"+UUID.randomUUID());
         duplicate.setAmount(TOTAL);duplicate.setMethod(PaymentMethod.COD);
         duplicate.setStatus(TransactionStatus.SUCCESS);duplicate.setReferenceType("COD_COLLECTION");
-        duplicate.setReferenceId(ambiguous.getOrder().getOrderCode());
+        duplicate.setReferenceId(jdbc.queryForObject("SELECT order_code FROM orders WHERE id=?",String.class,ambiguous.getOrder().getId().toString()));
         transactions.saveAndFlush(duplicate);
         expect(409,send("POST",BASE,maker,createBody(ambiguous,20)));
         assertThat(reservations.findByPaymentIdOrderByCreatedAtDesc(ambiguous.getId())).isEmpty();
