@@ -59,7 +59,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
                 "app.tax.shipping-category=STANDARD_REDUCIBLE"})
 @ActiveProfiles("test")
 @EnabledIfEnvironmentVariable(named="FIN01_MIXED_ROLE",matches="old|new")
-class CanonicalUtcMixedWriterIntegrationTest {
+class CanonicalUtcMixedWriterProof {
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) {
         registry.add("spring.datasource.url",()->System.getenv("FIN01_MIXED_JDBC"));
