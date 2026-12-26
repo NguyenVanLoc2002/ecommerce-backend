@@ -1,0 +1,379 @@
+package com.locnguyen.ecommerce.integration;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.locnguyen.ecommerce.common.exception.AppException;
+import com.locnguyen.ecommerce.common.exception.ErrorCode;
+import com.locnguyen.ecommerce.domains.customer.entity.Customer;
+import com.locnguyen.ecommerce.domains.customer.repository.CustomerRepository;
+import com.locnguyen.ecommerce.domains.order.entity.Order;
+import com.locnguyen.ecommerce.domains.order.enums.OrderStatus;
+import com.locnguyen.ecommerce.domains.order.enums.PaymentMethod;
+import com.locnguyen.ecommerce.domains.order.enums.PaymentStatus;
+import com.locnguyen.ecommerce.domains.order.repository.OrderRepository;
+import com.locnguyen.ecommerce.domains.payment.entity.Payment;
+import com.locnguyen.ecommerce.domains.payment.entity.PaymentTransaction;
+import com.locnguyen.ecommerce.domains.payment.enums.PaymentRecordStatus;
+import com.locnguyen.ecommerce.domains.payment.enums.TransactionStatus;
+import com.locnguyen.ecommerce.domains.payment.repository.PaymentRepository;
+import com.locnguyen.ecommerce.domains.payment.repository.PaymentRefundRepository;
+import com.locnguyen.ecommerce.domains.payment.repository.PaymentTransactionRepository;
+import com.locnguyen.ecommerce.domains.payment.service.PaymentRefundService;
+import com.locnguyen.ecommerce.domains.returns.entity.OrderReturn;
+import com.locnguyen.ecommerce.domains.returns.enums.ReturnReason;
+import com.locnguyen.ecommerce.domains.returns.enums.ReturnStatus;
+import com.locnguyen.ecommerce.domains.returns.repository.OrderReturnRepository;
+import com.locnguyen.ecommerce.domains.user.entity.User;
+import com.locnguyen.ecommerce.domains.user.repository.UserRepository;
+import java.math.BigDecimal;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
+import java.time.LocalDateTime;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.util.ReflectionTestUtils;
+import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.containers.MariaDBContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import com.locnguyen.ecommerce.domains.payment.service.IndependentRefundCaseService;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+@SpringBootTest(webEnvironment=SpringBootTest.WebEnvironment.RANDOM_PORT,
+        properties={"server.address=127.0.0.1","app.payment.independent-refunds.enabled=true"})
+@ActiveProfiles("test")
+@Testcontainers
+class IndependentRefundCaseIntegrationTest {
+    private static final String BASE="/api/v1/admin/refund-cases";
+    private static final String LEGACY="/api/v1/admin/payments";
+    private static final String PREFIX="payment.refund.cases.";
+    private static final String USERS="/api/v1/admin/users/";
+    private static final String PASSWORD="RefundFixture123!";
+    private static final BigDecimal TOTAL=new BigDecimal("100.00");
+    @Container static final MariaDBContainer<?> DB=new MariaDBContainer<>("mariadb:11.4");
+    @Container static final GenericContainer<?> REDIS=new GenericContainer<>("redis:7.2-alpine").withExposedPorts(6379);
+    @DynamicPropertySource
+    static void properties(DynamicPropertyRegistry registry) {
+        registry.add("spring.datasource.url",DB::getJdbcUrl);
+        registry.add("spring.datasource.username",DB::getUsername);
+        registry.add("spring.datasource.password",DB::getPassword);
+        registry.add("spring.data.redis.host",REDIS::getHost);
+        registry.add("spring.data.redis.port",()->REDIS.getMappedPort(6379));
+        registry.add("app.jwt.secret",()->"isolated-refund-case-fixture-secret".repeat(2));
+    }
+
+    @LocalServerPort int port;
+    @Autowired JdbcTemplate jdbc;
+    @Autowired ObjectMapper json;
+    @Autowired PasswordEncoder encoder;
+    @Autowired UserRepository users;
+    @Autowired CustomerRepository customers;
+    @Autowired OrderRepository orders;
+    @Autowired PaymentRepository payments;
+    @Autowired PaymentTransactionRepository transactions;
+    @Autowired PaymentRefundRepository reservations;
+    @Autowired PaymentRefundService refundService;
+    @Autowired OrderReturnRepository returns;
+    @Autowired IndependentRefundCaseService caseService;
+    private final HttpClient http=HttpClient.newHttpClient();
+    private Actor root,maker,checker,executor,verifier;
+
+    @BeforeEach
+    void fixture() throws Exception {
+        root=actor("SUPER_ADMIN");
+        maker=actor("ADMIN"); checker=actor("ADMIN"); executor=actor("ADMIN"); verifier=actor("ADMIN");
+        for (Actor a: List.of(maker,checker,executor,verifier)) {
+            expect(403,send("GET",BASE,a,null));
+            for(String permission: List.of("read","request","approve","execute","verify")) grant(root,a,permission,"ALLOW",200);
+        }
+        expect(403,send("GET",BASE,root,null));
+        if(Boolean.FALSE.equals(jdbc.queryForObject("SELECT enabled FROM independent_refund_control WHERE id=1",Boolean.class))) {
+            // Real legacy HTTP before activation. No external provider or cash transfer.
+            Payment legacy=paid(false,true);
+            JsonNode pending=expect(201,send("POST",LEGACY+"/"+legacy.getId()+"/refund",root,
+                    Map.of("amount",10,"reason","Legacy synthetic evidence"))).path("data");
+            assertThatThrownBy(()->jdbc.update("UPDATE independent_refund_control SET enabled=TRUE,legacy_reconciled=TRUE,activation_receipt='fixture-gate' WHERE id=1"))
+                    .isInstanceOf(org.springframework.dao.DataAccessException.class);
+            expect(200,send("POST",LEGACY+"/refunds/"+pending.path("refundCode").asText()+"/complete?providerRefundId=legacy-fixture-transfer",root,null));
+            jdbc.update("UPDATE independent_refund_control SET enabled=TRUE,legacy_reconciled=TRUE,activation_receipt='fixture-gate' WHERE id=1");
+        }
+    }
+
+    @Test
+    void currentPermissionsPerAccountAndMakerCheckerVerifierSeparation() throws Exception {
+        Payment p=paid(false,true);
+        JsonNode c=create(p,40);
+        expect(403,send("POST",path(c,"approve"),maker,command(c)));
+        expect(403,send("POST",LEGACY+"/refunds/"+c.path("refundCode").asText()+"/complete",root,null));
+        JsonNode approved=act(c,"approve",checker);
+        expect(403,send("POST",path(approved,"begin"),checker,command(approved)));
+        JsonNode executing=act(approved,"begin",executor);
+        JsonNode pending=submit(executing,"separated-"+UUID.randomUUID(),"VND","40.00");
+        expect(403,send("POST",path(pending,"verify"),executor,command(pending)));
+        expect(403,send("POST",path(pending,"verify"),maker,command(pending)));
+        expect(403,send("POST",path(pending,"verify"),checker,command(pending)));
+        grant(root,verifier,"verify","DENY",200);
+        expect(403,send("POST",path(pending,"verify"),verifier,command(pending)));
+        grant(root,verifier,"verify","ALLOW",200);
+        JsonNode settled=act(pending,"verify",verifier);
+        assertThat(settled.path("state").asText()).isEqualTo("SETTLED");
+        assertThat(paymentStatus(p)).isEqualTo("PARTIALLY_REFUNDED");
+        assertThat(orderState(p)).isEqualTo("DELIVERED");
+        assertThat(refundEvents(p)).isEqualTo(1);
+        assertThat(expect(200,send("GET",BASE+"/"+settled.path("id").asText()+"/history",maker,null))
+                .at("/data/totalItems").asInt()).isEqualTo(5);
+        Actor denied=actor("ADMIN");
+        grant(maker,denied,"read","ALLOW",403);
+        expect(403,send("GET",BASE+"/"+settled.path("id").asText(),denied,null));
+        Actor staff=actor("STAFF");
+        grant(root,staff,"read","ALLOW",403);
+        expect(403,send("GET",BASE,staff,null));
+    }
+
+    @Test
+    void sharedCapAndUnknownHoldsLegacyFenceAndReturnAllocationGuard() throws Exception {
+        Payment p=paid(false,true);
+        JsonNode c=create(p,60);
+        expect(422,send("POST",BASE,maker,createBody(p,50)));
+        expect(409,send("POST",LEGACY+"/"+p.getId()+"/refund",root,Map.of("amount",1,"reason","Blocked legacy")));
+        assertThatThrownBy(()->refundService.getReservedReturnAllocations(p.getOrder().getId()))
+                .isInstanceOf(AppException.class).extracting("errorCode").isEqualTo(ErrorCode.RETURN_REFUND_REVIEW_REQUIRED);
+        JsonNode unknown=act(act(act(c,"approve",checker),"begin",executor),"mark-unknown",executor);
+        expect(422,send("POST",BASE,maker,createBody(p,50)));
+        assertThatThrownBy(()->jdbc.update("UPDATE independent_refund_control SET enabled=FALSE WHERE id=1"))
+                .isInstanceOf(org.springframework.dao.DataAccessException.class);
+        Map<String,Object> release=command(unknown);
+        release.put("evidenceRef","fixture-no-debit-proof");
+        expect(403,send("POST",path(unknown,"release"),executor,release));
+        expect(200,send("POST",path(unknown,"release"),verifier,release));
+        JsonNode available=expect(200,send("GET",BASE+"/payments/"+p.getId()+"/eligibility",maker,null)).path("data");
+        assertThat(available.path("remainingAmount").decimalValue()).isEqualByComparingTo(TOTAL);
+        assertThat(paymentStatus(p)).isEqualTo("PAID");
+        assertThat(refundEvents(p)).isZero();
+        assertThat(refundService.getReservedReturnAllocations(p.getOrder().getId())).isEmpty();
+    }
+
+    @Test
+    void concurrentCrossPaymentActualSettlementIdentityOnlyOneCanonicalRefund() throws Exception {
+        Payment first=paid(false,true),second=paid(false,true);
+        String same="actual-single-"+UUID.randomUUID();
+        JsonNode a=prepare(first,30,same),b=prepare(second,30,same);
+        var aa=http.sendAsync(request("POST",path(a,"verify"),verifier,command(a)),HttpResponse.BodyHandlers.ofString());
+        var bb=http.sendAsync(request("POST",path(b,"verify"),verifier,command(b)),HttpResponse.BodyHandlers.ofString());
+        assertThat(List.of(aa.get(25,TimeUnit.SECONDS).statusCode(),bb.get(25,TimeUnit.SECONDS).statusCode()))
+                .containsExactlyInAnyOrder(200,409);
+        assertThat(refundEvents(first)+refundEvents(second)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM independent_refund_settlements WHERE reference_key=?",Integer.class,same.toLowerCase(java.util.Locale.ROOT))).isEqualTo(1);
+        assertThat(List.of(detail(a).path("state").asText(),detail(b).path("state").asText()))
+                .containsExactlyInAnyOrder("SETTLED","VERIFY_PENDING");
+    }
+
+    @Test
+    void historicalLegacyAndReturnEvidenceConflictsBothDirections() throws Exception {
+        Payment p=paid(false,true);
+        JsonNode a=prepare(p,20,"legacy-fixture-transfer");
+        expect(409,send("POST",path(a,"verify"),verifier,command(a)));
+        assertThat(refundEvents(p)).isZero();
+        Payment other=paid(false,true);
+        UUID returnId=createSyntheticReturn(other);
+        var ret=refundService.initiateReturnRefund(other.getOrder().getId(),returnId,List.of(),new BigDecimal("10.00"));
+        String before="return-known-"+UUID.randomUUID();
+        refundService.submitCodReturnRefundEvidence(other.getOrder().getId(),returnId,before,"return-maker");
+        JsonNode b=prepare(p,20,before);
+        expect(409,send("POST",path(b,"verify"),verifier,command(b)));
+        refundService.confirmCodReturnRefund(other.getOrder().getId(),returnId,"return-checker");
+        assertThat(refundEvents(other)).isEqualTo(1);
+        assertThat(ret.id()).isNotNull();
+        Payment settledPayment=paid(false,true);
+        String after="case-known-"+UUID.randomUUID();
+        JsonNode c=prepare(settledPayment,20,after);
+        act(c,"verify",verifier);
+        Payment returnPayment=paid(false,true);
+        UUID later=createSyntheticReturn(returnPayment);
+        refundService.initiateReturnRefund(returnPayment.getOrder().getId(),later,List.of(),new BigDecimal("10.00"));
+        assertThatThrownBy(()->refundService.submitCodReturnRefundEvidence(returnPayment.getOrder().getId(),later,after,"return-maker"))
+                .isInstanceOf(RuntimeException.class);
+        String distinct="different-return-"+UUID.randomUUID();
+        refundService.submitCodReturnRefundEvidence(returnPayment.getOrder().getId(),later,distinct,"return-maker");
+        refundService.confirmCodReturnRefund(returnPayment.getOrder().getId(),later,"return-checker");
+        assertThat(refundEvents(settledPayment)).isEqualTo(1);
+        assertThat(refundEvents(returnPayment)).isEqualTo(1);
+    }
+
+    @Test
+    void currencyMismatchAndExactOriginalRateAndUnpaidCod() throws Exception {
+        Payment usd=paid(true,true);
+        JsonNode executing=act(act(create(usd,40),"approve",checker),"begin",executor);
+        expect(400,send("POST",path(executing,"submit-evidence"),executor,evidence(executing,"bad-currency","VND","40.00")));
+        expect(409,send("POST",path(executing,"submit-evidence"),executor,evidence(executing,"bad-rate","USD","3.99")));
+        JsonNode pending=submit(executing,"exact-rate-"+UUID.randomUUID(),"USD","4.00");
+        act(pending,"verify",verifier);
+        assertThat(paymentStatus(usd)).isEqualTo("PARTIALLY_REFUNDED");
+        Payment unpaid=paid(false,false);
+        expect(409,send("POST",BASE,maker,createBody(unpaid,20)));
+        assertThat(reservations.findByPaymentIdOrderByCreatedAtDesc(unpaid.getId())).isEmpty();
+    }
+
+    @Test
+    void lostResponseReplayStaleConflictRollbackAndEmergencyFlagOff() throws Exception {
+        Payment p=paid(false,true);
+        var input=createBody(p,25);
+        JsonNode c=expect(201,send("POST",BASE,maker,input)).path("data");
+        JsonNode replay=expect(201,send("POST",BASE,maker,input)).path("data");
+        assertThat(replay.path("id")).isEqualTo(c.path("id"));
+        assertThat(reservations.findByPaymentIdOrderByCreatedAtDesc(p.getId())).hasSize(1);
+        var changed=new HashMap<>(input);changed.put("amount",30);
+        expect(409,send("POST",BASE,maker,changed));
+        JsonNode approved=act(c,"approve",checker);
+        expect(409,send("POST",path(c,"approve"),checker,command(c)));
+        JsonNode pending=submit(act(approved,"begin",executor),"audit-"+UUID.randomUUID(),"VND","25.00");
+        Map<String,Object> verify=command(pending);
+        jdbc.execute("CREATE TRIGGER f08_fixture_audit_fail BEFORE INSERT ON independent_refund_history FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='F08 synthetic audit rollback'");
+        try {
+            assertThat(send("POST",path(pending,"verify"),verifier,verify).statusCode()).isGreaterThanOrEqualTo(400);
+            assertThat(detail(pending).path("state").asText()).isEqualTo("VERIFY_PENDING");
+            assertThat(refundEvents(p)).isZero();
+        } finally { jdbc.execute("DROP TRIGGER IF EXISTS f08_fixture_audit_fail"); }
+        ReflectionTestUtils.setField(caseService,"appEnabled",false);
+        try {
+            expect(409,send("POST",path(pending,"verify"),verifier,verify));
+            expect(409,send("POST",LEGACY+"/refunds/"+pending.path("refundCode").asText()+"/complete",root,null));
+            assertThat(detail(pending).path("state").asText()).isEqualTo("VERIFY_PENDING");
+        } finally { ReflectionTestUtils.setField(caseService,"appEnabled",true); }
+        JsonNode settled=expect(200,send("POST",path(pending,"verify"),verifier,verify)).path("data");
+        assertThat(expect(200,send("POST",path(pending,"verify"),verifier,verify)).at("/data/id")).isEqualTo(settled.path("id"));
+        assertThat(refundEvents(p)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM independent_refund_settlements WHERE case_id=?",Integer.class,settled.path("id").asText())).isEqualTo(1);
+    }
+
+    private Payment paid(boolean usd,boolean paid) {
+        String suffix=UUID.randomUUID().toString();
+        User user=new User();
+        user.setEmail("refund-fixture-"+suffix+"@example.test");
+        user.setPasswordHash("not-used");
+        Customer customer=customers.saveAndFlush(new Customer(users.saveAndFlush(user)));
+        Order order=new Order();
+        order.setCustomer(customer);order.setOrderCode("F08-"+suffix);
+        order.setReceiverName("Synthetic receiver");order.setReceiverPhone("0900000000");
+        order.setShippingStreet("Test Street");order.setShippingWard("Test Ward");
+        order.setShippingDistrict("Test District");order.setShippingCity("Test City");
+        order.setSubTotal(TOTAL);order.setTotalAmount(TOTAL);order.setStatus(OrderStatus.DELIVERED);
+        PaymentMethod method=usd?PaymentMethod.ONLINE:PaymentMethod.COD;
+        order.setPaymentMethod(method);order.setPaymentStatus(paid?PaymentStatus.PAID:PaymentStatus.PENDING);
+        if(paid) order.setPaidAt(LocalDateTime.now());
+        order=orders.saveAndFlush(order);
+        Payment payment=new Payment();
+        payment.setOrder(order);payment.setPaymentCode("F08-"+suffix);payment.setMethod(method);
+        payment.setAmount(TOTAL);payment.setStatus(paid?PaymentRecordStatus.PAID:PaymentRecordStatus.PENDING);
+        if(paid) payment.setPaidAt(LocalDateTime.now());
+        if(usd) {
+            payment.setProviderCurrency("USD");payment.setProviderAmount(new BigDecimal("10.00"));
+            payment.setProviderExchangeRate(new BigDecimal("10.000000"));
+        }
+        payment=payments.saveAndFlush(payment);
+        if(paid) {
+            PaymentTransaction txn=new PaymentTransaction();
+            txn.setPayment(payment);txn.setTransactionCode("TX-"+suffix);txn.setAmount(TOTAL);txn.setMethod(method);
+            txn.setReferenceId(order.getOrderCode());txn.setReferenceType(usd?"CAPTURE":"COD_COLLECTION");
+            txn.setStatus(TransactionStatus.SUCCESS);
+            if(usd) {
+                txn.setProviderCurrency("USD");txn.setProviderAmount(new BigDecimal("10.00"));
+                txn.setProviderExchangeRate(new BigDecimal("10.000000"));
+            }
+            transactions.saveAndFlush(txn);
+        }
+        return payment;
+    }
+
+    private UUID createSyntheticReturn(Payment payment) {
+        OrderReturn r=new OrderReturn();
+        r.setOrderId(payment.getOrder().getId());r.setSubmittedByCustomerId(payment.getOrder().getCustomer().getId());
+        r.setRequestedAt(LocalDateTime.now());r.setRequestKey(UUID.randomUUID().toString());
+        r.setReason(ReturnReason.values()[0]);r.setCustomerNote("Synthetic return evidence");
+        r.setStatus(ReturnStatus.INSPECTED);
+        return returns.saveAndFlush(r).getId();
+    }
+
+    private JsonNode prepare(Payment p,int amount,String reference) throws Exception {
+        return submit(act(act(create(p,amount),"approve",checker),"begin",executor),reference,"VND",String.valueOf(amount));
+    }
+    private JsonNode create(Payment p,int amount)throws Exception {
+        return expect(201,send("POST",BASE,maker,createBody(p,amount))).path("data");
+    }
+    private Map<String,Object> createBody(Payment p,int amount) {
+        return Map.of("paymentId",p.getId().toString(),"amount",amount,"reasonCategory",
+                p.getMethod()==PaymentMethod.COD?"COD_PAID":"PREPAID_ERROR",
+                "reason","Synthetic approved reason","idempotencyKey",UUID.randomUUID().toString());
+    }
+    private JsonNode submit(JsonNode c,String ref,String currency,String amount)throws Exception {
+        return expect(200,send("POST",path(c,"submit-evidence"),executor,evidence(c,ref,currency,amount))).path("data");
+    }
+    private Map<String,Object> evidence(JsonNode c,String ref,String currency,String amount) {
+        Map<String,Object> command=command(c);
+        command.put("settlementAccount","fixture-account"); command.put("settlementReference",ref);
+        command.put("settlementCurrency",currency);command.put("settlementAmount",amount);
+        command.put("evidenceRef","receipt-fixture-"+UUID.randomUUID());return command;
+    }
+    private JsonNode act(JsonNode c,String action,Actor actor)throws Exception {
+        return expect(200,send("POST",path(c,action),actor,command(c))).path("data");
+    }
+    private JsonNode detail(JsonNode c)throws Exception {
+        return expect(200,send("GET",BASE+"/"+c.path("id").asText(),maker,null)).path("data");
+    }
+    private String path(JsonNode c,String action){return BASE+"/"+c.path("id").asText()+"/"+action;}
+    private Map<String,Object> command(JsonNode c) {
+        return new HashMap<>(Map.of("writeVersion",c.path("writeVersion").asText(),
+                "idempotencyKey",UUID.randomUUID().toString(),"reason","Synthetic reviewed evidence"));
+    }
+    private String paymentStatus(Payment p) {return jdbc.queryForObject("SELECT status FROM payments WHERE id=?",String.class,p.getId().toString());}
+    private String orderState(Payment p) {return jdbc.queryForObject("SELECT status FROM orders WHERE id=?",String.class,p.getOrder().getId().toString());}
+    private int refundEvents(Payment p) {return jdbc.queryForObject("SELECT COUNT(*) FROM payment_transactions WHERE payment_id=? AND status='REFUNDED'",Integer.class,p.getId().toString());}
+
+    private Actor actor(String role)throws Exception {
+        UUID id=UUID.randomUUID();String email=id+"@refund.example.test";
+        jdbc.update("INSERT INTO users(id,email,password_hash,first_name,last_name,created_at,updated_at) VALUES (?,?,?,'Refund','Fixture',NOW(),NOW())",
+                id.toString(),email,encoder.encode(PASSWORD));
+        jdbc.update("INSERT INTO user_roles(user_id,role_id) SELECT ?,id FROM roles WHERE name=?",id.toString(),role);
+        String token=expect(200,send("POST","/api/v1/auth/login",null,Map.of("email",email,"password",PASSWORD)))
+                .at("/data/tokens/accessToken").asText();
+        assertThat(token).isNotBlank();return new Actor(id,token);
+    }
+    private void grant(Actor by,Actor target,String code,String mode,int status)throws Exception {
+        String path=USERS+target.id()+"/permissions";
+        String version=expect(200,send("GET",path,root,null)).at("/data/version").asText();
+        expect(status,send("PUT",path+"/"+PREFIX+code+"/override",by,Map.of("scope",Map.of("type","GLOBAL","key",""),
+                "mode",mode,"version",version,"reason","F08 isolated fixtures")));
+    }
+    private HttpResponse<String> send(String method,String path,Actor actor,Map<String,Object> body)throws Exception {
+        return http.send(request(method,path,actor,body),HttpResponse.BodyHandlers.ofString());
+    }
+    private HttpRequest request(String method,String path,Actor actor,Map<String,Object> body)throws Exception {
+        var b=HttpRequest.newBuilder(URI.create("http://127.0.0.1:"+port+path)).timeout(Duration.ofSeconds(25))
+                .header("Content-Type","application/json");
+        if(actor!=null)b.header("Authorization","Bearer "+actor.token());
+        return b.method(method,body==null?HttpRequest.BodyPublishers.noBody():HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body))).build();
+    }
+    private JsonNode expect(int status,HttpResponse<String> response)throws Exception {
+        assertThat(response.statusCode()).as("HTTP %s body %s",response.uri(),response.body()).isEqualTo(status);
+        return json.readTree(response.body());
+    }
+    private record Actor(UUID id,String token){}
+}

@@ -12,6 +12,9 @@ import java.util.UUID;
 
 public interface PaymentRefundRepository extends JpaRepository<PaymentRefund, UUID>, PaymentRefundLock {
 
+    @org.springframework.data.jpa.repository.Query(value = "SELECT enabled FROM independent_refund_control WHERE id = 1", nativeQuery = true)
+    boolean isIndependentWriterFenced();
+
     List<PaymentRefund> findByPaymentIdOrderByCreatedAtDesc(UUID paymentId);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
