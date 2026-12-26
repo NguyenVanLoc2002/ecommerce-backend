@@ -367,7 +367,8 @@ public class PaymentRefundServiceImpl implements PaymentRefundService {
         BigDecimal settled = rows.stream().filter(row -> row.getStatus() == RefundStatus.COMPLETED)
                 .map(PaymentRefund::getAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
         BigDecimal remaining = payment.getAmount().subtract(held).subtract(settled).max(BigDecimal.ZERO);
-        UUID evidence = paymentRepository.findFullCollectionEvidence(orderId.toString()).map(UUID::fromString).orElse(null);
+        var proofs = paymentRepository.findIndependentCollectionEvidence(orderId.toString());
+        UUID evidence = proofs.size() == 1 ? UUID.fromString(proofs.get(0)) : null;
         String currency = payment.getProviderCurrency();
         boolean completeRate = currency == null && payment.getProviderAmount() == null
                 && payment.getProviderExchangeRate() == null

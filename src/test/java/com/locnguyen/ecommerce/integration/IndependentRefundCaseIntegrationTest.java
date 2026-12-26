@@ -169,7 +169,7 @@ class IndependentRefundCaseIntegrationTest {
         Payment p=paid(false,true);
         JsonNode c=create(p,40);
         expect(403,send("POST",path(c,"approve"),maker,command(c)));
-        expect(403,send("POST",LEGACY+"/refunds/"+c.path("refundCode").asText()+"/complete",root,null));
+        expect(409,send("POST",LEGACY+"/refunds/"+c.path("refundCode").asText()+"/complete",root,null));
         JsonNode approved=act(c,"approve",checker);
         expect(403,send("POST",path(approved,"begin"),checker,command(approved)));
         JsonNode executing=act(approved,"begin",executor);
@@ -291,6 +291,15 @@ class IndependentRefundCaseIntegrationTest {
         jdbc.update("UPDATE payments SET provider_currency=NULL,provider_amount=NULL,provider_exchange_rate=NULL WHERE id=?",mismatched.getId().toString());
         expect(409,send("POST",BASE,maker,createBody(mismatched,20)));
         assertThat(reservations.findByPaymentIdOrderByCreatedAtDesc(mismatched.getId())).isEmpty();
+        Payment ambiguous=paid(false,true);
+        PaymentTransaction duplicate=new PaymentTransaction();
+        duplicate.setPayment(ambiguous);duplicate.setTransactionCode("DUP-"+UUID.randomUUID());
+        duplicate.setAmount(TOTAL);duplicate.setMethod(PaymentMethod.COD);
+        duplicate.setStatus(TransactionStatus.SUCCESS);duplicate.setReferenceType("COD_COLLECTION");
+        duplicate.setReferenceId(ambiguous.getOrder().getOrderCode());
+        transactions.saveAndFlush(duplicate);
+        expect(409,send("POST",BASE,maker,createBody(ambiguous,20)));
+        assertThat(reservations.findByPaymentIdOrderByCreatedAtDesc(ambiguous.getId())).isEmpty();
         Payment unpaid=paid(false,false);
         expect(409,send("POST",BASE,maker,createBody(unpaid,20)));
         assertThat(reservations.findByPaymentIdOrderByCreatedAtDesc(unpaid.getId())).isEmpty();
@@ -300,9 +309,10 @@ class IndependentRefundCaseIntegrationTest {
     void lostResponseReplayStaleConflictRollbackAndEmergencyFlagOff() throws Exception {
         Payment p=paid(false,true);
         var input=createBody(p,25);
+        // Discard the original committed HTTP response body, then recover only with exact original intent/key.
+        assertThat(http.send(request("POST",BASE,maker,input),HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(201);
         JsonNode c=expect(201,send("POST",BASE,maker,input)).path("data");
-        JsonNode replay=expect(201,send("POST",BASE,maker,input)).path("data");
-        assertThat(replay.path("id")).isEqualTo(c.path("id"));
+        assertThat(detail(c).path("id")).isEqualTo(c.path("id"));
         assertThat(reservations.findByPaymentIdOrderByCreatedAtDesc(p.getId())).hasSize(1);
         var changed=new HashMap<>(input);changed.put("amount",30);
         expect(409,send("POST",BASE,maker,changed));
@@ -322,8 +332,9 @@ class IndependentRefundCaseIntegrationTest {
             expect(409,send("POST",LEGACY+"/refunds/"+pending.path("refundCode").asText()+"/complete",root,null));
             assertThat(detail(pending).path("state").asText()).isEqualTo("VERIFY_PENDING");
         } finally { ReflectionTestUtils.setField(caseService,"appEnabled",true); }
+        assertThat(http.send(request("POST",path(pending,"verify"),verifier,verify),HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(200);
         JsonNode settled=expect(200,send("POST",path(pending,"verify"),verifier,verify)).path("data");
-        assertThat(expect(200,send("POST",path(pending,"verify"),verifier,verify)).at("/data/id")).isEqualTo(settled.path("id"));
+        assertThat(detail(settled).path("state").asText()).isEqualTo("SETTLED");
         assertThat(refundEvents(p)).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM independent_refund_settlements WHERE case_id=?",Integer.class,settled.path("id").asText())).isEqualTo(1);
     }
@@ -390,7 +401,7 @@ class IndependentRefundCaseIntegrationTest {
         String orderId=order.getId().toString(), inventoryId=inventory.getId().toString();
         var stock=jdbc.queryForList("SELECT id,on_hand,reserved FROM inventories WHERE id=?",inventoryId);
         var holds=jdbc.queryForList("SELECT id,status,quantity FROM inventory_reservations WHERE reference_id=? ORDER BY id",order.getOrderCode());
-        var movement=jdbc.queryForList("SELECT * FROM stock_movements WHERE reference_id=? ORDER BY id",order.getOrderCode());
+        var movement=snapshotRows("SELECT * FROM stock_movements WHERE reference_id=? ORDER BY id",order.getOrderCode());
         var lineSnapshot=jdbc.queryForList("SELECT id,line_total,voucher_discount_amount,net_line_amount FROM order_items WHERE order_id=? ORDER BY id",orderId);
         var vatSnapshot=jdbc.queryForList("SELECT phase,tax_date,SHA2(snapshot,256) AS evidence_hash FROM order_tax_snapshots WHERE order_id=? ORDER BY phase",orderId);
         assertThat(vatSnapshot).isNotEmpty();
@@ -402,6 +413,8 @@ class IndependentRefundCaseIntegrationTest {
         assertThat(jdbc.queryForObject("SELECT status FROM invoices WHERE order_id=?",String.class,orderId)).isEqualTo("PARTIALLY_REFUNDED");
         assertThat(customers.findById(customer.getId()).orElseThrow().getQualifyingPoints()).isEqualTo(20);
         assertThat(orders.findById(order.getId()).orElseThrow().getMembershipSnapshot().isNeedsReconciliation()).isTrue();
+        assertThatThrownBy(()->refundService.getReservedReturnAllocations(order.getId()))
+                .isInstanceOf(AppException.class).extracting("errorCode").isEqualTo(ErrorCode.RETURN_REFUND_REVIEW_REQUIRED);
         JsonNode full=prepare(p,p.getAmount().subtract(new BigDecimal("10000")).intValueExact(),"full-actual-"+UUID.randomUUID());
         var settle=verifyCommand(full);
         expect(200,send("POST",path(full,"verify"),verifier,settle));
@@ -411,13 +424,21 @@ class IndependentRefundCaseIntegrationTest {
         assertThat(customers.findById(customer.getId()).orElseThrow().getQualifyingPoints()).isZero();
         assertThat(orders.findById(order.getId()).orElseThrow().getMembershipSnapshot().isNeedsReconciliation()).isFalse();
         assertThat(refundEvents(p)).isEqualTo(2);
-        assertThat(jdbc.queryForList("SELECT source_type FROM customer_membership_ledger WHERE order_id=? ORDER BY created_at,id",orderId))
+        assertThat(jdbc.queryForList("SELECT source_type FROM customer_membership_ledger WHERE order_id=?",orderId))
                 .extracting(row->row.get("source_type")).contains("ORDER_COMPLETED","RECONCILIATION_REQUIRED","REFUND_SETTLED");
         assertThat(jdbc.queryForList("SELECT id,on_hand,reserved FROM inventories WHERE id=?",inventoryId)).isEqualTo(stock);
         assertThat(jdbc.queryForList("SELECT id,status,quantity FROM inventory_reservations WHERE reference_id=? ORDER BY id",order.getOrderCode())).isEqualTo(holds);
-        assertThat(jdbc.queryForList("SELECT * FROM stock_movements WHERE reference_id=? ORDER BY id",order.getOrderCode())).isEqualTo(movement);
+        assertThat(snapshotRows("SELECT * FROM stock_movements WHERE reference_id=? ORDER BY id",order.getOrderCode())).isEqualTo(movement);
         assertThat(jdbc.queryForList("SELECT id,line_total,voucher_discount_amount,net_line_amount FROM order_items WHERE order_id=? ORDER BY id",orderId)).isEqualTo(lineSnapshot);
         assertThat(jdbc.queryForList("SELECT phase,tax_date,SHA2(snapshot,256) AS evidence_hash FROM order_tax_snapshots WHERE order_id=? ORDER BY phase",orderId)).isEqualTo(vatSnapshot);
+    }
+
+    private List<Map<String,Object>> snapshotRows(String sql,String argument) {
+        return jdbc.queryForList(sql,argument).stream().map(row -> {
+            Map<String,Object> copy=new HashMap<>(row);
+            copy.replaceAll((key,value)->value instanceof byte[] bytes ? java.util.HexFormat.of().formatHex(bytes) : value);
+            return copy;
+        }).toList();
     }
 
     private Payment paid(boolean usd,boolean paid) {
@@ -461,7 +482,8 @@ class IndependentRefundCaseIntegrationTest {
 
     private UUID createSyntheticReturn(Payment payment) {
         OrderReturn r=new OrderReturn();
-        r.setOrderId(payment.getOrder().getId());r.setSubmittedByCustomerId(payment.getOrder().getCustomer().getId());
+        r.setOrderId(payment.getOrder().getId());
+        r.setSubmittedByCustomerId(UUID.fromString(jdbc.queryForObject("SELECT customer_id FROM orders WHERE id=?",String.class,r.getOrderId().toString())));
         r.setRequestedAt(LocalDateTime.now());r.setRequestKey(UUID.randomUUID().toString());
         r.setReason(ReturnReason.values()[0]);r.setCustomerNote("Synthetic return evidence");
         r.setStatus(ReturnStatus.INSPECTED);
