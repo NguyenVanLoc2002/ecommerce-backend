@@ -264,9 +264,9 @@ class MockPaymentCommerceLifecycleIntegrationTest {
         } else {
             assertThat(((Number) row.get("recorded")).longValue()).isEqualTo(finMicros(expected));
             assertThat(row.get("source")).isEqualTo(source.name());
-            assertThat(finJdbc.queryForObject("SELECT " + prefix + "_recorded_at_utc_us FROM " + table
-                    + " WHERE id=?", (rs, n) -> rs.getObject(1, Long.class), id.toString()))
-                    .isEqualTo(finMicros(expected));
+            Long jdbcReadback = finJdbc.queryForObject("SELECT " + prefix + "_recorded_at_utc_us FROM " + table
+                    + " WHERE id=?", (rs, n) -> rs.getObject(1, Long.class), id.toString());
+            assertThat(jdbcReadback).isEqualTo(finMicros(expected));
         }
     }
 
