@@ -55,7 +55,7 @@ public class PaymentRefundServiceImpl implements PaymentRefundService {
     @Override
     @Transactional
     public RefundResponse initiateRefund(UUID paymentId, RefundRequest request) {
-        return initiateRefund(paymentId, request, null, null, null);
+        return initiateRefund(paymentId, request, null, null, null, null);
     }
 
     @Override
@@ -86,11 +86,11 @@ public class PaymentRefundServiceImpl implements PaymentRefundService {
         }
         UUID paymentId = paymentRepository.findByOrderId(orderId).map(Payment::getId)
                 .orElseThrow(() -> new AppException(ErrorCode.PAYMENT_NOT_FOUND));
-        return initiateRefund(paymentId, new RefundRequest(amount, "Return settlement", null), returnId, lines, shipping);
+        return initiateRefund(paymentId, new RefundRequest(amount, "Return settlement", null), returnId, lines, shipping, null);
     }
 
     private RefundResponse initiateRefund(UUID paymentId, RefundRequest request, UUID returnId,
-                                          List<ReturnRefundAllocation> lines, BigDecimal shipping) {
+                                          List<ReturnRefundAllocation> lines, BigDecimal shipping, UUID independentCaseId) {
         UUID orderId = paymentRepository.findOrderIdByPaymentId(paymentId)
                 .orElseThrow(() -> new AppException(ErrorCode.PAYMENT_NOT_FOUND));
         Order lockedOrder = orderRepository.findByIdWithLock(orderId)
@@ -98,6 +98,12 @@ public class PaymentRefundServiceImpl implements PaymentRefundService {
         Payment payment = paymentRepository.findByIdWithLock(paymentId)
                 .orElseThrow(() -> new AppException(ErrorCode.PAYMENT_NOT_FOUND));
         payment.setOrder(lockedOrder);
+        if (returnId == null && independentCaseId == null && refundRepository.isIndependentWriterFenced()) {
+            throw new AppException(ErrorCode.CONFLICT, "Legacy refund writer is fenced");
+        }
+        if (request.amount() == null || request.amount().signum() <= 0) {
+            throw new AppException(ErrorCode.BAD_REQUEST, "Refund amount must be positive");
+        }
 
         if (payment.getStatus() != PaymentRecordStatus.PAID
                 && payment.getStatus() != PaymentRecordStatus.PARTIALLY_REFUNDED) {
@@ -124,13 +130,14 @@ public class PaymentRefundServiceImpl implements PaymentRefundService {
         refund.setRefundCode(CodeGenerator.generateRefundCode());
         refund.setAmount(request.amount());
         refund.setReturnId(returnId);
+        refund.setIndependentCaseId(independentCaseId);
         refund.setReturnLineAllocations(lines);
         refund.setReturnShippingAmount(shipping);
         refund.setReason(request.reason());
         refund.setNote(request.note());
         refund.setStatus(RefundStatus.PENDING);
         refund.setRequestedBy(resolveRequestedBy());
-        refund = refundRepository.save(refund);
+        refund = independentCaseId == null ? refundRepository.save(refund) : refundRepository.saveAndFlush(refund);
 
         // Initiation is only a request; record it as pending without changing settled payment state.
         PaymentTransaction txn = new PaymentTransaction();
@@ -160,6 +167,7 @@ public class PaymentRefundServiceImpl implements PaymentRefundService {
             return refundMapper.toResponse(refund);
         }
         if (refund.getStatus() != RefundStatus.PENDING) throw invalidSettlement();
+        requireNoIndependentClaim(reference);
         refund.setSettlementReference(key);
         refund.setSettlementSubmittedBy(actor);
         refund.setStatus(RefundStatus.PROCESSING);
@@ -262,6 +270,9 @@ public class PaymentRefundServiceImpl implements PaymentRefundService {
         refund = refundRepository.findByRefundCode(refundCode)
                 .orElseThrow(() -> new AppException(ErrorCode.PAYMENT_REFUND_NOT_FOUND));
 
+        if (refund.getIndependentCaseId() != null || refundRepository.isIndependentWriterFenced()) {
+            throw new AppException(ErrorCode.CONFLICT, "Use authorized independent refund case workflow");
+        }
         if (refund.getReturnId() != null) {
             throw new AppException(ErrorCode.PAYMENT_REFUND_INVALID_STATUS,
                     "Return refunds require verified settlement");
@@ -284,6 +295,7 @@ public class PaymentRefundServiceImpl implements PaymentRefundService {
     private RefundResponse finalizeRefund(PaymentRefund refund, Payment payment, Order lockedOrder,
                                           UUID orderId, String providerRefundId) {
         String refundCode = refund.getRefundCode();
+        if (refund.getIndependentCaseId() == null) requireNoIndependentClaim(providerRefundId);
         List<PaymentRefund> completedRefunds = refundRepository.findByPaymentIdAndStatusIn(
                 payment.getId(), List.of(RefundStatus.COMPLETED));
         if (providerRefundId != null && !providerRefundId.isBlank() && completedRefunds.stream()
@@ -292,6 +304,10 @@ public class PaymentRefundServiceImpl implements PaymentRefundService {
         }
         BigDecimal completedAmount = completedRefunds.stream().map(PaymentRefund::getAmount)
                 .reduce(refund.getAmount(), BigDecimal::add);
+
+        if (completedAmount.compareTo(payment.getAmount()) > 0) {
+            throw new AppException(ErrorCode.PAYMENT_REFUND_AMOUNT_EXCEEDED);
+        }
 
         refund.setStatus(RefundStatus.COMPLETED);
         refund.setProviderRefundId(providerRefundId);
@@ -330,8 +346,115 @@ public class PaymentRefundServiceImpl implements PaymentRefundService {
         txn.setNote("Refund confirmed: " + refund.getRefundCode());
         transactionRepository.save(txn);
 
-        log.info("Refund completed: refundCode={} providerRefundId={}", refundCode, providerRefundId);
+        log.info("Refund completed: refundCode={}", refundCode);
         return refundMapper.toResponse(refund);
+    }
+
+    @Override
+    @Transactional
+    public com.locnguyen.ecommerce.domains.payment.dto.IndependentRefundModels.Snapshot independentSnapshot(UUID paymentId) {
+        UUID orderId = paymentRepository.findOrderIdByPaymentId(paymentId)
+                .orElseThrow(() -> new AppException(ErrorCode.PAYMENT_NOT_FOUND));
+        Order order = orderRepository.findByIdWithLock(orderId)
+                .orElseThrow(() -> new AppException(ErrorCode.PAYMENT_NOT_FOUND));
+        Payment payment = paymentRepository.findByIdWithLock(paymentId)
+                .orElseThrow(() -> new AppException(ErrorCode.PAYMENT_NOT_FOUND));
+        payment.setOrder(order);
+        var rows = refundRepository.findByPaymentIdAndStatusIn(paymentId,
+                List.of(RefundStatus.PENDING, RefundStatus.PROCESSING, RefundStatus.COMPLETED));
+        BigDecimal held = rows.stream().filter(row -> row.getStatus() != RefundStatus.COMPLETED)
+                .map(PaymentRefund::getAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal settled = rows.stream().filter(row -> row.getStatus() == RefundStatus.COMPLETED)
+                .map(PaymentRefund::getAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal remaining = payment.getAmount().subtract(held).subtract(settled).max(BigDecimal.ZERO);
+        var proofs = paymentRepository.findIndependentCollectionEvidence(orderId.toString());
+        UUID evidence = proofs.size() == 1 ? UUID.fromString(proofs.get(0)) : null;
+        String currency = payment.getProviderCurrency();
+        boolean completeRate = currency == null && payment.getProviderAmount() == null
+                && payment.getProviderExchangeRate() == null
+                || "VND".equals(currency) && payment.getProviderAmount() != null
+                && payment.getProviderAmount().compareTo(payment.getAmount()) == 0
+                && (payment.getProviderExchangeRate() == null || payment.getProviderExchangeRate().compareTo(BigDecimal.ONE) == 0)
+                || currency != null && !currency.equals("VND") && payment.getProviderAmount() != null
+                && payment.getProviderAmount().signum() > 0 && payment.getProviderExchangeRate() != null
+                && payment.getProviderExchangeRate().signum() > 0;
+        if (evidence != null) {
+            var collection = transactionRepository.findById(evidence).orElse(null);
+            completeRate = completeRate && collection != null && java.util.Objects.equals(currency, collection.getProviderCurrency())
+                    && sameDecimal(payment.getProviderAmount(), collection.getProviderAmount())
+                    && sameDecimal(payment.getProviderExchangeRate(), collection.getProviderExchangeRate());
+        }
+        if (currency != null && !"VND".equals(currency)) {
+            // Legacy/Return rows do not record independently provable original-currency
+            // allocation in this contract. Do not infer their provider-currency cap.
+            completeRate = completeRate && payment.getProviderAmount() != null
+                    && payment.getProviderExchangeRate() != null
+                    && payment.getProviderAmount().multiply(payment.getProviderExchangeRate()).compareTo(payment.getAmount()) == 0
+                    && rows.stream().noneMatch(row -> row.getIndependentCaseId() == null);
+        }
+        String reason = evidence == null ? "COLLECTION_EVIDENCE_REQUIRED" : !completeRate ? "CURRENCY_EVIDENCE_REQUIRED"
+                : remaining.signum() <= 0 ? "NO_REMAINING" : "READY";
+        var eligibility = new com.locnguyen.ecommerce.domains.payment.dto.IndependentRefundModels.Eligibility(
+                paymentId, payment.getPaymentCode(), orderId, order.getOrderCode(), payment.getAmount(), held,
+                settled, remaining, "VND", currency == null ? "VND" : currency, "READY".equals(reason), reason, evidence);
+        return new com.locnguyen.ecommerce.domains.payment.dto.IndependentRefundModels.Snapshot(
+                eligibility, currency, payment.getProviderAmount(), payment.getProviderExchangeRate(),
+                payment.getMethod().name(), order.getStatus().name());
+    }
+
+    private static boolean sameDecimal(BigDecimal a, BigDecimal b) {
+        return a == null ? b == null : b != null && a.compareTo(b) == 0;
+    }
+
+    @Override
+    @Transactional
+    public RefundResponse reserveIndependentRefund(UUID paymentId, RefundRequest request, UUID caseId) {
+        return initiateRefund(paymentId, request, null, null, null, caseId);
+    }
+
+    private PaymentRefund lockIndependentReservation(UUID paymentId, UUID refundId, UUID caseId) {
+        UUID orderId = paymentRepository.findOrderIdByPaymentId(paymentId)
+                .orElseThrow(() -> new AppException(ErrorCode.PAYMENT_NOT_FOUND));
+        Order order = orderRepository.findByIdWithLock(orderId)
+                .orElseThrow(() -> new AppException(ErrorCode.PAYMENT_NOT_FOUND));
+        Payment payment = paymentRepository.findByIdWithLock(paymentId)
+                .orElseThrow(() -> new AppException(ErrorCode.PAYMENT_NOT_FOUND));
+        PaymentRefund refund = refundRepository.findById(refundId)
+                .orElseThrow(() -> new AppException(ErrorCode.PAYMENT_REFUND_NOT_FOUND));
+        refundRepository.refreshForUpdate(refund);
+        if (!caseId.equals(refund.getIndependentCaseId()) || !paymentId.equals(refund.getPayment().getId())
+                || refund.getReturnId() != null) {
+            throw new AppException(ErrorCode.CONFLICT, "Refund reservation ownership changed");
+        }
+        payment.setOrder(order);
+        refund.setPayment(payment);
+        return refund;
+    }
+
+    @Override
+    @Transactional
+    public void changeIndependentReservation(UUID paymentId, UUID refundId, UUID caseId, RefundStatus status) {
+        PaymentRefund refund = lockIndependentReservation(paymentId, refundId, caseId);
+        if (refund.getStatus() != RefundStatus.PENDING && refund.getStatus() != RefundStatus.PROCESSING
+                || status != RefundStatus.PROCESSING && status != RefundStatus.CANCELLED) {
+            throw new AppException(ErrorCode.CONFLICT, "Refund reservation state changed");
+        }
+        if (refund.getStatus() != status) {
+            refund.setStatus(status);
+            refundRepository.saveAndFlush(refund);
+        }
+    }
+
+    @Override
+    @Transactional
+    public RefundResponse settleIndependentRefund(UUID paymentId, UUID refundId, UUID caseId, String reference) {
+        PaymentRefund refund = lockIndependentReservation(paymentId, refundId, caseId);
+        Payment payment = refund.getPayment();
+        if (refund.getStatus() != RefundStatus.PROCESSING
+                || payment.getStatus() != PaymentRecordStatus.PAID && payment.getStatus() != PaymentRecordStatus.PARTIALLY_REFUNDED) {
+            throw new AppException(ErrorCode.CONFLICT, "Independent reservation cannot settle");
+        }
+        return finalizeRefund(refund, payment, payment.getOrder(), payment.getOrder().getId(), reference);
     }
 
     @Override
@@ -348,6 +471,14 @@ public class PaymentRefundServiceImpl implements PaymentRefundService {
         return refundMapper.toResponse(
                 refundRepository.findByRefundCode(refundCode)
                         .orElseThrow(() -> new AppException(ErrorCode.PAYMENT_REFUND_NOT_FOUND)));
+    }
+
+    private void requireNoIndependentClaim(String actualReference) {
+        if (actualReference == null || actualReference.isBlank()) return;
+        refundRepository.lockIndependentWriterFence();
+        if (refundRepository.countIndependentSettlementReference(actualReference.strip().toLowerCase(java.util.Locale.ROOT)) > 0) {
+            throw new AppException(ErrorCode.CONFLICT, "Actual transfer already belongs to an independent refund");
+        }
     }
 
     // ─── Helpers ──────────────────────────────────────────────────────────────

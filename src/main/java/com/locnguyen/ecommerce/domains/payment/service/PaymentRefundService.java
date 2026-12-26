@@ -26,6 +26,15 @@ public interface PaymentRefundService {
 
     RefundResponse initiateRefund(UUID paymentId, RefundRequest request);
 
+    com.locnguyen.ecommerce.domains.payment.dto.IndependentRefundModels.Snapshot independentSnapshot(UUID paymentId);
+
+    RefundResponse reserveIndependentRefund(UUID paymentId, RefundRequest request, UUID caseId);
+
+    void changeIndependentReservation(UUID paymentId, UUID refundId, UUID caseId,
+                                      com.locnguyen.ecommerce.domains.payment.enums.RefundStatus status);
+
+    RefundResponse settleIndependentRefund(UUID paymentId, UUID refundId, UUID caseId, String reference);
+
     /**
      * Mark a PENDING refund as COMPLETED after the provider confirms the funds transfer.
      *

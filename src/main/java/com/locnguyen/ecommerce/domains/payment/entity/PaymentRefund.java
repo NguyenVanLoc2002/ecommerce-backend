@@ -48,6 +48,10 @@ public class PaymentRefund extends BaseEntity {
     private BigDecimal amount;
 
     @JdbcTypeCode(SqlTypes.CHAR)
+    @Column(name = "independent_case_id", updatable = false, length = 36)
+    private UUID independentCaseId;
+
+    @JdbcTypeCode(SqlTypes.CHAR)
     @Column(name = "return_id", updatable = false, length = 36)
     private UUID returnId;
 
