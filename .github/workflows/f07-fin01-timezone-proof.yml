@@ -1,0 +1,62 @@
+name: FIN-01 timezone runtime proof
+on:
+  push:
+    branches: ['qa/f07-fin01-timezone-proof-2890e80']
+permissions:
+  contents: read
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        zone: [UTC, Asia/Ho_Chi_Minh]
+        include:
+          - zone: UTC
+            artifact: utc
+          - zone: Asia/Ho_Chi_Minh
+            artifact: ict
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      FIN_PROBE_ZONE: ${{ matrix.zone }}
+      TZ: ${{ matrix.zone }}
+      JAVA_TOOL_OPTIONS: -Duser.timezone=${{ matrix.zone }}
+      SPRING_PROFILES_ACTIVE: test
+      APP_CANDIDATE: '2890e80e616f67914e4a2df636db9e3b03981755'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify app unchanged and test-only launcher scope
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD:src/main)" = "$(git rev-parse "$APP_CANDIDATE":src/main)"
+          test "$(git rev-parse HEAD:pom.xml)" = "$(git rev-parse "$APP_CANDIDATE":pom.xml)"
+          test "$(git diff --name-only "$APP_CANDIDATE" HEAD | wc -l)" -eq 2
+          mkdir -p qa-evidence
+          printf 'application_sha=%s\nqa_launcher_sha=%s\nzone=%s\n' "$APP_CANDIDATE" "$(git rev-parse HEAD)" "$FIN_PROBE_ZONE" > qa-evidence/provenance.txt
+          sha256sum src/test/java/com/locnguyen/ecommerce/integration/FinanceTimezoneProofTest.java >> qa-evidence/provenance.txt
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+      - name: Real writer and controlled boundary probe (synthetic only)
+        shell: bash
+        run: |
+          set -o pipefail
+          bash ./mvnw -B -ntp -Dapi.version=1.44 -Dtest=FinanceTimezoneProofTest test | tee /tmp/fin01-run.log
+      - name: Retain safe evidence
+        if: always()
+        run: |
+          grep 'FIN01_SAFE_PROOF=' /tmp/fin01-run.log > qa-evidence/finance-timezone.jsonl || true
+          grep -E 'Tests run:|BUILD (SUCCESS|FAILURE)|\[ERROR\].*FinanceTimezoneProofTest' /tmp/fin01-run.log | sed -E 's/[^[:print:]]//g' > qa-evidence/summary.log || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fin01-proof-${{ matrix.artifact }}
+          path: |
+            qa-evidence/
+            target/surefire-reports/TEST-com.locnguyen.ecommerce.integration.FinanceTimezoneProofTest.xml
+          retention-days: 14
