@@ -104,6 +104,14 @@ public class IndependentRefundCaseService {
             throw new AppException(ErrorCode.PAYMENT_REFUND_AMOUNT_EXCEEDED);
         }
         if (!categoryMatches(command.reasonCategory(),snapshot)) throw invalid();
+        if (snapshot.providerCurrency()!=null && !"VND".equals(snapshot.providerCurrency())) {
+            try {
+                BigDecimal actual = command.amount().divide(snapshot.exchangeRate(),2,RoundingMode.UNNECESSARY);
+                if (actual.signum()<=0 || actual.compareTo(snapshot.providerAmount())>0) throw invalid();
+            } catch (ArithmeticException ex) {
+                throw new AppException(ErrorCode.CONFLICT,"Refund cannot be represented exactly in original provider currency");
+            }
+        }
         UUID id = UUID.randomUUID();
         LocalDateTime now = LocalDateTime.now();
         repository.create(id,actor.id(),command,snapshot,now);
@@ -169,7 +177,7 @@ public class IndependentRefundCaseService {
                 // replace them in this request; proof and settlement canonical identity are frozen.
                 validateEvidence(row,new Command(before.writeVersion(),command.idempotencyKey(),command.reason(),
                         before.settlementAccount(),before.settlementReference(),before.settlementCurrency(),
-                        before.settlementAmount(),before.evidenceRef()));
+                        before.settlementAmount(),before.evidenceRef(),"SINGLE_TRANSFER",true,null));
                 String referenceKey=before.settlementReference().toLowerCase(Locale.ROOT);
                 String identity=digest(before.settlementAccount().toLowerCase(Locale.ROOT)+"\n"
                         +before.settlementCurrency()+"\n"+referenceKey);
@@ -245,17 +253,27 @@ public class IndependentRefundCaseService {
     private static Command normalize(String action, Command input) {
         String why=reason(input.reason()), id=key(input.idempotencyKey());
         if ("submit-evidence".equals(action)) {
+            if (!"SINGLE_TRANSFER".equals(input.evidenceKind()) || input.confirmedSingleTransfer()!=null
+                    || input.confirmedNoDebit()!=null) throw invalid();
             return new Command(input.writeVersion(),id,why,
                     alias(input.settlementAccount()),reference(input.settlementReference()),
-                    currency(input.settlementCurrency()),money(input.settlementAmount()),evidence(input.evidenceRef()));
+                    currency(input.settlementCurrency()),money(input.settlementAmount()),evidence(input.evidenceRef()),"SINGLE_TRANSFER",null,null);
         }
         if (input.settlementAccount()!=null || input.settlementReference()!=null || input.settlementCurrency()!=null
                 || input.settlementAmount()!=null) throw invalid();
         if ("release".equals(action)) {
-            return new Command(input.writeVersion(),id,why,null,null,null,null,evidence(input.evidenceRef()));
+            if (!Boolean.TRUE.equals(input.confirmedNoDebit()) || input.evidenceKind()!=null
+                    || input.confirmedSingleTransfer()!=null) throw invalid();
+            return new Command(input.writeVersion(),id,why,null,null,null,null,evidence(input.evidenceRef()),null,null,true);
         }
-        if (input.evidenceRef()!=null) throw invalid();
-        return new Command(input.writeVersion(),id,why,null,null,null,null,null);
+        if ("verify".equals(action)) {
+            if (!Boolean.TRUE.equals(input.confirmedSingleTransfer()) || input.evidenceKind()!=null
+                    || input.confirmedNoDebit()!=null || input.evidenceRef()!=null) throw invalid();
+            return new Command(input.writeVersion(),id,why,null,null,null,null,null,null,true,null);
+        }
+        if (input.evidenceRef()!=null || input.evidenceKind()!=null || input.confirmedSingleTransfer()!=null
+                || input.confirmedNoDebit()!=null) throw invalid();
+        return new Command(input.writeVersion(),id,why,null,null,null,null,null,null,null,null);
     }
 
     private static String alias(String value) {

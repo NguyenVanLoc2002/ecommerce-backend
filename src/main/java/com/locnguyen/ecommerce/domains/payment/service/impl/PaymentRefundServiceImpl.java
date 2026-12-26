@@ -167,6 +167,7 @@ public class PaymentRefundServiceImpl implements PaymentRefundService {
             return refundMapper.toResponse(refund);
         }
         if (refund.getStatus() != RefundStatus.PENDING) throw invalidSettlement();
+        requireNoIndependentClaim(reference);
         refund.setSettlementReference(key);
         refund.setSettlementSubmittedBy(actor);
         refund.setStatus(RefundStatus.PROCESSING);
@@ -294,6 +295,7 @@ public class PaymentRefundServiceImpl implements PaymentRefundService {
     private RefundResponse finalizeRefund(PaymentRefund refund, Payment payment, Order lockedOrder,
                                           UUID orderId, String providerRefundId) {
         String refundCode = refund.getRefundCode();
+        if (refund.getIndependentCaseId() == null) requireNoIndependentClaim(providerRefundId);
         List<PaymentRefund> completedRefunds = refundRepository.findByPaymentIdAndStatusIn(
                 payment.getId(), List.of(RefundStatus.COMPLETED));
         if (providerRefundId != null && !providerRefundId.isBlank() && completedRefunds.stream()
@@ -375,11 +377,19 @@ public class PaymentRefundServiceImpl implements PaymentRefundService {
                 || currency != null && !currency.equals("VND") && payment.getProviderAmount() != null
                 && payment.getProviderAmount().signum() > 0 && payment.getProviderExchangeRate() != null
                 && payment.getProviderExchangeRate().signum() > 0;
-        if (evidence != null && currency != null) {
+        if (evidence != null) {
             var collection = transactionRepository.findById(evidence).orElse(null);
-            completeRate = completeRate && collection != null && currency.equals(collection.getProviderCurrency())
+            completeRate = completeRate && collection != null && java.util.Objects.equals(currency, collection.getProviderCurrency())
                     && sameDecimal(payment.getProviderAmount(), collection.getProviderAmount())
                     && sameDecimal(payment.getProviderExchangeRate(), collection.getProviderExchangeRate());
+        }
+        if (currency != null && !"VND".equals(currency)) {
+            // Legacy/Return rows do not record independently provable original-currency
+            // allocation in this contract. Do not infer their provider-currency cap.
+            completeRate = completeRate && payment.getProviderAmount() != null
+                    && payment.getProviderExchangeRate() != null
+                    && payment.getProviderAmount().multiply(payment.getProviderExchangeRate()).compareTo(payment.getAmount()) == 0
+                    && rows.stream().noneMatch(row -> row.getIndependentCaseId() == null);
         }
         String reason = evidence == null ? "COLLECTION_EVIDENCE_REQUIRED" : !completeRate ? "CURRENCY_EVIDENCE_REQUIRED"
                 : remaining.signum() <= 0 ? "NO_REMAINING" : "READY";
@@ -460,6 +470,14 @@ public class PaymentRefundServiceImpl implements PaymentRefundService {
         return refundMapper.toResponse(
                 refundRepository.findByRefundCode(refundCode)
                         .orElseThrow(() -> new AppException(ErrorCode.PAYMENT_REFUND_NOT_FOUND)));
+    }
+
+    private void requireNoIndependentClaim(String actualReference) {
+        if (actualReference == null || actualReference.isBlank()) return;
+        refundRepository.lockIndependentWriterFence();
+        if (refundRepository.countIndependentSettlementReference(actualReference.strip().toLowerCase(java.util.Locale.ROOT)) > 0) {
+            throw new AppException(ErrorCode.CONFLICT, "Actual transfer already belongs to an independent refund");
+        }
     }
 
     // ─── Helpers ──────────────────────────────────────────────────────────────

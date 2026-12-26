@@ -15,6 +15,12 @@ public interface PaymentRefundRepository extends JpaRepository<PaymentRefund, UU
     @org.springframework.data.jpa.repository.Query(value = "SELECT enabled FROM independent_refund_control WHERE id = 1", nativeQuery = true)
     boolean isIndependentWriterFenced();
 
+    @org.springframework.data.jpa.repository.Query(value = "SELECT enabled FROM independent_refund_control WHERE id = 1 FOR UPDATE", nativeQuery = true)
+    boolean lockIndependentWriterFence();
+
+    @org.springframework.data.jpa.repository.Query(value = "SELECT COUNT(*) FROM independent_refund_settlements WHERE reference_key = :reference FOR UPDATE", nativeQuery = true)
+    long countIndependentSettlementReference(@org.springframework.data.repository.query.Param("reference") String reference);
+
     List<PaymentRefund> findByPaymentIdOrderByCreatedAtDesc(UUID paymentId);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)

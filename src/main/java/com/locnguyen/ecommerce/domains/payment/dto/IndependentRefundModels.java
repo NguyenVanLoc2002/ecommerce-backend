@@ -1,5 +1,6 @@
 package com.locnguyen.ecommerce.domains.payment.dto;
 
+import com.fasterxml.jackson.annotation.JsonFormat;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -17,19 +18,21 @@ public final class IndependentRefundModels {
                          String idempotencyKey) {}
     public record Command(String writeVersion, String idempotencyKey, String reason, String settlementAccount,
                           String settlementReference, String settlementCurrency, BigDecimal settlementAmount,
-                          String evidenceRef) {}
+                          String evidenceRef, String evidenceKind, Boolean confirmedSingleTransfer, Boolean confirmedNoDebit) {}
     public record Eligibility(UUID paymentId, String paymentCode, UUID orderId, String orderCode,
-                              BigDecimal amount, BigDecimal heldAmount, BigDecimal refundedAmount,
-                              BigDecimal remainingAmount, String currency, String settlementCurrency,
+                              @JsonFormat(shape=JsonFormat.Shape.STRING) BigDecimal amount,
+                              @JsonFormat(shape=JsonFormat.Shape.STRING) BigDecimal heldAmount,
+                              @JsonFormat(shape=JsonFormat.Shape.STRING) BigDecimal refundedAmount,
+                              @JsonFormat(shape=JsonFormat.Shape.STRING) BigDecimal remainingAmount, String currency, String settlementCurrency,
                               boolean eligible, String reason, UUID collectionEvidenceId) {}
     public record Snapshot(Eligibility eligibility, String providerCurrency, BigDecimal providerAmount,
                            BigDecimal exchangeRate, String method, String orderState) {}
     public record Case(UUID id, UUID paymentId, String paymentCode, UUID orderId, String orderCode,
-                      UUID refundId, String refundCode, BigDecimal amount, String currency,
+                      UUID refundId, String refundCode, @JsonFormat(shape=JsonFormat.Shape.STRING) BigDecimal amount, String currency,
                       State state, String writeVersion, UUID makerId, UUID checkerId, UUID executorId,
                       UUID verifierId, ReasonCategory reasonCategory, String reason,
                       String settlementAccount, String settlementReference, String settlementCurrency,
-                      BigDecimal settlementAmount, String evidenceRef, LocalDateTime createdAt,
+                      @JsonFormat(shape=JsonFormat.Shape.STRING) BigDecimal settlementAmount, String evidenceRef, LocalDateTime createdAt,
                       LocalDateTime updatedAt, List<String> allowedActions) {
         public Case withActions(List<String> actions) {
             return new Case(id,paymentId,paymentCode,orderId,orderCode,refundId,refundCode,amount,currency,
