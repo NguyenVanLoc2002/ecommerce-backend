@@ -1,0 +1,53 @@
+name: F08 exact targeted and catalog authorization QA
+on:
+  push:
+    branches:
+      - 'qa/f08-targeted-1858f32'
+permissions:
+  contents: read
+jobs:
+  terminal-qa:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      SPRING_PROFILES_ACTIVE: test
+      APP_CANDIDATE: '1858f320dedc58285cfe56d826b2384973f25de2'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify exact application and test provenance
+        shell: bash
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor "$APP_CANDIDATE" HEAD
+          test "$(git rev-parse HEAD:src)" = "$(git rev-parse "$APP_CANDIDATE":src)"
+          test "$(git rev-parse HEAD:pom.xml)" = "$(git rev-parse "$APP_CANDIDATE":pom.xml)"
+          test "$(git diff --name-only "$APP_CANDIDATE" HEAD)" = '.github/workflows/f08-targeted-http-qa.yml'
+          mkdir -p qa-evidence
+          printf 'application_sha=%s\nqa_launcher_sha=%s\n' "$APP_CANDIDATE" "$(git rev-parse HEAD)" | tee qa-evidence/provenance.txt
+          sha256sum src/test/java/com/locnguyen/ecommerce/integration/IndependentRefundCaseIntegrationTest.java | tee -a qa-evidence/provenance.txt
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+      - name: Verify Docker runtime
+        run: docker info --format '{{.ServerVersion}}'
+      - name: Run exact F08 real HTTP tests and catalog guard
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash ./mvnw -B -ntp -Dapi.version=1.44 -Dtest=IndependentRefundCaseIntegrationTest,AdminUserSecurityIntegrationTest#everyAdminHandlerHasCatalogAuthorizationOrAnExplicitControlPlaneCheck test | tee qa-evidence/test-output.log
+      - name: Upload exact test evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: f08-targeted-http
+          path: |
+            qa-evidence/
+            target/surefire-reports/TEST-com.locnguyen.ecommerce.integration.IndependentRefundCaseIntegrationTest.xml
+            target/surefire-reports/TEST-com.locnguyen.ecommerce.integration.AdminUserSecurityIntegrationTest.xml
+          if-no-files-found: error
+          retention-days: 14
