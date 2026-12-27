@@ -19,6 +19,7 @@ import java.time.LocalDate;
 public class FinanceReportController {
     private final FinanceReportService service;
     @GetMapping("/summary")
+    @PreAuthorize("hasAuthority('staff-session') and hasAuthority('permission:finance.read')")
     public ResponseEntity<ApiResponse<Summary>> summary(
             @RequestParam(required=false) @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate fromDate,
             @RequestParam(required=false) @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate toDate,
@@ -26,6 +27,7 @@ public class FinanceReportController {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(ApiResponse.success(service.summary(fromDate,toDate,method)));
     }
     @GetMapping("/transactions")
+    @PreAuthorize("hasAuthority('staff-session') and hasAuthority('permission:finance.read')")
     public ResponseEntity<ApiResponse<Detail>> transactions(@RequestParam String reportToken,
             @RequestParam MetricKey metricKey,@RequestParam(defaultValue="0") int page,@RequestParam(defaultValue="25") int size,
             @RequestParam(required=false) @DateTimeFormat(iso=DateTimeFormat.ISO.DATE) LocalDate day,
