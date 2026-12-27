@@ -21,6 +21,9 @@ import org.springframework.stereotype.Service;
 @Service
 @RequiredArgsConstructor
 public class LoyaltyReports {
+    // JSON numbers above this magnitude lose integer precision in browser clients.
+    // This is a reporting-only overflow guard; canonical writers remain unchanged.
+    static final long JS_SAFE_INTEGER=9_007_199_254_740_991L;
     private final LoyaltyOperations operations;
     private final LoyaltyReportCache cache;
     private final LoyaltyReportReader reader;
@@ -72,6 +75,12 @@ public class LoyaltyReports {
         return !row.assignmentKnown()?"UNKNOWN":row.assigneeId()==null?"UNASSIGNED":row.assigneeId().toString();
     }
 
+    private static long safe(long value) {
+        if(value < -JS_SAFE_INTEGER || value > JS_SAFE_INTEGER)
+            throw new AppException(ErrorCode.VALIDATION_ERROR,"Loyalty report points exceed exact JSON integer range; narrow report");
+        return value;
+    }
+
     static Summary summarize(Map<Section,List<ReportRow>> rows) {
         List<ReportRow> accepted=rows.get(Section.ACCEPTED);
         List<ReportRow> workload=rows.get(Section.WORKLOAD);
@@ -87,12 +96,13 @@ public class LoyaltyReports {
         long reversal=0;
         try {
             for(ReportRow row:ledger) {
-                if("REDEMPTION_DEBIT".equals(row.action())) debit=Math.addExact(debit,row.pointsDelta());
-                else if("REDEMPTION_REVERSAL".equals(row.action())) reversal=Math.addExact(reversal,row.pointsDelta());
+                long delta=safe(row.pointsDelta());
+                if("REDEMPTION_DEBIT".equals(row.action())) debit=safe(Math.addExact(debit,delta));
+                else if("REDEMPTION_REVERSAL".equals(row.action())) reversal=safe(Math.addExact(reversal,delta));
             }
             return new Summary(accepted.size(),workload.size(),actions.getOrDefault("FULFILL",0L),
                     actions.getOrDefault("FULFILL_REPLACEMENT",0L),backlog.size(),debit,reversal,
-                    Math.addExact(debit,reversal),known,workload.size()-known,actions,states,assignments,statusAssignments);
+                    safe(Math.addExact(debit,reversal)),ledger.size(),known,workload.size()-known,actions,states,assignments,statusAssignments);
         } catch(ArithmeticException ex) {
             throw new AppException(ErrorCode.VALIDATION_ERROR,"Loyalty points aggregate exceeds signed range; narrow report");
         }

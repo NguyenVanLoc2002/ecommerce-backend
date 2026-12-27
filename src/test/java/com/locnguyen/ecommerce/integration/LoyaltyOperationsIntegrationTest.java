@@ -124,6 +124,7 @@ class LoyaltyOperationsIntegrationTest {
         expect(call(HttpMethod.GET,path,plain.token(),null,null),HttpStatus.FORBIDDEN,"FORBIDDEN");
         expect(call(HttpMethod.PUT,path+"/assignment",manager.token(),key(),assignment(0,manager.id(),"self")),HttpStatus.UNPROCESSABLE_ENTITY,"VALIDATION_ERROR");
         expect(call(HttpMethod.PUT,path+"/assignment",manager.token(),key(),assignment(0,plain.id(),"ineligible")),HttpStatus.UNPROCESSABLE_ENTITY,"VALIDATION_ERROR");
+        expect(call(HttpMethod.PUT,path+"/assignment",manager.token(),key(),Map.of("revision",0,"reason","missing explicit nullable field")),HttpStatus.BAD_REQUEST,"BAD_REQUEST");
         JsonNode assigned=data(call(HttpMethod.PUT,path+"/assignment",manager.token(),key(),assignment(0,support.id(),"assign QC")),HttpStatus.OK);
         assertThat(assigned.path("assigneeId").asText()).isEqualTo(support.id());
         assertThat(assigned.path("assigneeEligible").asBoolean()).isTrue();
@@ -334,6 +335,21 @@ class LoyaltyOperationsIntegrationTest {
                 HttpStatus.UNPROCESSABLE_ENTITY,"VALIDATION_ERROR");
     }
 
+    @Test void reportRejectsUnsafeJsonPointsWithoutChangingCanonicalLedger() {
+        Actor root=actor(RoleName.SUPER_ADMIN),manager=actor(RoleName.ADMIN);
+        grant(root,manager,REPORT,"ALLOW",HttpStatus.OK);
+        long points=9_007_199_254_740_992L;
+        Account account=customer(points+1,600,0,"79");
+        Gift gift=gift(manager.token(),2,2,points);
+        String id=accepted(account,gift);
+        assertThat(count("SELECT available_delta FROM customer_membership_ledger WHERE redemption_id=?",id)).isEqualTo(-points);
+        assertThat(count("SELECT loyalty_points FROM customers WHERE id=?",account.customer())).isEqualTo(1);
+        expect(call(HttpMethod.POST,OPS+"/report-snapshots",manager.token(),null,Map.of("programId",gift.program())),
+                HttpStatus.UNPROCESSABLE_ENTITY,"VALIDATION_ERROR");
+        assertThat(count("SELECT available_delta FROM customer_membership_ledger WHERE redemption_id=?",id)).isEqualTo(-points);
+        assertThat(count("SELECT COUNT(*) FROM customer_membership_ledger WHERE redemption_id=?",id)).isEqualTo(1);
+    }
+
     @Test void indexedBoundedSnapshotAndHighCardinalityNeverTruncatesAsComplete() {
         Actor root=actor(RoleName.SUPER_ADMIN),manager=actor(RoleName.ADMIN);
         grant(root,manager,REPORT,"ALLOW",HttpStatus.OK);
@@ -446,6 +462,10 @@ class LoyaltyOperationsIntegrationTest {
         return data(redeem(account,gift,key()),HttpStatus.CREATED).path("redemptionId").asText();
     }
     private Gift gift(String admin, long stock, long limit) {
+        return gift(admin,stock,limit,80L);
+    }
+
+    private Gift gift(String admin, long stock, long limit,long points) {
         String program = data(call(HttpMethod.POST, ADMIN + "/programs", admin, key(), Map.of(
                 "name", "Pilot program", "provinceCodes", List.of("79"),
                 "startsAt", Instant.now().minus(1, ChronoUnit.DAYS).toString(),
@@ -453,7 +473,7 @@ class LoyaltyOperationsIntegrationTest {
         data(call(HttpMethod.PUT, ADMIN + "/programs/" + program + "/publication", admin, key(),
                 Map.of("version", 0, "published", true)), HttpStatus.OK);
         String reward = data(call(HttpMethod.POST, ADMIN + "/rewards", admin, key(), Map.of(
-                "name", "Test gift", "programId", program, "points", 80, "availableStock", stock,
+                "name", "Test gift", "programId", program, "points", points, "availableStock", stock,
                 "customerLimit", limit)), HttpStatus.CREATED).path("id").asText();
         long version = data(call(HttpMethod.PUT, ADMIN + "/rewards/" + reward + "/publication", admin, key(),
                 Map.of("version", 0, "published", true)), HttpStatus.OK).path("version").asLong();

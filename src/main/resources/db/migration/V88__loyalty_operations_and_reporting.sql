@@ -80,17 +80,17 @@ BEGIN
     SELECT revision,preparation INTO current_revision,current_preparation
     FROM loyalty_redemption_operations WHERE redemption_id=NEW.redemption_id;
     IF NEW.action='ACCEPTED' AND NEW.operations_cycle_id IS NOT NULL THEN
-        INSERT INTO loyalty_operations_history(redemption_id,revision,action,actor_id,occurred_at,reason,
+        INSERT INTO loyalty_operations_history(redemption_id,revision,action,actor_id,occurred_at,reason,permission_scope,
             before_cycle_id,before_assignee_id,before_assignment_known,before_preparation,
             after_cycle_id,after_assignee_id,after_assignment_known,after_preparation)
-        VALUES(NEW.redemption_id,current_revision,'CREATE_CYCLE',NEW.actor_id,NEW.occurred_at,NULL,
+        VALUES(NEW.redemption_id,current_revision,'CREATE_CYCLE',NEW.actor_id,NEW.occurred_at,NULL,'LIFECYCLE',
             NULL,NULL,FALSE,NULL,NEW.operations_cycle_id,NULL,TRUE,'NOT_STARTED');
     ELSEIF NEW.action='REPLACE' THEN
         SET next_cycle=UUID();
-        INSERT INTO loyalty_operations_history(redemption_id,revision,action,actor_id,occurred_at,reason,
+        INSERT INTO loyalty_operations_history(redemption_id,revision,action,actor_id,occurred_at,reason,permission_scope,
             before_cycle_id,before_assignee_id,before_assignment_known,before_preparation,
             after_cycle_id,after_assignee_id,after_assignment_known,after_preparation)
-        VALUES(NEW.redemption_id,current_revision+1,'REPLACE_CYCLE',NEW.actor_id,NEW.occurred_at,NEW.reason,
+        VALUES(NEW.redemption_id,current_revision+1,'REPLACE_CYCLE',NEW.actor_id,NEW.occurred_at,NEW.reason,'LIFECYCLE',
             NEW.operations_cycle_id,NEW.operations_assignee_id,NEW.operations_assignment_known,current_preparation,
             next_cycle,NULL,TRUE,'NOT_STARTED');
         UPDATE loyalty_redemption_operations SET revision=current_revision+1,

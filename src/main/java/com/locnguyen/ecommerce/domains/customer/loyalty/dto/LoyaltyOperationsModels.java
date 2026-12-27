@@ -1,6 +1,7 @@
 package com.locnguyen.ecommerce.domains.customer.loyalty.dto;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -40,7 +41,7 @@ public final class LoyaltyOperationsModels {
             Metadata before, Metadata after) {}
 
     public record AssignmentInput(@NotNull @PositiveOrZero @JsonDeserialize(using = LoyaltyDtos.IntegerInput.class) Long revision,
-            UUID assigneeId, @NotBlank @Size(max = 500) String reason) {}
+            @JsonProperty(value = "assigneeId", required = true) UUID assigneeId, @NotBlank @Size(max = 500) String reason) {}
 
     public record PreparationInput(@NotNull @PositiveOrZero @JsonDeserialize(using = LoyaltyDtos.IntegerInput.class) Long revision,
             @NotNull Preparation preparation, @NotBlank @Size(max = 500) String reason) {}
@@ -57,7 +58,7 @@ public final class LoyaltyOperationsModels {
 
     public record Summary(long acceptedCount, long recordedWorkloadCount, long fulfilledCount,
             long replacementFulfilledCount, long backlogCount, long debitPoints, long reversalPoints,
-            long netPoints, long workloadAssignmentKnownCount, long workloadAssignmentUnknownCount,
+            long netPoints, long ledgerEntryCount, long workloadAssignmentKnownCount, long workloadAssignmentUnknownCount,
             Map<String, Long> workloadByAction, Map<String, Long> backlogByStatus,
             Map<String, Long> backlogByAssignee, Map<String, Map<String,Long>> backlogByStatusAndAssignee) {}
 
