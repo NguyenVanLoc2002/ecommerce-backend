@@ -1,7 +1,7 @@
 name: FIN-01 canonical coverage proof
 on:
   push:
-    branches: ['qa/fin01-coverage-proof-b8d2b97']
+    branches: ['qa/fin01-postmerge-coverage-02b0c68']
 permissions:
   contents: read
 jobs:
@@ -12,7 +12,7 @@ jobs:
       TZ: Asia/Ho_Chi_Minh
       JAVA_TOOL_OPTIONS: -Duser.timezone=Asia/Ho_Chi_Minh
       SPRING_PROFILES_ACTIVE: test
-      APP_CANDIDATE: 'b8d2b9720c908df66d3490db8972be023dd9db32'
+      APP_CANDIDATE: '02b0c68157d6db3c2fcfc15fc3932bc30a779f60'
     steps:
       - uses: actions/checkout@v4
         with:
