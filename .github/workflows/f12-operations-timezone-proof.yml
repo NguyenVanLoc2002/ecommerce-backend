@@ -1,0 +1,86 @@
+name: F12 operations candidate timezone proof
+on:
+  push:
+    branches: ['qa/f12-operations-timezone-00ceea9']
+permissions:
+  contents: read
+jobs:
+  proof:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - zone: UTC
+            artifact: utc
+          - zone: Asia/Ho_Chi_Minh
+            artifact: ict
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      LOYALTY_PROBE_ZONE: ${{ matrix.zone }}
+      TZ: ${{ matrix.zone }}
+      JAVA_TOOL_OPTIONS: -Duser.timezone=${{ matrix.zone }}
+      SPRING_PROFILES_ACTIVE: test
+      APP_CANDIDATE: '00ceea9e7a574a6fc6f72d7dba35f3b435bcefa1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify exact application and existing tests unchanged
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD:src)" = "$(git rev-parse "$APP_CANDIDATE":src)"
+          test "$(git rev-parse HEAD:pom.xml)" = "$(git rev-parse "$APP_CANDIDATE":pom.xml)"
+          test "$(git diff --name-only "$APP_CANDIDATE" HEAD)" = '.github/workflows/f12-operations-timezone-proof.yml'
+          mkdir -p qa-evidence
+          printf 'application_sha=%s\nqa_launcher_sha=%s\njvm_zone_requested=%s\n' "$APP_CANDIDATE" "$(git rev-parse HEAD)" "$LOYALTY_PROBE_ZONE" > qa-evidence/provenance.txt
+          git diff --name-only "$APP_CANDIDATE" HEAD >> qa-evidence/provenance.txt
+          printf 'test_blob=%s\n' "$(git rev-parse HEAD:src/test/java/com/locnguyen/ecommerce/integration/LoyaltyOperationsIntegrationTest.java)" >> qa-evidence/provenance.txt
+          sha256sum src/test/java/com/locnguyen/ecommerce/integration/LoyaltyOperationsIntegrationTest.java >> qa-evidence/provenance.txt
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+      - name: F12 actual metadata history and snapshot VN boundary tests
+        shell: bash
+        run: |
+          set +e
+          bash ./mvnw -B -ntp -Dapi.version=1.44 '-Dtest=LoyaltyOperationsIntegrationTest#independentVietnamDayBoundariesAndLegacyWorkloadUnknown+reportSnapshotSignedLedgerDistinctStreamsOwnershipLimitsRevocationAndUtcHistory+reportRejectsUnsafeJsonPointsWithoutChangingCanonicalLedger' test > /tmp/f12-operations-time.log 2>&1
+          code=$?
+          grep -E 'Tests run:|BUILD (SUCCESS|FAILURE)|\[ERROR\].*LoyaltyOperationsIntegrationTest|Failed to execute goal|Failed to download' /tmp/f12-operations-time.log || true
+          exit "$code"
+      - name: Retain safe evidence, verify JVM property and target names
+        if: always()
+        run: |
+          mkdir -p qa-evidence
+          grep -E 'Tests run:|BUILD (SUCCESS|FAILURE)|\[ERROR\].*LoyaltyOperationsIntegrationTest|Failed to execute goal|Failed to download' /tmp/f12-operations-time.log > qa-evidence/summary.log || true
+          python3 - <<'PY'
+          import pathlib,xml.etree.ElementTree as E,json,os
+          p=pathlib.Path('target/surefire-reports/TEST-com.locnguyen.ecommerce.integration.LoyaltyOperationsIntegrationTest.xml')
+          if not p.exists(): raise SystemExit('No target JUnit output')
+          tree=E.parse(p); root=tree.getroot()
+          props={x.get('name'):x.get('value') for x in root.findall('./properties/property')}
+          names=[n.get('name') for n in root.findall('./testcase')]
+          out={'requestedJvmZone':os.environ['LOYALTY_PROBE_ZONE'],'actualJvmTimezoneProperty':props.get('user.timezone'),
+               'tests':names,'testsuite':{k:root.attrib.get(k) for k in ['tests','failures','errors','skipped']}}
+          pathlib.Path('qa-evidence/runtime.json').write_text(json.dumps(out,indent=2)+'\n')
+          for node in root.iter():
+              for child in list(node):
+                  if child.tag in ('properties','system-out','system-err'): node.remove(child)
+          tree.write(pathlib.Path('qa-evidence')/p.name,encoding='utf-8',xml_declaration=True)
+          assert out['requestedJvmZone']==out['actualJvmTimezoneProperty'],out
+          assert set(names)=={'independentVietnamDayBoundariesAndLegacyWorkloadUnknown','reportSnapshotSignedLedgerDistinctStreamsOwnershipLimitsRevocationAndUtcHistory','reportRejectsUnsafeJsonPointsWithoutChangingCanonicalLedger'},out
+          print(json.dumps(out))
+          PY
+      - name: Hash evidence
+        if: always()
+        run: |
+          (cd qa-evidence; find . -type f ! -name SHA256SUMS -print0 | LC_ALL=C sort -z | xargs -0 sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: f12-operations-timezone-${{ matrix.artifact }}
+          path: qa-evidence/
+          retention-days: 14
