@@ -1,5 +1,7 @@
 package com.locnguyen.ecommerce.domains.payment.service.impl;
 
+import com.locnguyen.ecommerce.common.time.RecordedEventClock;
+import com.locnguyen.ecommerce.common.time.RecordedEventSource;
 import com.locnguyen.ecommerce.domains.order.service.OrderMembership;
 import com.locnguyen.ecommerce.common.config.payment.PaymentProperties;
 import com.locnguyen.ecommerce.common.exception.AppException;
@@ -50,6 +52,7 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class PaymentServiceImpl implements PaymentService {
 
+    private final RecordedEventClock recordedEventClock;
     private final PaymentRepository paymentRepository;
     private final PaymentTransactionRepository transactionRepository;
     private final OrderRepository orderRepository;
@@ -127,6 +130,7 @@ public class PaymentServiceImpl implements PaymentService {
                     "COD payment cannot be completed in status: " + payment.getStatus());
         }
 
+        payment.recordCollection(recordedEventClock.now(), RecordedEventSource.PAYMENT_COD_V1);
         payment.setStatus(PaymentRecordStatus.PAID);
         payment.setPaidAt(LocalDateTime.now());
         payment = paymentRepository.save(payment);
@@ -270,6 +274,7 @@ public class PaymentServiceImpl implements PaymentService {
 
         boolean lateSuccess = success && !orderHoldService.acceptOnlineSuccess(order);
         if (success) {
+            payment.recordCollection(recordedEventClock.now(), RecordedEventSource.PAYMENT_CAPTURE_V1);
             payment.setStatus(PaymentRecordStatus.PAID);
             payment.setPaidAt(LocalDateTime.now());
             order.setPaymentStatus(PaymentStatus.PAID);
@@ -497,6 +502,7 @@ public class PaymentServiceImpl implements PaymentService {
         boolean lateSuccessAfterCancellation = success && !orderHoldService.acceptOnlineSuccess(order);
 
         if (success) {
+            payment.recordCollection(recordedEventClock.now(), RecordedEventSource.PAYMENT_CALLBACK_V1);
             payment.setStatus(PaymentRecordStatus.PAID);
             payment.setPaidAt(LocalDateTime.now());
             order.setPaymentStatus(PaymentStatus.PAID);

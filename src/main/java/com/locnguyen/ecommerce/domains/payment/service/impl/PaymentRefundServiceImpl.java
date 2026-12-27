@@ -1,5 +1,7 @@
 package com.locnguyen.ecommerce.domains.payment.service.impl;
 
+import com.locnguyen.ecommerce.common.time.RecordedEventClock;
+import com.locnguyen.ecommerce.common.time.RecordedEventSource;
 import com.locnguyen.ecommerce.domains.order.service.OrderMembership;
 import com.locnguyen.ecommerce.common.exception.AppException;
 import com.locnguyen.ecommerce.common.exception.ErrorCode;
@@ -43,6 +45,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional(readOnly = true)
 public class PaymentRefundServiceImpl implements PaymentRefundService {
 
+    private final RecordedEventClock recordedEventClock;
     private final PaymentRepository paymentRepository;
     private final PaymentRefundRepository refundRepository;
     private final PaymentTransactionRepository transactionRepository;
@@ -309,6 +312,7 @@ public class PaymentRefundServiceImpl implements PaymentRefundService {
             throw new AppException(ErrorCode.PAYMENT_REFUND_AMOUNT_EXCEEDED);
         }
 
+        refund.recordCompletion(recordedEventClock.now(), RecordedEventSource.REFUND_FINALIZE_V1);
         refund.setStatus(RefundStatus.COMPLETED);
         refund.setProviderRefundId(providerRefundId);
         refund.setRefundedAt(LocalDateTime.now());

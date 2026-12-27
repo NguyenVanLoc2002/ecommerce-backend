@@ -1,5 +1,11 @@
 package com.locnguyen.ecommerce.integration;
 
+import com.locnguyen.ecommerce.common.time.RecordedEventClock;
+import com.locnguyen.ecommerce.common.time.RecordedEventSource;
+import com.locnguyen.ecommerce.common.time.UtcEpochMicrosConverter;
+import org.springframework.boot.test.mock.mockito.SpyBean;
+import java.time.Instant;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.locnguyen.ecommerce.common.exception.AppException;
@@ -55,7 +61,6 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.time.LocalDateTime;
-import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.HashMap;
 import java.util.List;
@@ -138,6 +143,21 @@ class IndependentRefundCaseIntegrationTest {
     @Autowired InvoiceService invoiceService;
     private final HttpClient http=HttpClient.newHttpClient();
     private Actor root,maker,checker,executor,verifier;
+
+    @SpyBean RecordedEventClock recordedEventClock;
+    private static final Instant FIN_BOUNDARY = Instant.parse("2026-12-25T17:00:00.000001Z");
+    private void finClock(Instant instant) {
+        org.mockito.Mockito.doReturn(instant).when(recordedEventClock).now();
+    }
+    private Long finRefundMicros(String refundCode) {
+        return jdbc.queryForObject("SELECT completion_recorded_at_utc_us FROM payment_refunds WHERE refund_code=?",
+                (row, n) -> row.getObject(1, Long.class), refundCode);
+    }
+    private void finAssertRefund(String refundCode, Instant expected) {
+        assertThat(finRefundMicros(refundCode)).isEqualTo(new UtcEpochMicrosConverter().convertToDatabaseColumn(expected));
+        assertThat(jdbc.queryForObject("SELECT completion_recorded_source FROM payment_refunds WHERE refund_code=?",
+                String.class, refundCode)).isEqualTo(expected == null ? null : RecordedEventSource.REFUND_FINALIZE_V1.name());
+    }
 
     @BeforeEach
     void fixture() throws Exception {
@@ -369,6 +389,7 @@ class IndependentRefundCaseIntegrationTest {
         Payment first=paid(false,true),second=paid(false,true);
         String same="actual-single-"+UUID.randomUUID();
         JsonNode a=prepare(first,30,same),b=prepare(second,30,same);
+        finClock(FIN_BOUNDARY);
         var aa=http.sendAsync(request("POST",path(a,"verify"),verifier,verifyCommand(a)),HttpResponse.BodyHandlers.ofString());
         var bb=http.sendAsync(request("POST",path(b,"verify"),verifier,verifyCommand(b)),HttpResponse.BodyHandlers.ofString());
         assertThat(List.of(aa.get(25,TimeUnit.SECONDS).statusCode(),bb.get(25,TimeUnit.SECONDS).statusCode()))
@@ -377,6 +398,9 @@ class IndependentRefundCaseIntegrationTest {
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM independent_refund_settlements WHERE reference_key=?",Integer.class,same.toLowerCase(java.util.Locale.ROOT))).isEqualTo(1);
         assertThat(List.of(detail(a).path("state").asText(),detail(b).path("state").asText()))
                 .containsExactlyInAnyOrder("SETTLED","VERIFY_PENDING");
+        for (JsonNode result : List.of(a,b)) {
+            finAssertRefund(result.path("refundCode").asText(),detail(result).path("state").asText().equals("SETTLED") ? FIN_BOUNDARY : null);
+        }
     }
 
     @Test
@@ -456,11 +480,15 @@ class IndependentRefundCaseIntegrationTest {
         expect(409,send("POST",path(c,"approve"),checker,command(c)));
         JsonNode pending=submit(act(approved,"begin",executor),"audit-"+UUID.randomUUID(),"VND","25.00");
         Map<String,Object> verify=verifyCommand(pending);
+        String finRefundCode=pending.path("refundCode").asText();
+        finClock(FIN_BOUNDARY.minusNanos(2_000));
+        finAssertRefund(finRefundCode,null);
         jdbc.execute("CREATE TRIGGER f08_fixture_audit_fail BEFORE INSERT ON independent_refund_history FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='F08 synthetic audit rollback'");
         try {
             assertThat(send("POST",path(pending,"verify"),verifier,verify).statusCode()).isGreaterThanOrEqualTo(400);
             assertThat(detail(pending).path("state").asText()).isEqualTo("VERIFY_PENDING");
             assertThat(refundEvents(p)).isZero();
+            finAssertRefund(finRefundCode,null);
         } finally { jdbc.execute("DROP TRIGGER IF EXISTS f08_fixture_audit_fail"); }
         ReflectionTestUtils.setField(caseService,"appEnabled",false);
         try {
@@ -468,8 +496,11 @@ class IndependentRefundCaseIntegrationTest {
             expect(409,send("POST",LEGACY+"/refunds/"+pending.path("refundCode").asText()+"/complete",root,null));
             assertThat(detail(pending).path("state").asText()).isEqualTo("VERIFY_PENDING");
         } finally { ReflectionTestUtils.setField(caseService,"appEnabled",true); }
+        finClock(FIN_BOUNDARY);
         assertThat(http.send(request("POST",path(pending,"verify"),verifier,verify),HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(200);
+        finClock(FIN_BOUNDARY.plusSeconds(1));
         JsonNode settled=expect(200,send("POST",path(pending,"verify"),verifier,verify)).path("data");
+        finAssertRefund(finRefundCode,FIN_BOUNDARY);
         assertThat(detail(settled).path("state").asText()).isEqualTo("SETTLED");
         assertThat(refundEvents(p)).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM independent_refund_settlements WHERE case_id=?",Integer.class,settled.path("id").asText())).isEqualTo(1);
@@ -502,8 +533,11 @@ class IndependentRefundCaseIntegrationTest {
 
     @Test
     void actualCheckoutPartialAndFullSettlementPreserveInvoiceMembershipInventoryAndVatSnapshot() throws Exception {
+        finClock(FIN_BOUNDARY.minusNanos(1_000));
         Checkout fixture=actualCheckout();
         Payment p=fixture.payment();Order order=fixture.order();Customer customer=fixture.customer();Inventory inventory=fixture.inventory();
+        assertThat(p.getCollectionRecordedAtUtc()).isEqualTo(FIN_BOUNDARY.minusNanos(1_000));
+        assertThat(order.getCreationRecordedAtUtc()).isEqualTo(FIN_BOUNDARY.minusNanos(1_000));
         String orderId=order.getId().toString(), inventoryId=inventory.getId().toString();
         var stock=jdbc.queryForList("SELECT id,on_hand,reserved FROM inventories WHERE id=?",inventoryId);
         var holds=jdbc.queryForList("SELECT id,status,quantity FROM inventory_reservations WHERE reference_id=? ORDER BY id",order.getOrderCode());
@@ -515,7 +549,9 @@ class IndependentRefundCaseIntegrationTest {
         assertThat(customers.findById(customer.getId()).orElseThrow().getQualifyingPoints()).isEqualTo(20);
         assertThat(jdbc.queryForObject("SELECT status FROM invoices WHERE order_id=?",String.class,orderId)).isEqualTo("PAID");
         JsonNode partial=prepare(p,10000,"partial-actual-"+UUID.randomUUID());
+        finClock(FIN_BOUNDARY);
         act(partial,"verify",verifier);
+        finAssertRefund(partial.path("refundCode").asText(),FIN_BOUNDARY);
         assertThat(jdbc.queryForObject("SELECT status FROM invoices WHERE order_id=?",String.class,orderId)).isEqualTo("PARTIALLY_REFUNDED");
         assertThat(customers.findById(customer.getId()).orElseThrow().getQualifyingPoints()).isEqualTo(20);
         assertThat(orders.findById(order.getId()).orElseThrow().getMembershipSnapshot().isNeedsReconciliation()).isTrue();
@@ -523,8 +559,12 @@ class IndependentRefundCaseIntegrationTest {
                 .isInstanceOf(AppException.class).extracting("errorCode").isEqualTo(ErrorCode.RETURN_REFUND_REVIEW_REQUIRED);
         JsonNode full=prepare(p,p.getAmount().subtract(new BigDecimal("10000")).intValueExact(),"full-actual-"+UUID.randomUUID());
         var settle=verifyCommand(full);
+        finClock(FIN_BOUNDARY.plusNanos(1_000));
         expect(200,send("POST",path(full,"verify"),verifier,settle));
+        finClock(FIN_BOUNDARY.plusSeconds(1));
         expect(200,send("POST",path(full,"verify"),verifier,settle));
+        finAssertRefund(full.path("refundCode").asText(),FIN_BOUNDARY.plusNanos(1_000));
+        assertThat(payments.findById(p.getId()).orElseThrow().getCollectionRecordedAtUtc()).isEqualTo(FIN_BOUNDARY.minusNanos(1_000));
         assertThat(paymentStatus(p)).isEqualTo("REFUNDED");assertThat(orderState(p)).isEqualTo("COMPLETED");
         assertThat(jdbc.queryForObject("SELECT status FROM invoices WHERE order_id=?",String.class,orderId)).isEqualTo("REFUNDED");
         assertThat(customers.findById(customer.getId()).orElseThrow().getQualifyingPoints()).isZero();
