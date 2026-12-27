@@ -1,0 +1,49 @@
+name: F07 R1 exact application targeted acceptance
+on:
+  push:
+    branches: [qa/f07-r1-after]
+permissions:
+  contents: read
+jobs:
+  baseline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify exact application
+        run: |
+          git diff --exit-code 6cc370587ea60074c2a1f6b1aeceb902605886f6 HEAD -- src/main pom.xml
+          git diff --name-only 6cc370587ea60074c2a1f6b1aeceb902605886f6 HEAD
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+      - name: Verify qualification and performance in real HTTP integration
+        run: |
+          set -o pipefail
+          bash ./mvnw -B -ntp -Dapi.version=1.44 '-Dtest=FinanceReportIntegrationTest' test > "$RUNNER_TEMP/run.log" 2>&1
+      - name: Collect filtered proof
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/evidence"
+          printf 'application_sha=6cc370587ea60074c2a1f6b1aeceb902605886f6\nlauncher_sha=%s\n' "$(git rev-parse HEAD)" > "$RUNNER_TEMP/evidence/provenance.txt"
+          grep -E 'FIN_R1_|FIN_PERF|contradictory refund|expected:|but was:|Tests run:|BUILD (SUCCESS|FAILURE)' "$RUNNER_TEMP/run.log" > "$RUNNER_TEMP/evidence/measurements.log" || true
+          python3 - <<'PY'
+          import os, glob, xml.etree.ElementTree as E
+          out=os.environ['RUNNER_TEMP']+'/evidence'
+          for p in glob.glob('target/surefire-reports/TEST-*FinanceReportIntegrationTest.xml'):
+              root=E.parse(p).getroot()
+              for parent in root.iter():
+                  for child in list(parent):
+                      if child.tag in ('properties','system-out','system-err'): parent.remove(child)
+              E.ElementTree(root).write(out+'/'+os.path.basename(p),encoding='utf-8',xml_declaration=True)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: f07-r1-after-evidence
+          path: ${{ runner.temp }}/evidence
