@@ -70,6 +70,29 @@ public class EffectivePermissions {
                 .orElseThrow(() -> new AppException(ErrorCode.USER_NOT_FOUND));
     }
 
+    public Optional<Account> activeAccount(UUID id) {
+        return repository.accountById(id).filter(Account::active)
+                .filter(account -> account.roles().stream().anyMatch(EffectivePermissions::isStaffRole));
+    }
+
+    public static boolean isShipmentExceptionPermission(String code) {
+        return Set.of("shipment.exceptions.read", "shipment.exceptions.manage",
+                "shipment.exceptions.close").contains(code);
+    }
+
+    public static boolean isLoyaltyOperationsPermission(String code) {
+        return Set.of("loyalty.assignment.manage", "loyalty.preparation.write", "loyalty.report.read").contains(code);
+    }
+
+    public static boolean isFinancePermission(String code) {
+        return "finance.read".equals(code);
+    }
+
+    public static boolean isIndependentRefundPermission(String code) {
+        return Set.of("payment.refund.cases.read", "payment.refund.cases.request", "payment.refund.cases.approve",
+                "payment.refund.cases.execute", "payment.refund.cases.verify").contains(code);
+    }
+
     public Optional<Account> activeAccount(String email) {
         return repository.accountByEmail(email).filter(Account::active);
     }
@@ -99,6 +122,25 @@ public class EffectivePermissions {
     }
 
     public boolean canUseScope(Set<RoleName> roles, Scope scope, Definition definition) {
+        if (isLoyaltyOperationsPermission(definition.code())) {
+            if (!Scope.GLOBAL.equals(scope) || roles.contains(RoleName.CUSTOMER)) {
+                return false;
+            }
+            boolean manager = roles.contains(RoleName.ADMIN) || roles.contains(RoleName.SUPER_ADMIN);
+            return manager || ("loyalty.preparation.write".equals(definition.code()) && roles.contains(RoleName.STAFF));
+        }
+        if (isIndependentRefundPermission(definition.code()) || isFinancePermission(definition.code())) {
+            return Scope.GLOBAL.equals(scope) && !roles.contains(RoleName.CUSTOMER)
+                    && (roles.contains(RoleName.ADMIN) || roles.contains(RoleName.SUPER_ADMIN));
+        }
+        if (isShipmentExceptionPermission(definition.code())) {
+            if (roles.contains(RoleName.CUSTOMER)) {
+                return false;
+            }
+            boolean administrative = roles.contains(RoleName.ADMIN) || roles.contains(RoleName.SUPER_ADMIN);
+            return Scope.GLOBAL.equals(scope) ? administrative
+                    : "WAREHOUSE".equals(scope.type()) && roles.contains(RoleName.STAFF) && !administrative;
+        }
         RoleName minimum = scopeMinimum(scope, definition);
         return minimum != null && switch (minimum) {
             case STAFF -> roles.stream().anyMatch(EffectivePermissions::isStaffRole);
@@ -150,7 +192,13 @@ public class EffectivePermissions {
     }
 
     private Decision decide(Account account, Scope scope, Definition definition, Set<RoleName> grants, Rule override) {
-        List<RoleName> inherited = account.roles().stream().filter(grants::contains).sorted().toList();
+        List<RoleName> inherited = account.roles().stream().filter(grants::contains)
+                // This permission is intentionally not delegable through the STAFF role,
+                // even if malformed data or an old writer inserts a role-wide grant.
+                .filter(role -> !"shipping.policy.read".equals(definition.code()) || role != RoleName.STAFF)
+                .filter(role -> !isShipmentExceptionPermission(definition.code()) && !isIndependentRefundPermission(definition.code())
+                        && !isFinancePermission(definition.code()) && !isLoyaltyOperationsPermission(definition.code()))
+                .sorted().toList();
         Effect effect = override == null ? null : override.effect();
         boolean eligible = canUseScope(account.roles(), scope, definition);
         Source source;
@@ -186,6 +234,15 @@ public class EffectivePermissions {
     }
 
     public void setRoleGrant(RoleName role, String code, boolean granted) {
+        if (granted && isLoyaltyOperationsPermission(code)) {
+            throw new AppException(ErrorCode.FORBIDDEN, "Loyalty operations permissions are per-account only");
+        }
+        if (granted && isFinancePermission(code)) {
+            throw new AppException(ErrorCode.FORBIDDEN, "Finance permission is per-account only");
+        }
+        if (granted && (isShipmentExceptionPermission(code) || isIndependentRefundPermission(code))) {
+            throw new AppException(ErrorCode.FORBIDDEN, "Shipment exception permissions are per-account only");
+        }
         repository.setRoleGrant(role, code, granted);
     }
 

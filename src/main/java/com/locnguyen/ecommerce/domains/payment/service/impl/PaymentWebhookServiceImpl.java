@@ -1,5 +1,7 @@
 package com.locnguyen.ecommerce.domains.payment.service.impl;
 
+import com.locnguyen.ecommerce.common.time.RecordedEventClock;
+import com.locnguyen.ecommerce.common.time.RecordedEventSource;
 import com.locnguyen.ecommerce.common.exception.AppException;
 import com.locnguyen.ecommerce.common.exception.ErrorCode;
 import com.locnguyen.ecommerce.common.utils.CodeGenerator;
@@ -39,6 +41,7 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class PaymentWebhookServiceImpl implements PaymentWebhookService {
 
+    private final RecordedEventClock recordedEventClock;
     private final PaymentWebhookLogRepository webhookLogRepository;
     private final PaymentWebhookLogMapper webhookLogMapper;
     private final PaymentWebhookLogPersister webhookLogPersister;
@@ -179,6 +182,7 @@ public class PaymentWebhookServiceImpl implements PaymentWebhookService {
                 && !orderHoldService.acceptOnlineSuccess(order);
 
         if (success) {
+            payment.recordCollection(recordedEventClock.now(), RecordedEventSource.PAYMENT_WEBHOOK_V1);
             payment.setStatus(PaymentRecordStatus.PAID);
             payment.setPaidAt(LocalDateTime.now());
             order.setPaymentStatus(PaymentStatus.PAID);

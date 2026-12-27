@@ -2,6 +2,7 @@ package com.locnguyen.ecommerce.domains.shipment.service.impl;
 
 import com.locnguyen.ecommerce.common.exception.AppException;
 import com.locnguyen.ecommerce.domains.shipment.service.ShipmentCancellationState;
+import com.locnguyen.ecommerce.domains.shipment.service.ShipmentExceptionSource;
 import com.locnguyen.ecommerce.common.exception.ErrorCode;
 import com.locnguyen.ecommerce.common.utils.CodeGenerator;
 import com.locnguyen.ecommerce.common.utils.SecurityUtils;
@@ -63,6 +64,7 @@ public class ShipmentBookingCoordinator {
     private final CarrierProviderRegistry providerRegistry;
     private final AuditLogService auditLogService;
     private final ShipmentMapper shipmentMapper;
+    private final ShipmentExceptionSource exceptionSource;
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public PreparedBooking prepare(CreateShipmentRequest request) {
@@ -195,6 +197,7 @@ public class ShipmentBookingCoordinator {
         shipmentRepository.save(shipment);
         attemptRepository.save(attempt);
         recordEvent(shipment, "Carrier booking confirmed.");
+        exceptionSource.bookingChanged(attempt, attempt.getShipment().getOrder().getId());
 
     }
 
@@ -211,6 +214,7 @@ public class ShipmentBookingCoordinator {
         attempt.getShipment().setBookingStatus(BookingAttemptStatus.UNKNOWN);
         attemptRepository.save(attempt);
         shipmentRepository.save(attempt.getShipment());
+        exceptionSource.bookingChanged(attempt, attempt.getShipment().getOrder().getId());
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -232,6 +236,7 @@ public class ShipmentBookingCoordinator {
         attempt.getShipment().setBookingStatus(BookingAttemptStatus.PENDING);
         attemptRepository.save(attempt);
         shipmentRepository.save(attempt.getShipment());
+        exceptionSource.bookingChanged(attempt, attempt.getShipment().getOrder().getId());
         return true;
     }
 
