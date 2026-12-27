@@ -36,6 +36,12 @@ public class LoyaltyCommands {
     }
 
     public <T> T run(UUID actor, String action, String key, Object payload, Class<T> responseType, Supplier<T> body) {
+        return runAuthorized(actor, action, key, payload, responseType, () -> { }, body);
+    }
+
+    /** Rechecks authority inside the transaction, before returning a stored response as well as on first execution. */
+    public <T> T runAuthorized(UUID actor, String action, String key, Object payload, Class<T> responseType,
+            Runnable authorize, Supplier<T> body) {
         if (key == null || key.isBlank()) {
             throw new AppException(ErrorCode.IDEMPOTENCY_KEY_REQUIRED);
         }
@@ -45,7 +51,7 @@ public class LoyaltyCommands {
         byte[] hash = hash(payload);
         for (int attempt = 1; ; attempt++) {
             try {
-                Outcome<T> outcome = tx.execute(transaction -> execute(actor, action, key, hash, responseType, body));
+                Outcome<T> outcome = tx.execute(transaction -> execute(actor, action, key, hash, responseType, authorize, body));
                 if (outcome.error() != null) {
                     throw outcome.error();
                 }
@@ -59,8 +65,9 @@ public class LoyaltyCommands {
     }
 
     private <T> Outcome<T> execute(UUID actor, String action, String key, byte[] hash,
-            Class<T> responseType, Supplier<T> body) {
+            Class<T> responseType, Runnable authorize, Supplier<T> body) {
         var stored = repository.begin(actor, action, key, hash);
+        authorize.run();
         if (!Arrays.equals(hash, stored.hash())) {
             throw new AppException(ErrorCode.IDEMPOTENCY_KEY_CONFLICT);
         }
