@@ -29,4 +29,7 @@ public interface ProductSearchRepository {
      * @param pageable pagination + optional secondary sort.
      */
     Page<Product> searchByKeyword(String normalizedKeyword, ProductFilter filter, Pageable pageable);
+
+    Page<Product> searchAdminByKeyword(String requiredTerms, String exactKeyword, String phraseTerms,
+                                      ProductFilter filter, Pageable pageable);
 }

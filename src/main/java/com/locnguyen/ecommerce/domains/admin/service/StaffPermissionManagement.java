@@ -128,6 +128,21 @@ public class StaffPermissionManagement {
         RoleName actorRole = requireOtherUser(actor, target);
         Policy policy = permissions.currentPolicy();
         Definition definition = requirePermission(policy, code);
+        if (EffectivePermissions.isFinancePermission(code)
+                && (!Scope.GLOBAL.equals(scope) || actorRole != RoleName.SUPER_ADMIN)) {
+            throw new AppException(ErrorCode.FORBIDDEN, "Finance permission requires GLOBAL per-account grant by SUPER_ADMIN");
+        }
+        if (EffectivePermissions.isIndependentRefundPermission(code)
+                && (!Scope.GLOBAL.equals(scope) || actorRole != RoleName.SUPER_ADMIN)) {
+            throw new AppException(ErrorCode.FORBIDDEN, "Independent refund permission requires GLOBAL per-account grant by SUPER_ADMIN");
+        }
+        if (EffectivePermissions.isShipmentExceptionPermission(code) && actorRole != RoleName.SUPER_ADMIN) {
+            throw new AppException(ErrorCode.FORBIDDEN, "Shipment exception permissions require SUPER_ADMIN per-account grants");
+        }
+        if ("shipping.policy.read".equals(code)
+                && (!Scope.GLOBAL.equals(scope) || actorRole != RoleName.SUPER_ADMIN)) {
+            throw new AppException(ErrorCode.FORBIDDEN, "Shipping policy read grants are GLOBAL per-account only by SUPER_ADMIN");
+        }
         if (!Scope.GLOBAL.equals(scope)) {
             UUID warehouseId = warehouseKey(scope, definition);
             requireWarehouseScope(actor, actorRole, target, warehouseId);
@@ -170,6 +185,19 @@ public class StaffPermissionManagement {
             case "WAREHOUSE" -> new Scope("WAREHOUSE", "");
             default -> throw new AppException(ErrorCode.BAD_REQUEST, "Unsupported grant scope");
         };
+        if (EffectivePermissions.isFinancePermission(code) && granted) {
+            throw new AppException(ErrorCode.FORBIDDEN, "Finance permission cannot be granted to roles");
+        }
+        if (EffectivePermissions.isIndependentRefundPermission(code) && granted) {
+            throw new AppException(ErrorCode.FORBIDDEN, "Independent refund permissions cannot be granted to roles");
+        }
+        if (EffectivePermissions.isShipmentExceptionPermission(code) && granted) {
+            throw new AppException(ErrorCode.FORBIDDEN, "Shipment exception permissions cannot be granted to any role");
+        }
+        if ("shipping.policy.read".equals(code) && granted
+                && (role == RoleName.STAFF || !Scope.GLOBAL.equals(grantScope))) {
+            throw new AppException(ErrorCode.FORBIDDEN, "Shipping policy read cannot be granted to the STAFF role or a warehouse");
+        }
         boolean warehouseOnly = role == RoleName.STAFF && definition.warehouseMinimumRole() == RoleName.STAFF
                 && !permissions.canUseScope(Set.of(role), Scope.GLOBAL, definition);
         boolean warehouseGrant = !Scope.GLOBAL.equals(grantScope);

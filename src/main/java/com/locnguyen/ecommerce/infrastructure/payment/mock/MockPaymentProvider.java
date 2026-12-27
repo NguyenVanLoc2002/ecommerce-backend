@@ -7,6 +7,7 @@ import com.locnguyen.ecommerce.domains.payment.entity.Payment;
 import com.locnguyen.ecommerce.domains.payment.provider.PaymentProvider;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
 /**
@@ -23,6 +24,7 @@ import org.springframework.stereotype.Component;
  */
 @Slf4j
 @Component
+@Profile("!prod & !staging")
 @ConditionalOnProperty(name = "app.payment.mock.enabled", havingValue = "true")
 public class MockPaymentProvider implements PaymentProvider {
 

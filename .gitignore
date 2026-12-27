@@ -77,7 +77,7 @@ Thumbs.db
 ############################
 # APPLICATION CONFIG SECRETS
 ############################
-application-dev.properties
+!src/main/resources/application-dev.properties
 
 
 ############################

@@ -1,5 +1,7 @@
 package com.locnguyen.ecommerce.domains.order.service;
 
+import com.locnguyen.ecommerce.common.time.RecordedEventClock;
+import org.mockito.Spy;
 import com.locnguyen.ecommerce.common.exception.AppException;
 import com.locnguyen.ecommerce.common.exception.ErrorCode;
 import com.locnguyen.ecommerce.domains.address.repository.AddressRepository;
@@ -30,6 +32,8 @@ import com.locnguyen.ecommerce.domains.order.tax.service.OrderTaxEstimates;
 import com.locnguyen.ecommerce.domains.payment.service.PaymentService;
 import com.locnguyen.ecommerce.domains.product.service.OrderImageLookup;
 import com.locnguyen.ecommerce.domains.shippingpolicy.service.FreeShippingPolicyService;
+import com.locnguyen.ecommerce.domains.shipment.service.ShipmentCancellationState;
+
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Optional;
@@ -66,6 +70,7 @@ class OrderIdempotencyTest {
     private static UUID uuid(long n) { return new UUID(0L, n); }
 
     @Mock OrderRepository orderRepository;
+    @Mock ShipmentCancellationState cancellationState;
     @Mock OrderItemRepository orderItemRepository;
     @Mock OrderMapper orderMapper;
     @Mock CartRepository cartRepository;
@@ -89,6 +94,7 @@ class OrderIdempotencyTest {
         lenient().when(checkoutTransaction.execute(any())).thenAnswer(call ->
                 call.<java.util.function.Supplier<OrderResponse>>getArgument(0).get());
     }
+    @Spy RecordedEventClock recordedEventClock = new RecordedEventClock();
     @InjectMocks OrderServiceImpl orderService;
 
     private Customer customer;

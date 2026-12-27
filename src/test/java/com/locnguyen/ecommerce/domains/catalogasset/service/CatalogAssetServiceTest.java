@@ -17,7 +17,6 @@ import com.locnguyen.ecommerce.domains.catalogasset.repository.CatalogUploadRepo
 import com.locnguyen.ecommerce.domains.catalogasset.repository.CatalogAssetAssociationRepository;
 import com.locnguyen.ecommerce.domains.catalogasset.service.impl.CatalogAssetServiceImpl;
 import com.locnguyen.ecommerce.infrastructure.storage.PresignedUpload;
-import com.locnguyen.ecommerce.infrastructure.storage.R2StorageProperties;
 import com.locnguyen.ecommerce.infrastructure.storage.StorageObjectMetadata;
 import com.locnguyen.ecommerce.infrastructure.storage.StorageService;
 import java.time.Instant;
@@ -51,12 +50,8 @@ class CatalogAssetServiceTest {
         SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(
                 "system", "", List.of(new SimpleGrantedAuthority("permission:catalog.upload.write"),
                         new SimpleGrantedAuthority("permission:catalog.upload.product"))));
-        R2StorageProperties properties = new R2StorageProperties();
-        properties.setPublicBaseUrl("https://assets.example.com");
-        properties.setCatalogPrefix("catalog/products");
-        properties.setPresignExpirySeconds(300);
-        properties.setMaxImageSizeBytes(10_000);
-        service = new CatalogAssetServiceImpl(uploadRepository, associationRepository, storageService, properties);
+        var policy = new CatalogAssetPolicy("https://assets.example.com", "catalog/products", 10_000, 300, 24);
+        service = new CatalogAssetServiceImpl(uploadRepository, associationRepository, storageService, policy);
     }
 
     @AfterEach

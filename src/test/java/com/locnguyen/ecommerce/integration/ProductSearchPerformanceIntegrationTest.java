@@ -79,6 +79,7 @@ class ProductSearchPerformanceIntegrationTest {
         registry.add("spring.jpa.open-in-view", () -> false);
     }
 
+    @Autowired private com.zaxxer.hikari.HikariDataSource pool;
     @Autowired private JdbcTemplate jdbcTemplate;
     @Autowired private ProductService productService;
 
@@ -223,7 +224,32 @@ class ProductSearchPerformanceIntegrationTest {
                 tasks.add(() -> measureUserRequests(scenario));
             }
 
-            List<Future<List<Measurement>>> futures = executor.invokeAll(tasks);
+            var runtime = java.lang.management.ManagementFactory.getPlatformMXBean(com.sun.management.OperatingSystemMXBean.class);
+            var threads = java.lang.management.ManagementFactory.getThreadMXBean();
+            var memory = java.lang.management.ManagementFactory.getMemoryMXBean();
+            var sampler = Executors.newSingleThreadScheduledExecutor();
+            var peaks = new java.util.concurrent.atomic.AtomicIntegerArray(5);
+            var bean = pool.getHikariPoolMXBean();
+            long cpu = runtime.getProcessCpuTime();
+            long gc = gcMillis();
+            long start = System.nanoTime();
+            List<Future<List<Measurement>>> futures;
+            try {
+                sampler.scheduleAtFixedRate(() -> {
+                    int[] values = {bean.getActiveConnections(), bean.getIdleConnections(),
+                            bean.getThreadsAwaitingConnection(), threads.getThreadCount(),
+                            (int) (memory.getHeapMemoryUsage().getUsed() / (1024 * 1024))};
+                    for (int i = 0; i < values.length; i++) peaks.accumulateAndGet(i, values[i], Math::max);
+                }, 0, 10, java.util.concurrent.TimeUnit.MILLISECONDS);
+                futures = executor.invokeAll(tasks);
+            } finally {
+                sampler.shutdownNow();
+            }
+            double seconds = (System.nanoTime() - start) / 1e9;
+            System.out.printf(Locale.ROOT, "RESOURCE_PERF scenario=%s rps=%.1f active=%d idle=%d pending=%d threads=%d heapMiB=%d cpuSeconds=%.3f gcMillis=%d%n",
+                    scenario.name(), CONCURRENT_USERS * REQUESTS_PER_USER / seconds,
+                    peaks.get(0), peaks.get(1), peaks.get(2), peaks.get(3), peaks.get(4),
+                    (runtime.getProcessCpuTime() - cpu) / 1e9, gcMillis() - gc);
             List<Long> samples = new ArrayList<>(CONCURRENT_USERS * REQUESTS_PER_USER);
             int errors = 0;
             TreeSet<String> errorTypes = new TreeSet<>();
@@ -240,6 +266,11 @@ class ProductSearchPerformanceIntegrationTest {
         } finally {
             executor.shutdownNow();
         }
+    }
+
+    private static long gcMillis() {
+        return java.lang.management.ManagementFactory.getGarbageCollectorMXBeans().stream()
+                .mapToLong(bean -> Math.max(0, bean.getCollectionTime())).sum();
     }
 
     private List<Measurement> measureUserRequests(SearchScenario scenario) {

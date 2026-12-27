@@ -46,6 +46,7 @@ category -> product
 category -> returns
 customer -> address
 customer -> user
+inventory -> idempotency
 inventory -> product
 inventory -> productvariant
 inventory -> user

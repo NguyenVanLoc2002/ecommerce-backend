@@ -3,6 +3,10 @@ package com.locnguyen.ecommerce.domains.shippingpolicy.service;
 import com.locnguyen.ecommerce.common.exception.AppException;
 import com.locnguyen.ecommerce.common.exception.ErrorCode;
 import com.locnguyen.ecommerce.domains.shippingpolicy.model.ShippingPolicyModels;
+import com.locnguyen.ecommerce.common.utils.SecurityUtils;
+import com.locnguyen.ecommerce.domains.user.enums.RoleName;
+import com.locnguyen.ecommerce.domains.user.permission.PermissionModel.Account;
+import com.locnguyen.ecommerce.domains.user.permission.service.EffectivePermissions;
 import com.locnguyen.ecommerce.domains.user.service.AdminActorLookup;
 import java.util.Set;
 import java.util.UUID;
@@ -23,24 +27,23 @@ public class ShippingPolicyAccess {
 
     private final Settings settings;
     private final AdminActorLookup actors;
+    private final EffectivePermissions permissions;
 
-    ShippingPolicyAccess(Settings settings, AdminActorLookup actors) {
+    ShippingPolicyAccess(Settings settings, AdminActorLookup actors, EffectivePermissions permissions) {
         this.settings = settings;
         this.actors = actors;
+        this.permissions = permissions;
     }
 
     public ShippingPolicyModels.Capabilities capabilities() {
-        UUID actor = actor();
-        return new ShippingPolicyModels.Capabilities(settings.editors().contains(actor),
-                settings.publishers().contains(actor), settings.publicationEnabled());
+        Account account = readAccount();
+        boolean write = canWrite(account);
+        return new ShippingPolicyModels.Capabilities(true, write && settings.editors().contains(account.id()),
+                write && settings.publishers().contains(account.id()), settings.publicationEnabled());
     }
 
     UUID requireRead() {
-        UUID actor = actor();
-        if (settings.editors().contains(actor) || settings.publishers().contains(actor)) {
-            return actor;
-        }
-        throw new AppException(ErrorCode.FORBIDDEN);
+        return readAccount().id();
     }
 
     UUID requireEdit() {
@@ -55,15 +58,44 @@ public class ShippingPolicyAccess {
         return settings.publicationEnabled();
     }
 
+    boolean canPublishRevision(UUID editor) {
+        if (!settings.publicationEnabled() || editor == null) return false;
+        return SecurityUtils.getCurrentUsername().flatMap(permissions::activeAccount)
+                .filter(this::canWrite)
+                .filter(account -> settings.publishers().contains(account.id()) && !account.id().equals(editor))
+                .isPresent();
+    }
+
+    boolean canRead() {
+        return readableAccount().isPresent();
+    }
+
+    private Account readAccount() {
+        return readableAccount().orElseThrow(() -> new AppException(ErrorCode.FORBIDDEN));
+    }
+
+    private java.util.Optional<Account> readableAccount() {
+        if (!SecurityUtils.hasAuthority("staff-session") || !SecurityUtils.hasPermission("shipping.policy.read")) {
+            return java.util.Optional.empty();
+        }
+        return SecurityUtils.getCurrentUsername().flatMap(permissions::activeAccount)
+                .filter(account -> account.roles().stream().anyMatch(role -> role != RoleName.CUSTOMER))
+                .filter(account -> permissions.hasCurrentGlobalPermission(account.id(), "shipping.policy.read"));
+    }
+
+    private boolean canWrite(Account account) {
+        return SecurityUtils.hasAuthority("staff-session")
+                && (account.roles().contains(RoleName.ADMIN) || account.roles().contains(RoleName.SUPER_ADMIN))
+                && SecurityUtils.hasPermission("shipping.policy.write")
+                && permissions.hasCurrentGlobalPermission(account.id(), "shipping.policy.write");
+    }
+
     private UUID require(Set<UUID> allowed) {
-        UUID actor = actor();
-        if (!allowed.contains(actor)) {
+        UUID actor = actors.requireActiveAdmin();
+        if (!SecurityUtils.hasPermission("shipping.policy.write")
+                || !permissions.hasCurrentGlobalPermission(actor, "shipping.policy.write") || !allowed.contains(actor)) {
             throw new AppException(ErrorCode.FORBIDDEN);
         }
         return actor;
-    }
-
-    private UUID actor() {
-        return actors.requireActiveAdmin();
     }
 }

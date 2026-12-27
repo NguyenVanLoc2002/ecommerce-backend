@@ -84,6 +84,26 @@ public class AdminProductController {
         return ApiResponse.success(productService.updateProduct(id, request));
     }
 
+    @PatchMapping("/{id}/quick-edit")
+    @PreAuthorize("hasAuthority('permission:product.write')")
+    public ApiResponse<ProductDetailResponse> quickEdit(@PathVariable UUID id,
+                                                       @Valid @RequestBody ProductQuickEditRequest request) {
+        return ApiResponse.success(productService.quickEdit(id, request));
+    }
+
+    @GetMapping("/{id}/return-policy/reset-preview")
+    @PreAuthorize("hasAuthority('permission:product.read')")
+    public ApiResponse<ProductReturnPolicyResetPreview> previewReset(@PathVariable UUID id) {
+        return ApiResponse.success(productService.previewReturnPolicyReset(id));
+    }
+
+    @PostMapping("/{id}/return-policy/reset")
+    @PreAuthorize("hasAuthority('permission:product.write')")
+    public ApiResponse<ProductDetailResponse> resetPolicy(@PathVariable UUID id,
+                                                         @Valid @RequestBody ProductReturnPolicyResetRequest request) {
+        return ApiResponse.success(productService.resetReturnPolicy(id, request));
+    }
+
     @Operation(summary = "Soft-delete product")
     @DeleteMapping("/{id}")
     @PreAuthorize("hasAuthority('permission:product.write')")

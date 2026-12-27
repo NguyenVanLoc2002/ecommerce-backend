@@ -17,6 +17,12 @@ public interface WarehouseService {
 
     Set<UUID> activeWarehouseIds(Set<UUID> ids);
 
+    List<AssignmentCandidate> getActiveAssignmentCandidates();
+
+    List<AssignmentCandidate> getActiveAssignmentCandidates(Set<UUID> warehouseIds);
+
+    record AssignmentCandidate(UUID id, String name) {}
+
     List<WarehouseResponse> getWarehouses(WarehouseFilter filter);
 
     WarehouseResponse getWarehouseById(UUID id);

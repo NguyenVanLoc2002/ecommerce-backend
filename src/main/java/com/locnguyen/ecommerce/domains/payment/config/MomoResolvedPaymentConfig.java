@@ -14,4 +14,9 @@ public record MomoResolvedPaymentConfig(
         int connectTimeoutMs,
         int readTimeoutMs
 ) {
+
+    @Override
+    public String toString() {
+        return "MomoResolvedPaymentConfig";
+    }
 }

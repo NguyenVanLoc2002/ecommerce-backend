@@ -31,7 +31,7 @@ public class PaymentConfigServiceImpl implements PaymentConfigService {
     @Transactional(readOnly = true)
     public MomoPaymentConfigResponse getMomoConfig() {
         Optional<PaymentConfig> config = paymentConfigRepository.findByProviderIgnoreCase(PaymentProviderConfigResolver.MOMO);
-        return toMomoResponse(config.orElse(null), paymentProviderConfigResolver.resolveMomo(false));
+        return toMomoResponse(config.orElse(null), paymentProviderConfigResolver.resolveMomo(config.orElse(null), false));
     }
 
     @Override
@@ -76,15 +76,16 @@ public class PaymentConfigServiceImpl implements PaymentConfigService {
             config.setReadTimeoutMs(request.getReadTimeoutMs());
         }
 
+        var resolved = paymentProviderConfigResolver.resolveMomo(config, config.isEnabled());
         paymentConfigRepository.save(config);
-        return toMomoResponse(config, paymentProviderConfigResolver.resolveMomo(config.isEnabled()));
+        return toMomoResponse(config, resolved);
     }
 
     @Override
     @Transactional(readOnly = true)
     public PaypalPaymentConfigResponse getPaypalConfig() {
         Optional<PaymentConfig> config = paymentConfigRepository.findByProviderIgnoreCase(PaymentProviderConfigResolver.PAYPAL);
-        return toPaypalResponse(config.orElse(null), paymentProviderConfigResolver.resolvePaypal(false));
+        return toPaypalResponse(config.orElse(null), paymentProviderConfigResolver.resolvePaypal(config.orElse(null), false));
     }
 
     @Override
@@ -144,8 +145,9 @@ public class PaymentConfigServiceImpl implements PaymentConfigService {
             config.setReadTimeoutMs(request.getReadTimeoutMs());
         }
 
+        var resolved = paymentProviderConfigResolver.resolvePaypal(config, config.isEnabled());
         paymentConfigRepository.save(config);
-        return toPaypalResponse(config, paymentProviderConfigResolver.resolvePaypal(config.isEnabled()));
+        return toPaypalResponse(config, resolved);
     }
 
     private PaymentConfig getOrCreate(String provider) {

@@ -130,8 +130,11 @@ final class R2PrivateObjectStorage implements PrivateObjectStorage, AutoCloseabl
 
     @Override
     public void close() {
-        presigner.close();
-        client.close();
+        try {
+            presigner.close();
+        } finally {
+            client.close();
+        }
     }
 
     private static <T> T operation(Supplier<T> operation) {

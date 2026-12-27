@@ -48,6 +48,8 @@ public class StoredAsset {
     private String filename;
     private String contentType;
     private long sizeBytes;
+    @Column(length = 64)
+    @JdbcTypeCode(SqlTypes.CHAR)
     private String sha256;
     private String objectEtag;
     @Column(columnDefinition = "TEXT")

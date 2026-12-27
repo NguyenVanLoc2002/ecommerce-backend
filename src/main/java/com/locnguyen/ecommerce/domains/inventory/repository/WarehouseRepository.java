@@ -41,4 +41,15 @@ public interface WarehouseRepository extends JpaRepository<Warehouse, UUID>,
     List<Warehouse> findByStatusOrderByCreatedAtAsc(WarehouseStatus status);
 
     List<Warehouse> findByStatusAndDeletedFalseOrderByCreatedAtAsc(WarehouseStatus status);
+    interface AssignmentCandidate {
+        UUID getId();
+        String getName();
+    }
+
+    @Query("select w.id as id, w.name as name from Warehouse w where w.status = :status and w.deleted = false order by w.name, w.id")
+    List<AssignmentCandidate> findAssignmentCandidates(@Param("status") WarehouseStatus status);
+
+    @Query("select w.id as id, w.name as name from Warehouse w where w.id in :ids and w.status = :status and w.deleted = false order by w.name, w.id")
+    List<AssignmentCandidate> findAssignmentCandidatesIn(@Param("ids") Set<UUID> ids,
+                                                         @Param("status") WarehouseStatus status);
 }

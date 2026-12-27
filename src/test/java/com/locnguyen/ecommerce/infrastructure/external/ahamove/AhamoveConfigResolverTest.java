@@ -1,5 +1,10 @@
 package com.locnguyen.ecommerce.infrastructure.external.ahamove;
 
+import com.locnguyen.ecommerce.common.config.CarrierProperties;
+import com.locnguyen.ecommerce.common.config.ProviderEnvironment;
+import com.locnguyen.ecommerce.common.config.ProviderIsolationProperties;
+import org.springframework.mock.env.MockEnvironment;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.locnguyen.ecommerce.common.exception.AppException;
 import com.locnguyen.ecommerce.common.exception.ErrorCode;
@@ -43,7 +48,8 @@ class AhamoveConfigResolverTest {
         properties.setWebhookToken("env-webhook");
         properties.setGroupServiceId("TRUCK");
         properties.setPaymentMethod("CASH");
-        resolver = new AhamoveConfigResolver(textCipher, properties, new ObjectMapper(), warehouseService);
+        resolver = new AhamoveConfigResolver(textCipher, properties, new ObjectMapper(), warehouseService,
+                new CarrierProperties(), new ProviderEnvironment(new MockEnvironment(), new ProviderIsolationProperties()));
     }
 
     @Test

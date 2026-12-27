@@ -393,7 +393,9 @@ class AdminUserSecurityIntegrationTest {
             }
             PreAuthorize authorization = handler.getMethodAnnotation(PreAuthorize.class);
             assertThat(authorization).as("%s", mapping).isNotNull();
-            if (mapping.getPatternValues().contains(RESERVATIONS)) {
+            if (mapping.getPatternValues().contains(RESERVATIONS) || controller.equals("ShipmentExceptionController")
+                    || mapping.getPatternValues().contains("/api/v1/admin/refund-cases/capabilities")) {
+                // Explicit control planes perform current scoped/per-account checks in the use case.
                 assertThat(authorization.value()).isEqualTo("hasAuthority('staff-session')");
             } else if (!controller.equals("StaffPermissionController")) {
                 var permission = codePattern.matcher(authorization.value());
@@ -842,6 +844,50 @@ class AdminUserSecurityIntegrationTest {
                 call("GET", rootPath, otherSession, null)), 200, null);
         expect(assignment(target.getId(), a, true, root, assignments(target.getId(), otherSession)),
                 403, "FORBIDDEN");
+    }
+
+    @Test
+    void warehouseCandidatesUseTheSameEffectiveScopeAsAssignmentWrites() throws Exception {
+        User target = fixture(RoleName.STAFF);
+        User delegate = fixture(RoleName.ADMIN);
+        User peer = fixture(RoleName.ADMIN);
+        String root = login(fixture(RoleName.SUPER_ADMIN));
+        String admin = login(delegate);
+        String staff = login(target);
+        UUID assigned = warehouse(), available = warehouse(), outside = warehouse();
+        String permissions = USERS + "/" + delegate.getId() + "/permissions";
+
+        expect(assignments(target.getId(), staff), 403, "FORBIDDEN");
+        expect(override(permissions, "warehouse.assignments.manage", root, "ALLOW",
+                call("GET", permissions, root, null)), 200, null);
+        expect(assignments(target.getId(), admin), 403, "FORBIDDEN");
+        for (UUID id : List.of(assigned, available)) {
+            expect(assignment(delegate.getId(), id, true, root, assignments(delegate.getId(), root)), 200, null);
+        }
+        expect(assignments(peer.getId(), admin), 403, "FORBIDDEN");
+
+        Result visible = assignments(target.getId(), admin);
+        expect(visible, 200, null);
+        assertThat(warehouseIds(visible)).isEmpty();
+        JsonNode rows = visible.body().path("data").path("candidates");
+        assertThat(rows).hasSize(2).allSatisfy(row -> {
+            assertThat(row.size()).isEqualTo(2);
+            assertThat(row.path("name").asText()).isNotBlank();
+        });
+        assertThat(rows.findValuesAsText("id")).containsExactlyInAnyOrder(assigned.toString(), available.toString());
+        expect(assignment(target.getId(), assigned, true, admin, visible), 200, null);
+        expect(assignment(target.getId(), available, true, admin, visible), 409, "CONCURRENT_MODIFICATION");
+
+        expect(assignment(target.getId(), outside, true, root, assignments(target.getId(), root)), 200, null);
+        expect(assignment(target.getId(), outside, false, admin, assignments(target.getId(), admin)), 403, "FORBIDDEN");
+        expect(assignment(target.getId(), assigned, false, admin, assignments(target.getId(), admin)), 200, null);
+        assertThat(warehouseIds(assignments(target.getId(), root))).containsExactly(outside.toString());
+        assertThat(warehouseIds(assignments(target.getId(), admin))).isEmpty();
+
+        expect(assignment(delegate.getId(), available, false, root, assignments(delegate.getId(), root)), 200, null);
+        expect(assignment(target.getId(), available, true, admin, assignments(target.getId(), admin)), 403, "FORBIDDEN");
+        assertThat(assignments(target.getId(), admin).body().path("data").path("candidates").findValuesAsText("id"))
+                .containsExactly(assigned.toString());
     }
 
     @Test

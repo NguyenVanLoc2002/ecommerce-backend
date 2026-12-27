@@ -1,5 +1,7 @@
 package com.locnguyen.ecommerce.domains.payment.service;
 
+import com.locnguyen.ecommerce.common.time.RecordedEventClock;
+import org.mockito.Spy;
 import com.locnguyen.ecommerce.common.exception.AppException;
 import com.locnguyen.ecommerce.common.exception.ErrorCode;
 import com.locnguyen.ecommerce.domains.order.entity.Order;
@@ -52,6 +54,7 @@ class PaymentWebhookServiceImplTest {
     @Mock InvoiceService invoiceService;
     @Mock PaymentProvider paymentProvider;
 
+    @Spy RecordedEventClock recordedEventClock = new RecordedEventClock();
     @InjectMocks PaymentWebhookServiceImpl paymentWebhookService;
 
     private Order cancelledOnlineOrder(UUID id) {

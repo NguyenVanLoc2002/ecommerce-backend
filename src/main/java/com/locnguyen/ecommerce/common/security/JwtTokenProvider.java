@@ -116,15 +116,15 @@ public class JwtTokenProvider {
             parseClaims(token);
             return true;
         } catch (ExpiredJwtException e) {
-            log.warn("JWT token expired: {}", e.getMessage());
+            log.warn("JWT token expired");
         } catch (UnsupportedJwtException e) {
-            log.warn("Unsupported JWT token: {}", e.getMessage());
+            log.warn("Unsupported JWT token");
         } catch (MalformedJwtException e) {
-            log.warn("Malformed JWT token: {}", e.getMessage());
+            log.warn("Malformed JWT token");
         } catch (io.jsonwebtoken.security.SecurityException e) {
-            log.warn("Invalid JWT signature: {}", e.getMessage());
+            log.warn("Invalid JWT signature");
         } catch (IllegalArgumentException e) {
-            log.warn("JWT claims string is empty or null: {}", e.getMessage());
+            log.warn("JWT claims string is empty or null");
         }
         return false;
     }

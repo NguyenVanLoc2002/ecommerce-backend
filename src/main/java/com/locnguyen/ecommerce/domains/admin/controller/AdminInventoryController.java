@@ -7,6 +7,7 @@ import com.locnguyen.ecommerce.domains.inventory.dto.*;
 import com.locnguyen.ecommerce.domains.inventory.entity.InventoryReservation;
 import com.locnguyen.ecommerce.domains.inventory.enums.StockMovementType;
 import com.locnguyen.ecommerce.domains.inventory.service.InventoryService;
+import com.locnguyen.ecommerce.domains.inventory.service.InventoryAdjustmentCommand;
 import com.locnguyen.ecommerce.domains.order.dto.AdminReservationResponse;
 import com.locnguyen.ecommerce.domains.order.service.AdminReservationQuery;
 import io.swagger.v3.oas.annotations.Operation;
@@ -42,6 +43,7 @@ public class AdminInventoryController {
 
     private final AdminReservationQuery reservationQuery;
     private final InventoryService inventoryService;
+    private final InventoryAdjustmentCommand adjustmentCommand;
 
     // ─── Inventory view ───────────────────────────────────────────────────────
 
@@ -119,8 +121,9 @@ public class AdminInventoryController {
     @PostMapping("/adjust")
     @PreAuthorize("hasAuthority('permission:inventory.write')")
     public ApiResponse<StockMovementResponse> adjustStock(
-            @Valid @RequestBody AdjustStockRequest request) {
-        return ApiResponse.success(inventoryService.adjustStock(request));
+            @Valid @RequestBody AdjustStockRequest request,
+            @RequestHeader(value = "Idempotency-Key", required = false) String key) {
+        return ApiResponse.success(adjustmentCommand.execute(request, key));
     }
 
     @Operation(summary = "Manually reserve stock for an order")

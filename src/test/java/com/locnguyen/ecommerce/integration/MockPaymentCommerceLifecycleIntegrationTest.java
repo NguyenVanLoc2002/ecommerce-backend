@@ -1,5 +1,26 @@
 package com.locnguyen.ecommerce.integration;
 
+import com.locnguyen.ecommerce.infrastructure.payment.paypal.PaypalClient;
+import com.locnguyen.ecommerce.infrastructure.payment.paypal.PaypalPaymentProvider;
+import com.locnguyen.ecommerce.infrastructure.payment.paypal.dto.PaypalLink;
+import com.locnguyen.ecommerce.infrastructure.payment.paypal.dto.PaypalRefundDetails;
+
+import com.locnguyen.ecommerce.common.time.RecordedEventClock;
+import com.locnguyen.ecommerce.common.time.RecordedEventSource;
+import com.locnguyen.ecommerce.common.time.UtcEpochMicrosConverter;
+import com.locnguyen.ecommerce.domains.payment.dto.PaymentCaptureRequest;
+import com.locnguyen.ecommerce.domains.payment.provider.PaymentProviderCaptureResult;
+import com.locnguyen.ecommerce.infrastructure.payment.mock.MockPaymentProvider;
+import org.springframework.boot.test.mock.mockito.SpyBean;
+import org.springframework.jdbc.core.JdbcTemplate;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
+import java.util.Optional;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
+
 import com.locnguyen.ecommerce.domains.shippingpolicy.model.FreeShippingModels;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -145,6 +166,8 @@ class MockPaymentCommerceLifecycleIntegrationTest {
     private static final String TEST_JWT_SECRET = UUID.randomUUID().toString() + UUID.randomUUID();
     private static final int ORDER_QUANTITY = 2;
     private static final int INITIAL_ON_HAND = 10;
+    private static final UUID F11_EDITOR = UUID.randomUUID();
+    private static final UUID F11_PUBLISHER = UUID.randomUUID();
 
     @Container
     static final MariaDBContainer<?> MARIADB = new MariaDBContainer<>("mariadb:11.4")
@@ -167,6 +190,10 @@ class MockPaymentCommerceLifecycleIntegrationTest {
         registry.add("spring.data.redis.host", REDIS::getHost);
         registry.add("spring.data.redis.port", () -> REDIS.getMappedPort(6379));
         registry.add("app.carrier.mock.enabled", () -> true);
+        // Isolated historical snapshot test only; editorial policy is not a checkout pricing rule.
+        registry.add("app.shipping.policy.publication-enabled", () -> true);
+        registry.add("app.shipping.policy.editors", F11_EDITOR::toString);
+        registry.add("app.shipping.policy.publishers", F11_PUBLISHER::toString);
         registry.add("app.tax.storefront-vat-inclusive", () -> true);
         registry.add("app.membership.effective-at", () -> "2020-01-01T00:00:00");
         registry.add("app.jwt.secret", () -> TEST_JWT_SECRET);
@@ -182,6 +209,7 @@ class MockPaymentCommerceLifecycleIntegrationTest {
     @LocalServerPort private int serverPort;
     @Autowired private FreeShippingPolicyService freeShippingPolicy;
     @Autowired private JwtTokenProvider tokenProvider;
+    @Autowired private com.locnguyen.ecommerce.domains.payment.service.impl.FinanceReportReader financeReader;
     @Autowired private JdbcClient jdbc;
     @Autowired private DataSource dataSource;
     @Autowired private CustomerRepository customerRepository;
@@ -211,6 +239,342 @@ class MockPaymentCommerceLifecycleIntegrationTest {
     @Autowired private ReturnRefundService returnRefundService;
     @Autowired private PaymentRefundService paymentRefundService;
     @Autowired private PaymentRefundRepository paymentRefundRepository;
+
+    @SpyBean private RecordedEventClock recordedEventClock;
+    @SpyBean private MockPaymentProvider mockPaymentProvider;
+    @SpyBean private PaypalClient paypalClient;
+    @SpyBean private PaypalPaymentProvider paypalProvider;
+    @Autowired private JdbcTemplate finJdbc;
+    private static final Instant FIN_MIDNIGHT = LocalDate.of(2026, 12, 26)
+            .atStartOfDay(ZoneId.of("Asia/Ho_Chi_Minh")).toInstant();
+
+    private void finClock(Instant instant) {
+        org.mockito.Mockito.doReturn(instant).when(recordedEventClock).now();
+    }
+
+    private long finMicros(Instant instant) {
+        return new UtcEpochMicrosConverter().convertToDatabaseColumn(instant);
+    }
+
+    private void assertCanonical(String table, String prefix, UUID id, Instant expected, RecordedEventSource source) {
+        var row = finJdbc.queryForMap("SELECT " + prefix + "_recorded_at_utc_us AS recorded, "
+                + prefix + "_recorded_source AS source FROM " + table + " WHERE id=?", id.toString());
+        if (expected == null) {
+            assertThat(row.get("recorded")).isNull();
+            assertThat(row.get("source")).isNull();
+        } else {
+            assertThat(((Number) row.get("recorded")).longValue()).isEqualTo(finMicros(expected));
+            assertThat(row.get("source")).isEqualTo(source.name());
+            Long jdbcReadback = finJdbc.queryForObject("SELECT " + prefix + "_recorded_at_utc_us FROM " + table
+                    + " WHERE id=?", (rs, n) -> rs.getObject(1, Long.class), id.toString());
+            assertThat(jdbcReadback).isEqualTo(finMicros(expected));
+        }
+    }
+
+    @Test
+    void fin01ActualCheckoutCodLegacyRefundUsesControlledUtcBothHalfOpenBoundaries() {
+        assertThat(FIN_MIDNIGHT.atOffset(ZoneOffset.ofHours(7)).toInstant()).isEqualTo(FIN_MIDNIGHT);
+        assertThat(FIN_MIDNIGHT.atOffset(ZoneOffset.ofHours(-5)).toInstant()).isEqualTo(FIN_MIDNIGHT);
+        Instant end = FIN_MIDNIGHT.plusSeconds(86_400);
+        for (Instant target : List.of(FIN_MIDNIGHT.minusNanos(1_000), FIN_MIDNIGHT,
+                FIN_MIDNIGHT.plusNanos(1_000), end.minusNanos(1_000), end, end.plusNanos(1_000))) {
+            var fixture = createFixture();
+            addProductToCart(fixture);
+            CreateOrderRequest input = new CreateOrderRequest();
+            input.setShippingAddressId(fixture.addressId());
+            input.setPaymentMethod(PaymentMethod.COD);
+            String key = UUID.randomUUID().toString();
+            // Exercise actual writer at controlled microseconds, not a post-write ORM fixture edit.
+            Instant highPrecision = target.plusNanos(789);
+            finClock(highPrecision);
+            orderService.previewOrder(fixture.customer(),input);
+            assertThat(finJdbc.queryForObject("SELECT COUNT(*) FROM orders WHERE customer_id=?",Integer.class,fixture.customer().getId().toString())).isZero();
+            var order = orderService.createOrder(fixture.customer(), input, key);
+            UUID id = order.getId();
+            var payment = paymentRepository.findByOrderId(id).orElseThrow();
+            assertCanonical("orders", "creation", id, target, RecordedEventSource.ORDER_CHECKOUT_V1);
+            assertThat(orderRepository.findById(id).orElseThrow().getCreationRecordedAtUtc()).isEqualTo(target);
+            assertCanonical("payments", "collection", payment.getId(), null, null);
+            finClock(highPrecision.plusSeconds(4));
+            assertThat(orderService.createOrder(fixture.customer(), input, key).getId()).isEqualTo(id);
+            assertCanonical("orders", "creation", id, target, RecordedEventSource.ORDER_CHECKOUT_V1);
+            finClock(highPrecision);
+            paymentService.completeCodPayment(id);
+            assertCanonical("payments", "collection", payment.getId(), target, RecordedEventSource.PAYMENT_COD_V1);
+            assertThat(paymentRepository.findById(payment.getId()).orElseThrow().getCollectionRecordedAtUtc()).isEqualTo(target);
+            var persisted = orderRepository.findById(id).orElseThrow();
+            persisted.setStatus(OrderStatus.DELIVERED);
+            orderRepository.saveAndFlush(persisted);
+            orderService.completeOrder(id);
+            var refund = paymentRefundService.initiateRefund(payment.getId(), new RefundRequest(payment.getAmount(), "FIN fixture", null));
+            var reservation = paymentRefundRepository.findByPaymentIdOrderByCreatedAtDesc(payment.getId()).get(0);
+            UUID refundId = reservation.getId();
+            assertCanonical("payment_refunds", "completion", refundId, null, null);
+            finClock(highPrecision);
+            String reference = "FIN01-" + UUID.randomUUID();
+            paymentRefundService.completeRefund(refund.refundCode(), reference);
+            finClock(highPrecision.plusSeconds(2));
+            paymentRefundService.completeRefund(refund.refundCode(), reference);
+            assertCanonical("payment_refunds", "completion", refundId, target, RecordedEventSource.REFUND_FINALIZE_V1);
+            assertThat(paymentRefundRepository.findById(refundId).orElseThrow().getCompletionRecordedAtUtc()).isEqualTo(target);
+            assertCanonical("payments", "collection", payment.getId(), target, RecordedEventSource.PAYMENT_COD_V1);
+            assertThat(paymentRepository.findById(payment.getId()).orElseThrow().getStatus()).isEqualTo(PaymentRecordStatus.REFUNDED);
+            assertThat(paymentRepository.findById(payment.getId()).orElseThrow().getAmount()).isEqualByComparingTo(payment.getAmount());
+            assertThat(paymentRefundRepository.findById(refundId).orElseThrow().getAmount()).isEqualByComparingTo(payment.getAmount());
+            assertThat(paymentTransactionRepository.findByPaymentIdOrderByCreatedAtDesc(payment.getId()))
+                    .filteredOn(t -> t.getStatus() == TransactionStatus.REFUNDED).hasSize(1);
+            boolean in = !target.isBefore(FIN_MIDNIGHT) && target.isBefore(end);
+            for (String[] def : List.of(new String[]{"orders","creation",id.toString()},
+                    new String[]{"payments","collection",payment.getId().toString()},
+                    new String[]{"payment_refunds","completion",refundId.toString()})) {
+                String col = def[1] + "_recorded_at_utc_us";
+                assertThat(finJdbc.queryForObject("SELECT COUNT(*) FROM " + def[0] + " WHERE id=? AND "
+                                + col + ">=? AND " + col + "<?", Integer.class,
+                        def[2],finMicros(FIN_MIDNIGHT),finMicros(end))).isEqualTo(in ? 1 : 0);
+            }
+            // Legacy DTO still has wall-clock date and no new API field.
+            var legacyPayment = objectMapper.valueToTree(paymentService.getPaymentForCustomer(id, fixture.customer()));
+            assertThat(legacyPayment.has("collectionRecordedAtUtc")).isFalse();
+            assertThat(legacyPayment.has("paidAt")).isTrue();
+            System.out.printf("FIN01_BOUNDARY zone=%s instant=%s utcMicros=%d inDay=%s%n",
+                    ZoneId.systemDefault(),target,finMicros(target),in);
+        }
+    }
+
+    @Test
+    void fin01CaptureWebhookFailureAndConcurrentCaptureCallbackPreserveFirstEvent() throws Exception {
+        for (String path : List.of("capture", "webhook", "race")) {
+            var fixture = createFixture();
+            addProductToCart(fixture);
+            finClock(FIN_MIDNIGHT.minusNanos(1_000));
+            var order = checkout(fixture);
+            initiateMockPayment(order, fixture);
+            var payment = paymentRepository.findByOrderId(order.getId()).orElseThrow();
+            UUID paymentId = payment.getId();
+            assertCanonical("payments","collection",paymentId,null,null);
+            String token = "fin-capture-token-" + UUID.randomUUID();
+            payment.setProviderOrderId(token); // synthetic provider authorization only, not a collection event
+            paymentRepository.saveAndFlush(payment);
+            var capture = new PaymentCaptureRequest();
+            capture.setProvider("MOCK");
+            capture.setProviderToken(token);
+            org.mockito.Mockito.doReturn(Optional.of(PaymentProviderCaptureResult.builder()
+                    .success(true).providerTxnId("fin-capture-" + UUID.randomUUID()).status("COMPLETED").build()))
+                    .when(mockPaymentProvider).capturePayment(org.mockito.ArgumentMatchers.any(Payment.class),
+                            org.mockito.ArgumentMatchers.eq(token));
+            Instant target = FIN_MIDNIGHT.plusNanos(1_000);
+            finClock(target);
+            String reference = "fin-hook-" + UUID.randomUUID();
+            String body = objectMapper.writeValueAsString(Map.of("orderCode",order.getOrderCode(),
+                    "providerTxnId",reference,"status","SUCCESS"));
+            if (path.equals("capture")) {
+                paymentService.captureOnlinePayment(order.getId(),fixture.customer(),capture);
+                assertCanonical("payments","collection",paymentId,target,RecordedEventSource.PAYMENT_CAPTURE_V1);
+                finClock(target.plusSeconds(1));
+                paymentService.captureOnlinePayment(order.getId(),fixture.customer(),capture);
+                assertCanonical("payments","collection",paymentId,target,RecordedEventSource.PAYMENT_CAPTURE_V1);
+            } else if (path.equals("webhook")) {
+                String failed = objectMapper.writeValueAsString(Map.of("orderCode",order.getOrderCode(),
+                        "providerTxnId","fin-fail-" + UUID.randomUUID(),"status","FAILED"));
+                mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/v1/webhooks/payment/MOCK")
+                        .contentType("application/json").content(failed)).andExpect(status().isNoContent());
+                assertCanonical("payments","collection",paymentId,null,null);
+                mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/v1/webhooks/payment/MOCK")
+                        .contentType("application/json").content(body)).andExpect(status().isNoContent());
+                assertCanonical("payments","collection",paymentId,target,RecordedEventSource.PAYMENT_WEBHOOK_V1);
+                finClock(target.plusSeconds(1));
+                mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/v1/webhooks/payment/MOCK")
+                        .contentType("application/json").content(body)).andExpect(status().isNoContent());
+                assertCanonical("payments","collection",paymentId,target,RecordedEventSource.PAYMENT_WEBHOOK_V1);
+            } else {
+                var callback = new PaymentCallbackRequest();
+                callback.setOrderCode(order.getOrderCode());
+                callback.setProvider("MOCK");
+                callback.setProviderTxnId(reference);
+                callback.setStatus("SUCCESS");
+                AtomicInteger calls = new AtomicInteger();
+                org.mockito.Mockito.doAnswer(invocation -> target.plus(calls.getAndIncrement(), ChronoUnit.MICROS))
+                        .when(recordedEventClock).now();
+                CountDownLatch start = new CountDownLatch(1);
+                CountDownLatch ready = new CountDownLatch(2);
+                var a = CompletableFuture.runAsync(() -> {
+                    ready.countDown(); awaitStart(start);
+                    paymentService.captureOnlinePayment(order.getId(),fixture.customer(),capture);
+                });
+                var b = CompletableFuture.runAsync(() -> runCallback(ready,start,callback));
+                awaitStart(ready); start.countDown();
+                CompletableFuture.allOf(a,b).join();
+                assertThat(calls.get()).isEqualTo(1);
+                var actual = paymentRepository.findById(paymentId).orElseThrow();
+                assertThat(actual.getCollectionRecordedSource()).isIn(RecordedEventSource.PAYMENT_CAPTURE_V1,
+                        RecordedEventSource.PAYMENT_CALLBACK_V1);
+                assertCanonical("payments","collection",paymentId,target,actual.getCollectionRecordedSource());
+            }
+            assertThat(paymentRepository.findById(paymentId).orElseThrow().getCollectionRecordedAtUtc()).isEqualTo(target);
+            assertThat(paymentTransactionRepository.findByPaymentIdOrderByCreatedAtDesc(paymentId))
+                    .filteredOn(t -> t.getStatus() == TransactionStatus.SUCCESS).hasSize(1);
+            System.out.printf("FIN01_ONLINE zone=%s path=%s utcMicros=%d%n",
+                    ZoneId.systemDefault(),path,finMicros(target));
+        }
+    }
+
+    @Test
+    void fin01WebhookReceiptLogSurvivesButCanonicalCollectionRollsBackAndRetryRecordsNewInstant() throws Exception {
+        var fixture = createFixture();
+        addProductToCart(fixture);
+        finClock(FIN_MIDNIGHT.minusNanos(1_000));
+        var order = checkout(fixture);
+        initiateMockPayment(order,fixture);
+        UUID paymentId = paymentRepository.findByOrderId(order.getId()).orElseThrow().getId();
+        String reference = "fin-hook-rollback-" + UUID.randomUUID();
+        String body = objectMapper.writeValueAsString(Map.of("orderCode",order.getOrderCode(),
+                "providerTxnId",reference,"status","SUCCESS"));
+        finJdbc.execute("CREATE TRIGGER fin01_fail_webhook_audit BEFORE INSERT ON payment_transactions FOR EACH ROW "
+                + "SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='FIN01 synthetic webhook canonical rollback'");
+        try {
+            mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/v1/webhooks/payment/MOCK")
+                    .contentType("application/json").content(body)).andExpect(result -> assertThat(result.getResponse().getStatus()).isGreaterThanOrEqualTo(400));
+            assertCanonical("payments","collection",paymentId,null,null);
+            assertThat(paymentTransactionRepository.findByPaymentIdOrderByCreatedAtDesc(paymentId))
+                    .filteredOn(t -> t.getStatus() == TransactionStatus.SUCCESS).isEmpty();
+            // REQUIRES_NEW initial receipt is deliberately independent of the canonical financial transaction.
+            assertThat(finJdbc.queryForObject("SELECT COUNT(*) FROM payment_webhook_logs WHERE provider_txn_id=? OR payload LIKE ?",
+                    Integer.class,reference,"%"+reference+"%")).isPositive();
+        } finally { finJdbc.execute("DROP TRIGGER IF EXISTS fin01_fail_webhook_audit"); }
+        finClock(FIN_MIDNIGHT.plusNanos(1_000));
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/v1/webhooks/payment/MOCK")
+                .contentType("application/json").content(body)).andExpect(status().isNoContent());
+        assertCanonical("payments","collection",paymentId,FIN_MIDNIGHT.plusNanos(1_000),RecordedEventSource.PAYMENT_WEBHOOK_V1);
+        finClock(FIN_MIDNIGHT.plusSeconds(1));
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/v1/webhooks/payment/MOCK")
+                .contentType("application/json").content(body)).andExpect(status().isNoContent());
+        assertCanonical("payments","collection",paymentId,FIN_MIDNIGHT.plusNanos(1_000),RecordedEventSource.PAYMENT_WEBHOOK_V1);
+        assertThat(paymentTransactionRepository.findByPaymentIdOrderByCreatedAtDesc(paymentId))
+                .filteredOn(t -> t.getStatus() == TransactionStatus.SUCCESS).hasSize(1);
+    }
+
+    @Test
+    void fin01CheckoutAndRefundAuditFailureRollbackAndRetryNewInstant() {
+        var fixture = createFixture();
+        addProductToCart(fixture);
+        CreateOrderRequest req = new CreateOrderRequest();
+        req.setShippingAddressId(fixture.addressId());
+        req.setPaymentMethod(PaymentMethod.COD);
+        String key = UUID.randomUUID().toString();
+        finClock(FIN_MIDNIGHT.minusNanos(1_000));
+        finJdbc.execute("CREATE TRIGGER fin01_fail_payment_insert BEFORE INSERT ON payments FOR EACH ROW "
+                + "SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='FIN01 synthetic checkout rollback'");
+        try {
+            assertThatThrownBy(() -> orderService.createOrder(fixture.customer(), req, key)).isInstanceOf(RuntimeException.class);
+            assertThat(finJdbc.queryForObject("SELECT COUNT(*) FROM orders WHERE customer_id=?",Integer.class,
+                    fixture.customer().getId().toString())).isZero();
+            assertInventory(fixture.inventoryId(), INITIAL_ON_HAND, 0);
+        } finally { finJdbc.execute("DROP TRIGGER IF EXISTS fin01_fail_payment_insert"); }
+        Instant retry = FIN_MIDNIGHT.plusNanos(1_000);
+        finClock(retry);
+        var order = orderService.createOrder(fixture.customer(), req, key);
+        assertCanonical("orders","creation",order.getId(),retry,RecordedEventSource.ORDER_CHECKOUT_V1);
+        paymentService.completeCodPayment(order.getId());
+        var payment = paymentRepository.findByOrderId(order.getId()).orElseThrow();
+        var refund = paymentRefundService.initiateRefund(payment.getId(),new RefundRequest(BigDecimal.ONE,"FIN rollback fixture",null));
+        UUID refundId = paymentRefundRepository.findByPaymentIdOrderByCreatedAtDesc(payment.getId()).get(0).getId();
+        finClock(FIN_MIDNIGHT.minusNanos(1_000));
+        finJdbc.execute("CREATE TRIGGER fin01_fail_refund_audit BEFORE INSERT ON payment_transactions FOR EACH ROW "
+                + "SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='FIN01 synthetic refund rollback'");
+        String reference = "fin-retry-" + UUID.randomUUID();
+        try {
+            assertThatThrownBy(() -> paymentRefundService.completeRefund(refund.refundCode(),reference)).isInstanceOf(RuntimeException.class);
+            assertCanonical("payment_refunds","completion",refundId,null,null);
+            assertThat(paymentRefundRepository.findById(refundId).orElseThrow().getStatus()).isEqualTo(RefundStatus.PENDING);
+            assertThat(paymentRepository.findById(payment.getId()).orElseThrow().getStatus()).isEqualTo(PaymentRecordStatus.PAID);
+        } finally { finJdbc.execute("DROP TRIGGER IF EXISTS fin01_fail_refund_audit"); }
+        finClock(retry);
+        paymentRefundService.completeRefund(refund.refundCode(),reference);
+        assertCanonical("payment_refunds","completion",refundId,retry,RecordedEventSource.REFUND_FINALIZE_V1);
+        assertThat(paymentTransactionRepository.findByPaymentIdOrderByCreatedAtDesc(payment.getId()))
+                .filteredOn(t -> t.getStatus() == TransactionStatus.REFUNDED).hasSize(1);
+    }
+
+    @Test
+    void fin01ReturnCodActualCompletionUsesSharedFinalizeAndKeepsAllocation() {
+        var fixture = createFixture();
+        addProductToCart(fixture);
+        finClock(FIN_MIDNIGHT.minusNanos(1_000));
+        var order = checkout(fixture, PaymentMethod.COD);
+        paymentService.completeCodPayment(order.getId());
+        var stored = orderRepository.findById(order.getId()).orElseThrow();
+        stored.setStatus(OrderStatus.DELIVERED);
+        orderRepository.saveAndFlush(stored);
+        orderService.completeOrder(order.getId());
+        var item = orderItemRepository.findByOrderIdOrderByCreatedAtAsc(order.getId()).get(0);
+        var returned = inspectOneDefectiveReturn(fixture,order,item.getId(),"fin-return");
+        returnRefundService.prepare(order.getId(),returned.id());
+        var row = paymentRefundRepository.findByReturnId(returned.id()).orElseThrow();
+        assertCanonical("payment_refunds","completion",row.getId(),null,null);
+        String reference = "FINRETURN" + UUID.randomUUID().toString().replace("-","");
+        paymentRefundService.submitCodReturnRefundEvidence(order.getId(),returned.id(),reference,"fin-maker@example.test");
+        assertCanonical("payment_refunds","completion",row.getId(),null,null);
+        finClock(FIN_MIDNIGHT);
+        paymentRefundService.confirmCodReturnRefund(order.getId(),returned.id(),"fin-checker@example.test");
+        finClock(FIN_MIDNIGHT.plusSeconds(1));
+        paymentRefundService.confirmCodReturnRefund(order.getId(),returned.id(),"fin-checker@example.test");
+        assertCanonical("payment_refunds","completion",row.getId(),FIN_MIDNIGHT,RecordedEventSource.REFUND_FINALIZE_V1);
+        assertThat(paymentRefundRepository.findById(row.getId()).orElseThrow().getReturnLineAllocations())
+                .isEqualTo(row.getReturnLineAllocations());
+        assertThat(paymentRefundRepository.findById(row.getId()).orElseThrow().getAmount()).isEqualByComparingTo(row.getAmount());
+    }
+
+    @Test
+    void fin01PaypalReturnVerifiedProviderCompletionUsesSharedFinalize() {
+        var fixture = createFixture();
+        addProductToCart(fixture);
+        finClock(FIN_MIDNIGHT.minusNanos(1_000));
+        var order = checkout(fixture);
+        initiateMockPayment(order,fixture);
+        var paid = paymentRepository.findByOrderId(order.getId()).orElseThrow();
+        String token = "FINPP-" + UUID.randomUUID();
+        String captureReference = "FINCAP-" + UUID.randomUUID();
+        // Synthetic authorization and frozen currency snapshot; the provider adapter alone is stubbed.
+        paid.setProviderOrderId(token);
+        paid.setProviderCurrency("USD");
+        paid.setProviderExchangeRate(new BigDecimal("25000"));
+        paid.setProviderAmount(paid.getAmount().divide(new BigDecimal("25000"),2,java.math.RoundingMode.HALF_UP));
+        paymentRepository.saveAndFlush(paid);
+        var capture = new PaymentCaptureRequest();
+        capture.setProvider("PAYPAL");
+        capture.setProviderToken(token);
+        org.mockito.Mockito.doReturn(Optional.of(PaymentProviderCaptureResult.builder().success(true)
+                .providerTxnId(captureReference).status("COMPLETED").build()))
+                .when(paypalProvider).capturePayment(org.mockito.ArgumentMatchers.any(Payment.class),
+                        org.mockito.ArgumentMatchers.eq(token));
+        paymentService.captureOnlinePayment(order.getId(),fixture.customer(),capture);
+        assertCanonical("payments","collection",paid.getId(),FIN_MIDNIGHT.minusNanos(1_000),RecordedEventSource.PAYMENT_CAPTURE_V1);
+        var stored = orderRepository.findById(order.getId()).orElseThrow();
+        stored.setStatus(OrderStatus.DELIVERED);
+        orderRepository.saveAndFlush(stored);
+        orderService.completeOrder(order.getId());
+        var item = orderItemRepository.findByOrderIdOrderByCreatedAtAsc(order.getId()).get(0);
+        var returned = inspectOneDefectiveReturn(fixture,order,item.getId(),"fin-paypal-return");
+        returnRefundService.prepare(order.getId(),returned.id());
+        var row = paymentRefundRepository.findByReturnId(returned.id()).orElseThrow();
+        String reference = "FINREFUND-" + UUID.randomUUID();
+        var link = org.mockito.Mockito.mock(PaypalLink.class);
+        org.mockito.Mockito.when(link.getRel()).thenReturn("up");
+        org.mockito.Mockito.when(link.getHref()).thenReturn("https://example.test/v2/payments/captures/"+captureReference);
+        var amount = new PaypalRefundDetails.Amount("USD",row.getAmount().divide(new BigDecimal("25000"),2,java.math.RoundingMode.HALF_UP));
+        org.mockito.Mockito.doReturn(new PaypalRefundDetails(reference,"PENDING",row.getRefundCode(),amount,List.of(link)),
+                new PaypalRefundDetails(reference,"COMPLETED",row.getRefundCode(),amount,List.of(link)))
+                .when(paypalClient).getRefund(reference);
+        paymentRefundService.verifyPaypalReturnRefund(order.getId(),returned.id(),reference);
+        assertCanonical("payment_refunds","completion",row.getId(),null,null);
+        finClock(FIN_MIDNIGHT);
+        paymentRefundService.verifyPaypalReturnRefund(order.getId(),returned.id(),reference);
+        finClock(FIN_MIDNIGHT.plusSeconds(1));
+        paymentRefundService.verifyPaypalReturnRefund(order.getId(),returned.id(),reference);
+        assertCanonical("payment_refunds","completion",row.getId(),FIN_MIDNIGHT,RecordedEventSource.REFUND_FINALIZE_V1);
+        assertThat(paymentRefundRepository.findById(row.getId()).orElseThrow().getAmount()).isEqualByComparingTo(row.getAmount());
+        org.mockito.Mockito.verify(paypalClient,org.mockito.Mockito.times(2)).getRefund(reference);
+    }
 
     private String staffToken(String role) {
         String email = role.toLowerCase(java.util.Locale.ROOT) + "@staff-fixture.example.test";
@@ -416,6 +780,107 @@ class MockPaymentCommerceLifecycleIntegrationTest {
         request.setConfirmationToken(orderService.previewOrder(other.customer(), request).getConfirmationToken());
         var otherOrder = orderService.createOrder(other.customer(), request, key);
         assertThat(otherOrder.getId()).isNotEqualTo(replay.getId());
+    }
+
+    @Test
+    void historicalCheckoutSnapshotSurvivesEditorialPolicyPublicationAndArchive() throws Exception {
+        String editor = f11PolicyActor(F11_EDITOR), publisher = f11PolicyActor(F11_PUBLISHER);
+        String policyPath = "/api/v1/admin/policies/shipping";
+        long a = -1, b = -1;
+        var previous = freeShippingPolicy.get();
+        try {
+            a = f11Publish(policyPath, "F11 editorial policy A", editor, publisher);
+            mockMvc.perform(get("/api/v1/policies/shipping"))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.version").value(a));
+            var fixture = createFixture();
+            addProductToCart(fixture);
+            configureStorefrontVat();
+            var carrier = new Carrier();
+            carrier.setCode("F11-MOCK-" + UUID.randomUUID());
+            carrier.setName("F11 isolated carrier");
+            carrier.setProviderType(CarrierProviderType.MOCK);
+            carrier = carrierRepository.saveAndFlush(carrier);
+            var savedRule = freeShippingPolicy.update(new Change(true, new BigDecimal("200000"), previous.revision()));
+            String owner = "Bearer " + tokenProvider.generateAccessToken(fixture.customer().getUser().getEmail(), List.of("CUSTOMER"));
+            var payload = new java.util.HashMap<String,Object>();
+            payload.put("shippingAddressId", fixture.addressId().toString());
+            payload.put("carrierId", carrier.getId().toString());
+            payload.put("paymentMethod", "COD");
+            var preview = mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/v1/orders/preview")
+                    .header("Authorization", owner).contentType("application/json").content(objectMapper.writeValueAsString(payload)))
+                    .andExpect(status().isOk()).andReturn();
+            String confirmation = objectMapper.readTree(preview.getResponse().getContentAsString()).at("/data/confirmationToken").asText();
+            assertThat(confirmation).isNotBlank();
+            payload.put("confirmationToken", confirmation);
+            var checkout = mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/v1/orders")
+                    .header("Authorization", owner).header("Idempotency-Key", UUID.randomUUID().toString())
+                    .contentType("application/json").content(objectMapper.writeValueAsString(payload)))
+                    .andExpect(status().isCreated()).andReturn();
+            UUID orderId = UUID.fromString(objectMapper.readTree(checkout.getResponse().getContentAsString()).at("/data/id").asText());
+            var before = f11OrderSnapshot(orderId, fixture);
+            assertThat(before.getFreeShippingSnapshot()).isNotNull();
+            assertThat(before.getFreeShippingSnapshot().policyRevision()).isEqualTo(savedRule.revision());
+            assertThat(before.getShippingFee()).isEqualByComparingTo("0");
+            assertThat(before.getTotalAmount()).isEqualByComparingTo("200000");
+            // Persisted FreeShippingSnapshot is commercial evidence; there is no editorial document version column.
+            b = f11Publish(policyPath, "F11 editorial policy B", editor, publisher);
+            mockMvc.perform(get("/api/v1/policies/shipping"))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.version").value(b));
+            assertF11Snapshot(before, f11OrderSnapshot(orderId, fixture));
+            mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post(policyPath + "/" + b + "/archive")
+                    .header("Authorization", publisher).contentType("application/json").content("{\"revision\":2}"))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value("ARCHIVED"));
+            // Preserve established archive semantics (no fallback once the effective latest version is archived).
+            mockMvc.perform(get("/api/v1/policies/shipping")).andExpect(status().isNotFound());
+            assertF11Snapshot(before, f11OrderSnapshot(orderId, fixture));
+            assertThat(paymentRepository.findByOrderId(orderId).orElseThrow().getAmount()).isEqualByComparingTo("200000");
+        } finally {
+            restoreFreeShipping(previous);
+            for (long version : new long[]{a,b}) {
+                if (version >= 0) {
+                    jdbc.sql("DELETE FROM shipping_policy_history WHERE version=:version").param("version", version).update();
+                    jdbc.sql("DELETE FROM shipping_policy_versions WHERE version=:version").param("version", version).update();
+                }
+            }
+        }
+    }
+
+    private String f11PolicyActor(UUID id) {
+        String email = id + "@f11-history.example.test";
+        jdbc.sql("""
+                INSERT INTO users(id,email,password_hash,first_name,last_name,created_at,updated_at)
+                VALUES(:id,:email,'not-used-by-JWT-fixture','F11','Fixture',NOW(),NOW())
+                """).param("id", id.toString()).param("email", email).update();
+        jdbc.sql("INSERT INTO user_roles(user_id,role_id) SELECT :id,id FROM roles WHERE name='ADMIN'")
+                .param("id", id.toString()).update();
+        return "Bearer " + tokenProvider.generateAccessToken(email, List.of("ADMIN"));
+    }
+
+    private long f11Publish(String path, String title, String editor, String publisher) throws Exception {
+        var result = mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post(path)
+                .header("Authorization", editor).contentType("application/json").content(objectMapper.writeValueAsString(
+                        java.util.Map.of("title", title, "content", "Synthetic editorial document", "effectiveFrom", java.time.Instant.now().minusSeconds(60).toString()))))
+                .andExpect(status().isOk()).andReturn();
+        long version = objectMapper.readTree(result.getResponse().getContentAsString()).at("/data/version").asLong();
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post(path + "/" + version + "/publish")
+                .header("Authorization", publisher).contentType("application/json").content("{\"revision\":1}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value("PUBLISHED"));
+        return version;
+    }
+
+    private OrderResponse f11OrderSnapshot(UUID orderId, CommerceFixture fixture) {
+        entityManager.clear();
+        return orderService.getOrderById(orderId, fixture.customer());
+    }
+
+    private void assertF11Snapshot(OrderResponse before, OrderResponse after) {
+        assertThat(after.getFreeShippingSnapshot()).usingRecursiveComparison()
+                .withComparatorForType(BigDecimal::compareTo, BigDecimal.class)
+                .isEqualTo(before.getFreeShippingSnapshot());
+        assertThat(after.getShippingFee()).isEqualByComparingTo(before.getShippingFee());
+        assertThat(after.getTotalAmount()).isEqualByComparingTo(before.getTotalAmount());
+        assertThat(after.getItems()).usingRecursiveComparison()
+                .withComparatorForType(BigDecimal::compareTo, BigDecimal.class).isEqualTo(before.getItems());
     }
 
     @Test
@@ -794,9 +1259,12 @@ class MockPaymentCommerceLifecycleIntegrationTest {
                         List.of(new ReturnHandlingRequest.Line(itemId, 1, 1, 0))));
         assertThat(exchangeService.createReplacement(order.getId(), entry.id(), held.id()).status())
                 .isEqualTo(ExchangeStatus.HOLD_EXPIRED);
+        finClock(FIN_MIDNIGHT);
         var replacement = exchangeService.createReplacement(order.getId(), entry.id(), nextHold.id());
         assertThat(replacement.status()).isEqualTo(ExchangeStatus.REPLACEMENT_CREATED);
+        finClock(FIN_MIDNIGHT.plusSeconds(1));
         assertThat(exchangeService.createReplacement(order.getId(), entry.id(), nextHold.id())).isEqualTo(replacement);
+        assertCanonical("orders","creation",replacement.replacementOrderId(),FIN_MIDNIGHT,RecordedEventSource.ORDER_EXCHANGE_V1);
         var child = orderService.getOrderById(replacement.replacementOrderId(), fixture.customer());
         assertThat(returnService.getForCustomer(order.getId(), entry.id(), fixture.customer()).exchanges())
                 .filteredOn(value -> value.status() == ExchangeStatus.REPLACEMENT_CREATED)
@@ -993,7 +1461,7 @@ class MockPaymentCommerceLifecycleIntegrationTest {
         voucher.setStartDate(promotion.getStartDate());
         voucher.setEndDate(promotion.getEndDate());
         voucher.setActive(true);
-        voucherRepository.saveAndFlush(voucher);
+        voucher = voucherRepository.saveAndFlush(voucher);
 
         CreateOrderRequest request = new CreateOrderRequest();
         request.setShippingAddressId(fixture.addressId());
@@ -1025,6 +1493,38 @@ class MockPaymentCommerceLifecycleIntegrationTest {
                     assertThat(item.getNetLineAmount()).isEqualByComparingTo(
                             item.getLineTotal().subtract(order.getDiscountAmount()));
                 });
+
+        // Checkout snapshots are evidence, not joins to mutable catalog or promotion settings.
+        var variant = productVariantRepository.findById(fixture.variantId()).orElseThrow();
+        var product = productRepository.findById(variant.getProduct().getId()).orElseThrow();
+        product.setReturnPolicy(ReturnPolicy.CUSTOMIZED_FINAL_SALE);
+        productRepository.saveAndFlush(product);
+        variant.setBasePrice(new BigDecimal("140000"));
+        productVariantRepository.saveAndFlush(variant);
+        // Checkout consumed both quotas. A subsequent edit must start from the new version.
+        var consumedVoucher = voucherRepository.findById(voucher.getId()).orElseThrow();
+        assertThat(consumedVoucher.getVersion()).isGreaterThan(voucher.getVersion());
+        assertThat(consumedVoucher.getUsageCount()).isEqualTo(1);
+        var currentPromotion = promotionRepository.findById(promotion.getId()).orElseThrow();
+        assertThat(currentPromotion.getVersion()).isGreaterThan(promotion.getVersion());
+        assertThat(currentPromotion.getUsageCount()).isEqualTo(1);
+        currentPromotion.setDiscountValue(new BigDecimal("25"));
+        promotionRepository.saveAndFlush(currentPromotion);
+        entityManager.clear();
+
+        var historical = orderService.getOrderById(order.getId(), fixture.customer());
+        assertThat(historical.getSubTotal()).isEqualByComparingTo(order.getSubTotal());
+        assertThat(historical.getDiscountAmount()).isEqualByComparingTo(order.getDiscountAmount());
+        assertThat(historical.getShippingFee()).isEqualByComparingTo(order.getShippingFee());
+        assertThat(historical.getTotalAmount()).isEqualByComparingTo(order.getTotalAmount());
+        assertThat(historical.getVoucherCode()).isEqualTo(order.getVoucherCode());
+        assertThat(historical.getItems()).singleElement().satisfies(item -> {
+            assertThat(item.getUnitPrice()).isEqualByComparingTo("100000");
+            assertThat(item.getReturnPolicySnapshot()).isEqualTo(ReturnPolicy.REVIEW_REQUIRED);
+        });
+        assertThat(orderItemRepository.findByOrderIdOrderByCreatedAtAsc(order.getId())).singleElement()
+                .satisfies(item -> assertThat(item.getVoucherDiscountAmount())
+                        .isEqualByComparingTo(order.getDiscountAmount()));
     }
 
     @Test
@@ -1056,7 +1556,7 @@ class MockPaymentCommerceLifecycleIntegrationTest {
         String integration = "/carriers/" + carrier.getId() + "/integration/ahamove";
         String settings = """
                 {"apiKey":"fixture-only","phone":"0900000000","defaultServiceCode":"BIKE",
-                 "baseUrl":"https://example.test","enabled":true,"pickupWarehouseId":"%s"}
+                 "baseUrl":"http://127.0.0.1:1","enabled":true,"pickupWarehouseId":"%s"}
                 """.formatted(warehouseId);
         adminHttp(admin, "PUT", integration, settings, 200);
         assertThat(adminHttp(admin, "PATCH", warehouse, "{\"status\":\"INACTIVE\"}", 409)
@@ -1114,7 +1614,7 @@ class MockPaymentCommerceLifecycleIntegrationTest {
         provider.start();
         try {
             String providerUrl = "http://127.0.0.1:" + provider.getAddress().getPort();
-            adminHttp(admin, "PUT", integration, settings.replace("https://example.test", providerUrl), 200);
+            adminHttp(admin, "PUT", integration, settings.replace("http://127.0.0.1:1", providerUrl), 200);
             JsonNode booking = adminHttp(admin, "POST", "/shipments",
                     "{\"orderId\":\"%s\",\"carrierId\":\"%s\"}".formatted(order.getId(), carrier.getId()), 201).path("data");
             assertThat(booking.path("bookingStatus").asText()).isEqualTo("SUCCEEDED");
@@ -1234,8 +1734,11 @@ class MockPaymentCommerceLifecycleIntegrationTest {
 
         Payment payment = paymentRepository.findByOrderId(createdOrder.getId()).orElseThrow();
         String providerTransactionId = "MOCK-" + payment.getPaymentCode();
+        finClock(FIN_MIDNIGHT.minusNanos(1_000));
         completeMockPayment(createdOrder.getOrderCode(), providerTransactionId);
+        finClock(FIN_MIDNIGHT.plusNanos(1_000));
         completeMockPayment(createdOrder.getOrderCode(), providerTransactionId);
+        assertCanonical("payments","collection",payment.getId(),FIN_MIDNIGHT.minusNanos(1_000),RecordedEventSource.PAYMENT_CALLBACK_V1);
 
         entityManager.clear();
         Payment paidPayment = paymentRepository.findByOrderId(createdOrder.getId()).orElseThrow();
@@ -1389,6 +1892,15 @@ class MockPaymentCommerceLifecycleIntegrationTest {
         paymentRefundService.submitCodReturnRefundEvidence(order.getId(), returned.id(), "receipt-" + order.getId(), "maker");
         paymentRefundService.confirmCodReturnRefund(order.getId(), returned.id(), "checker");
         paymentRefundService.confirmCodReturnRefund(order.getId(), returned.id(), "checker");
+        // The real Return writer shares finalizeRefund; its replay still produces one canonical projection.
+        var canonical=paymentRefundRepository.findByReturnId(returned.id()).orElseThrow();
+        var day=canonical.getCompletionRecordedAtUtc().atZone(ZoneId.of("Asia/Ho_Chi_Minh")).toLocalDate();
+        var reportFilter=com.locnguyen.ecommerce.domains.payment.service.impl.FinanceReportProjection.filter(day,day,
+                com.locnguyen.ecommerce.domains.payment.dto.FinanceReportModels.Method.COD,day);
+        var refundKey=com.locnguyen.ecommerce.domains.payment.dto.FinanceReportModels.MetricKey.RECORDED_REFUNDED;
+        assertThat(financeReader.read(reportFilter).rows()).filteredOn(row->canonical.getId().toString().equals(row.id()))
+                .singleElement().satisfies(row->assertThat(row.amounts().get(refundKey)).isEqualByComparingTo(verified.amount()));
+
         var member = customerRepository.findById(fixture.customer().getId()).orElseThrow();
         assertThat(member.getQualifyingPoints()).isEqualTo(10);
         assertThat(member.getLoyaltyPoints()).isEqualTo(10);
@@ -2304,7 +2816,19 @@ class MockPaymentCommerceLifecycleIntegrationTest {
         callback.setStatus("SUCCESS");
         callback.setProvider("VNPAY");
         callback.setProviderTxnId("LATE-" + UUID.randomUUID());
+        finClock(FIN_MIDNIGHT.plusNanos(1_000));
         paymentService.processCallback(callback);
+        var canonicalLate = paymentRepository.findByOrderId(order.getId()).orElseThrow();
+        assertCanonical("payments","collection",canonicalLate.getId(),FIN_MIDNIGHT.plusNanos(1_000),RecordedEventSource.PAYMENT_CALLBACK_V1);
+        var lateDate=FIN_MIDNIGHT.atZone(ZoneId.of("Asia/Ho_Chi_Minh")).toLocalDate();
+        var finFilter=com.locnguyen.ecommerce.domains.payment.service.impl.FinanceReportProjection.filter(lateDate,lateDate,
+                com.locnguyen.ecommerce.domains.payment.dto.FinanceReportModels.Method.ONLINE,lateDate);
+        var key=com.locnguyen.ecommerce.domains.payment.dto.FinanceReportModels.MetricKey.RECORDED_COLLECTED;
+        var reported=financeReader.read(finFilter).rows().stream().filter(row->row.kind()==com.locnguyen.ecommerce.domains.payment.dto.FinanceReportModels.Kind.COLLECTION
+                &&canonicalLate.getId().toString().equals(row.id())).toList();
+        assertThat(reported).hasSize(1);
+        assertThat(reported.get(0).amounts().get(key)).isEqualByComparingTo(canonicalLate.getAmount());
+
 
         entityManager.clear();
         assertThat(orderService.getOrderById(order.getId(), fixture.customer()).getStatus())

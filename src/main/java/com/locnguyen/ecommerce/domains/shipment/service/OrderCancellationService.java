@@ -46,6 +46,7 @@ public class OrderCancellationService {
     private final CarrierConfigRepository carrierConfigRepository;
     private final AuditLogService auditLogService;
     private final ObjectProvider<OrderCancellationService> self;
+    private final ShipmentExceptionSource exceptionSource;
 
     public CancellationOperationResponse cancelOrder(UUID orderId, CancelOrderRequest request) {
         StartResult start = self.getObject().start(orderId, request.getReason());
@@ -84,8 +85,10 @@ public class OrderCancellationService {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public CancellationOperationResponse reconcile(UUID orderId, ReconcileCancellationRequest request) {
-        ShipmentCancellationOperation operation = operationRepository.findByOrderId(orderId)
+        orderService.lockCancellationOrder(orderId);
+        ShipmentCancellationOperation operation = operationRepository.findByOrderIdWithLock(orderId)
                 .orElseThrow(() -> new AppException(ErrorCode.ORDER_NOT_FOUND, "Cancellation operation not found"));
+        exceptionSource.refreshCancellation(operation);
         if (operation.getStatus() == CancellationOperationStatus.CONFIRMED
                 || operation.getStatus() == CancellationOperationStatus.REJECTED) {
             return response(operation);
@@ -97,6 +100,7 @@ public class OrderCancellationService {
         operation.setLastErrorCode("MANUALLY_RECONCILED_NOT_CANCELLED");
         operation.setCompletedAt(LocalDateTime.now());
         operationRepository.save(operation);
+        exceptionSource.cancellationChanged(operation);
         CancellationOrderContext order = orderService.getCancellationContext(orderId);
         auditLogService.logWithActor(AuditAction.ORDER_CANCELLATION_RECONCILED, "ORDER", order.orderCode(),
                 SecurityUtils.getCurrentUsernameOrSystem(), "Cancellation manually reconciled as not cancelled: "
@@ -107,8 +111,11 @@ public class OrderCancellationService {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public StartResult start(UUID orderId, String reason) {
         CancellationOrderContext order = orderService.lockCancellationOrder(orderId);
-        ShipmentCancellationOperation previous = operationRepository.findByOrderId(orderId).orElse(null);
-        if (previous != null) return new StartResult(previous, null, null, null, false, true);
+        ShipmentCancellationOperation previous = operationRepository.findByOrderIdWithLock(orderId).orElse(null);
+        if (previous != null) {
+            exceptionSource.refreshCancellation(previous);
+            return new StartResult(previous, null, null, null, false, true);
+        }
         if (order.status() == OrderStatus.DELIVERED || order.status() == OrderStatus.COMPLETED
                 || order.status() == OrderStatus.REFUNDED || order.status() == OrderStatus.CANCELLED) {
             throw new AppException(ErrorCode.ORDER_CANNOT_CANCEL,
@@ -175,6 +182,7 @@ public class OrderCancellationService {
                 operation.getRequestedBy(), "Cancellation requested; operationId=" + operation.getId()
                         + "; reason=" + operation.getReason());
         if (operation.getStatus() == CancellationOperationStatus.UNKNOWN) {
+            exceptionSource.cancellationChanged(operation);
             return new StartResult(operation, null, shipment, null, false, false);
         }
         return new StartResult(operation, provider, shipment, config, interception, false);
@@ -182,40 +190,57 @@ public class OrderCancellationService {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public ShipmentCancellationOperation confirm(UUID operationId, String note) {
-        ShipmentCancellationOperation operation = operationRepository.findById(operationId)
-                .orElseThrow(() -> new AppException(ErrorCode.ORDER_NOT_FOUND));
-        if (operation.getStatus() == CancellationOperationStatus.CONFIRMED) return operation;
+        ShipmentCancellationOperation operation = lockOperation(operationId);
+        if (isTerminal(operation)) return operation;
         return confirmLocked(operation, note);
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public ShipmentCancellationOperation reject(UUID operationId, String code) {
-        ShipmentCancellationOperation operation = operationRepository.findById(operationId)
-                .orElseThrow(() -> new AppException(ErrorCode.ORDER_NOT_FOUND));
-        if (operation.getStatus() == CancellationOperationStatus.CONFIRMED) return operation;
+        ShipmentCancellationOperation operation = lockOperation(operationId);
+        if (isTerminal(operation)) return operation;
         operation.setStatus(CancellationOperationStatus.REJECTED);
         operation.setLastErrorCode(code);
         operation.setCompletedAt(LocalDateTime.now());
-        return operationRepository.save(operation);
+        operationRepository.save(operation);
+        exceptionSource.cancellationChanged(operation);
+        return operation;
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public ShipmentCancellationOperation markUnknown(UUID operationId, String code) {
-        ShipmentCancellationOperation operation = operationRepository.findById(operationId)
-                .orElseThrow(() -> new AppException(ErrorCode.ORDER_NOT_FOUND));
-        if (operation.getStatus() == CancellationOperationStatus.CONFIRMED) return operation;
+        ShipmentCancellationOperation operation = lockOperation(operationId);
+        if (isTerminal(operation)) return operation;
         operation.setStatus(CancellationOperationStatus.UNKNOWN);
         operation.setLastErrorCode(code);
         operation.setCompletedAt(null);
-        return operationRepository.save(operation);
+        operationRepository.save(operation);
+        exceptionSource.cancellationChanged(operation);
+        return operation;
+    }
+
+    private ShipmentCancellationOperation lockOperation(UUID operationId) {
+        UUID orderId = operationRepository.findOrderIdByOperationId(operationId)
+                .orElseThrow(() -> new AppException(ErrorCode.ORDER_NOT_FOUND));
+        orderService.lockCancellationOrder(orderId);
+        ShipmentCancellationOperation operation = operationRepository.findByIdWithLock(operationId)
+                .orElseThrow(() -> new AppException(ErrorCode.ORDER_NOT_FOUND));
+        exceptionSource.refreshCancellation(operation);
+        return operation;
+    }
+
+    private static boolean isTerminal(ShipmentCancellationOperation operation) {
+        return operation.getStatus() == CancellationOperationStatus.CONFIRMED
+                || operation.getStatus() == CancellationOperationStatus.REJECTED;
     }
 
     private ShipmentCancellationOperation confirmLocked(ShipmentCancellationOperation operation, String note) {
-        if (operation.getStatus() == CancellationOperationStatus.CONFIRMED) return operation;
-        orderService.lockCancellationOrder(operation.getOrderId());
+        if (isTerminal(operation)) return operation;
         if (operation.getShipment() != null) {
-            Shipment shipment = shipmentRepository.findById(operation.getShipment().getId())
+            Shipment shipment = shipmentRepository.findByOrderIdWithLock(operation.getOrderId())
+                    .filter(item -> item.getId().equals(operation.getShipment().getId()))
                     .orElseThrow(() -> new AppException(ErrorCode.SHIPMENT_NOT_FOUND));
+            exceptionSource.refreshShipment(shipment);
             if (shipment.getStatus() == ShipmentStatus.DELIVERED || shipment.getStatus() == ShipmentStatus.RETURNED) {
                 throw new AppException(ErrorCode.ORDER_CANNOT_CANCEL);
             }
@@ -233,7 +258,9 @@ public class OrderCancellationService {
         operation.setStatus(CancellationOperationStatus.CONFIRMED);
         operation.setLastErrorCode(null);
         operation.setCompletedAt(LocalDateTime.now());
-        return operationRepository.save(operation);
+        operationRepository.save(operation);
+        exceptionSource.cancellationChanged(operation);
+        return operation;
     }
 
     private CancellationOperationResponse response(ShipmentCancellationOperation operation) {

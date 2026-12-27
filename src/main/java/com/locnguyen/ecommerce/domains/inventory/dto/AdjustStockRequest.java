@@ -8,6 +8,7 @@ import com.fasterxml.jackson.databind.deser.std.StdScalarDeserializer;
 import com.locnguyen.ecommerce.domains.inventory.enums.StockMovementType;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Size;
 import lombok.Data;
 
@@ -37,6 +38,10 @@ public class AdjustStockRequest {
     @Schema(example = "IMPORT", allowableValues = {"ADJUST", "IMPORT", "EXPORT", "RETURN"},
             requiredMode = Schema.RequiredMode.REQUIRED)
     private StockMovementType movementType;
+
+    @PositiveOrZero
+    @Schema(description = "Optional inventory version observed before submitting")
+    private Long expectedVersion;
 
     @Size(max = 500)
     @Schema(example = "Nhập hàng mới từ nhà cung cấp ABC")

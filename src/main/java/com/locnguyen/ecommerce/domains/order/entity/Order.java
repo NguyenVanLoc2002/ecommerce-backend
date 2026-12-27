@@ -7,7 +7,13 @@ import com.locnguyen.ecommerce.domains.customer.entity.Customer;
 import com.locnguyen.ecommerce.domains.order.enums.OrderStatus;
 import com.locnguyen.ecommerce.domains.order.enums.PaymentMethod;
 import com.locnguyen.ecommerce.domains.order.enums.PaymentStatus;
+import com.locnguyen.ecommerce.common.time.RecordedEventSource;
+import com.locnguyen.ecommerce.common.time.UtcEpochMicrosConverter;
 import jakarta.persistence.*;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.Objects;
+import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
@@ -168,4 +174,21 @@ public class Order extends BaseEntity {
     @Version
     @Column(name = "version", nullable = false)
     private Long version = 0L;
+
+    /** Null means no trusted prospective UTC provenance, not zero or a guessed historical time. */
+    @Convert(converter = UtcEpochMicrosConverter.class)
+    @Column(name = "creation_recorded_at_utc_us", updatable = false)
+    @Setter(AccessLevel.NONE)
+    private Instant creationRecordedAtUtc;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "creation_recorded_source", length = 40, updatable = false)
+    @Setter(AccessLevel.NONE)
+    private RecordedEventSource creationRecordedSource;
+
+    public void recordCreation(Instant instant, RecordedEventSource source) {
+        if (creationRecordedAtUtc != null) return;
+        creationRecordedAtUtc = Objects.requireNonNull(instant).truncatedTo(ChronoUnit.MICROS);
+        creationRecordedSource = Objects.requireNonNull(source);
+    }
 }

@@ -65,8 +65,7 @@ public class MomoPaymentProvider implements PaymentProvider {
             MomoIpnRequest ipn = objectMapper.readValue(rawBody, MomoIpnRequest.class);
 
             if (!config.partnerCode().equals(ipn.getPartnerCode())) {
-                log.warn("MoMo IPN partnerCode mismatch: expected={} received={}",
-                        config.partnerCode(), ipn.getPartnerCode());
+                log.warn("MoMo IPN partnerCode mismatch");
                 return false;
             }
 
@@ -81,7 +80,7 @@ public class MomoPaymentProvider implements PaymentProvider {
             return signatureService.verifyIpnSignature(
                     config.accessKey(), config.secretKey(), ipn);
         } catch (IOException e) {
-            log.warn("MoMo IPN signature verification failed â€” could not parse payload: {}", e.getMessage());
+            log.warn("MoMo IPN signature verification failed while parsing payload");
             return false;
         }
     }
@@ -95,7 +94,7 @@ public class MomoPaymentProvider implements PaymentProvider {
             if (amountNode == null || amountNode.isNull()) return null;
             return new BigDecimal(amountNode.asText());
         } catch (Exception e) {
-            log.debug("MoMo extractAmount: failed to parse payload â€” {}", e.getMessage());
+            log.debug("MoMo extractAmount: failed to parse payload");
             return null;
         }
     }
@@ -108,7 +107,7 @@ public class MomoPaymentProvider implements PaymentProvider {
             JsonNode resultCode = json.get("resultCode");
             return resultCode != null && resultCode.asInt(-1) == MOMO_SUCCESS_CODE;
         } catch (Exception e) {
-            log.debug("MoMo isSuccess: failed to parse payload â€” {}", e.getMessage());
+            log.debug("MoMo isSuccess: failed to parse payload");
             return false;
         }
     }
@@ -121,7 +120,7 @@ public class MomoPaymentProvider implements PaymentProvider {
             JsonNode transId = json.get("transId");
             return (transId != null && !transId.isNull()) ? transId.asText() : null;
         } catch (Exception e) {
-            log.debug("MoMo extractProviderTxnId: failed to parse payload â€” {}", e.getMessage());
+            log.debug("MoMo extractProviderTxnId: failed to parse payload");
             return null;
         }
     }
@@ -135,7 +134,7 @@ public class MomoPaymentProvider implements PaymentProvider {
             if (orderIdNode == null || orderIdNode.isNull()) return null;
             return parseOrderCodeFromProviderOrderId(orderIdNode.asText());
         } catch (Exception e) {
-            log.debug("MoMo extractOrderCode: failed to parse payload â€” {}", e.getMessage());
+            log.debug("MoMo extractOrderCode: failed to parse payload");
             return null;
         }
     }
@@ -149,6 +148,7 @@ public class MomoPaymentProvider implements PaymentProvider {
     public PaymentProviderCreateResult createPayment(Payment payment, Order order,
                                                      String returnUrl, String callbackUrl) {
         MomoResolvedPaymentConfig config = momo();
+        configResolver.validateReturnUrl(returnUrl);
         long amount = toMomoAmount(payment.getAmount());
         validateAmount(amount, order.getOrderCode());
 
@@ -160,7 +160,8 @@ public class MomoPaymentProvider implements PaymentProvider {
         String effectiveIpnUrl = (rawIpnUrl != null && !rawIpnUrl.isBlank())
                 ? rawIpnUrl.trim()
                 : callbackUrl;
-        String effectiveRedirectUrl = returnUrl != null ? returnUrl.trim() : config.redirectUrl().trim();
+        String effectiveRedirectUrl = returnUrl != null && !returnUrl.isBlank()
+                ? returnUrl.trim() : config.redirectUrl().trim();
 
         MomoCreatePaymentRequest requestBody = MomoCreatePaymentRequest.builder()
                 .partnerCode(config.partnerCode())
@@ -194,16 +195,16 @@ public class MomoPaymentProvider implements PaymentProvider {
                 .signature(signature)
                 .build();
 
-        log.info("Calling MoMo create-payment API: providerOrderId={} requestId={} amount={} ipnUrl={} redirectUrl={}",
-                providerOrderId, requestId, amount, effectiveIpnUrl, effectiveRedirectUrl);
+        log.info("Calling MoMo create-payment API: providerOrderId={} requestId={} amount={}",
+                providerOrderId, requestId, amount);
 
         MomoCreatePaymentResponse momoResponse = callMomoCreateApi(config, requestBody, order.getOrderCode());
 
         if (momoResponse.getResultCode() != MOMO_SUCCESS_CODE) {
-            log.warn("MoMo create-payment rejected: providerOrderId={} resultCode={} message={}",
-                    providerOrderId, momoResponse.getResultCode(), momoResponse.getMessage());
+            log.warn("MoMo create-payment rejected: providerOrderId={} resultCode={}",
+                    providerOrderId, momoResponse.getResultCode());
             throw new AppException(ErrorCode.PAYMENT_FAILED,
-                    "MoMo rejected payment creation: " + momoResponse.getMessage());
+                    "MoMo rejected payment creation [" + momoResponse.getResultCode() + "]");
         }
 
         return PaymentProviderCreateResult.builder()
@@ -236,10 +237,10 @@ public class MomoPaymentProvider implements PaymentProvider {
         } catch (AppException e) {
             throw e;
         } catch (RestClientException e) {
-            log.error("MoMo API call failed: orderCode={} error={}", orderCode, e.getMessage());
-            throw new AppException(ErrorCode.PAYMENT_FAILED, "MoMo API call failed: " + e.getMessage());
+            log.error("MoMo API call failed: orderCode={} errorType={}", orderCode, e.getClass().getSimpleName());
+            throw new AppException(ErrorCode.PAYMENT_FAILED, "MoMo API call failed");
         } catch (Exception e) {
-            log.error("Unexpected error calling MoMo API: orderCode={} error={}", orderCode, e.getMessage(), e);
+            log.error("Unexpected error calling MoMo API: orderCode={} errorType={}", orderCode, e.getClass().getSimpleName());
             throw new AppException(ErrorCode.PAYMENT_FAILED, "Unexpected error calling MoMo API");
         }
     }

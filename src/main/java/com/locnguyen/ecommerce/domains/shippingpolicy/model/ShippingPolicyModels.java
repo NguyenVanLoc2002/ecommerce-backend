@@ -21,8 +21,19 @@ public final class ShippingPolicyModels {
     public record Summary(long version, int revision, String title, Status status,
                           Instant effectiveFrom, Instant publishedAt) {}
 
+    public sealed interface MutationResult permits Policy, MutationReceipt {
+        long version();
+        int revision();
+        Status status();
+    }
+
     public record Policy(long version, int revision, String title, String content, Status status,
-                         Instant effectiveFrom, Instant publishedAt, UUID publishedBy) {}
+                         Instant effectiveFrom, Instant publishedAt, UUID publishedBy, boolean canPublishRevision)
+            implements MutationResult {}
+
+    // A write grant does not confer the read grant. Only operation metadata is
+    // returned when an independently authorized writer cannot read the resource.
+    public record MutationReceipt(long version, int revision, Status status) implements MutationResult {}
 
     public record PublicPolicy(long version, String title, String content, Instant effectiveFrom,
                                Instant publishedAt) {}
@@ -34,5 +45,5 @@ public final class ShippingPolicyModels {
 
     public record Page(List<Summary> items, boolean hasNext) {}
 
-    public record Capabilities(boolean canEdit, boolean canPublish, boolean publicationEnabled) {}
+    public record Capabilities(boolean canRead, boolean canEdit, boolean canPublish, boolean publicationEnabled) {}
 }

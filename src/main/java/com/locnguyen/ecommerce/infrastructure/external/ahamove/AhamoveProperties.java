@@ -13,7 +13,7 @@ public class AhamoveProperties {
     private String baseUrl = "https://partner-apistg.ahamove.com";
     private String apiKey = "";
     private String phone = "";
-    private String brandName = "Locen Studio";
+    private String brandName;
     private String webhookToken = "";
     private String groupServiceId = "BIKE";
     private String paymentMethod = "CASH";

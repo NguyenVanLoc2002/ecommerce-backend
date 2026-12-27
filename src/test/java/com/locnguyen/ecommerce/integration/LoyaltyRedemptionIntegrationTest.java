@@ -238,6 +238,23 @@ class LoyaltyRedemptionIntegrationTest {
     }
 
     @Test
+    void invalidReceiptTimesDoNotChangeAcceptedRedemption() {
+        String admin = actor(RoleName.ADMIN);
+        Account account = customer(120, 600, 0, "79");
+        Gift gift = gift(admin, 2, 1);
+        String id = data(redeem(account, gift, key()), HttpStatus.CREATED).path("redemptionId").asText();
+        expect(action(admin, id, "FULFILL", Instant.now().minus(1, ChronoUnit.DAYS), false),
+                HttpStatus.UNPROCESSABLE_ENTITY, "VALIDATION_ERROR");
+        expect(action(admin, id, "FULFILL", Instant.now().plus(1, ChronoUnit.DAYS), false),
+                HttpStatus.UNPROCESSABLE_ENTITY, "VALIDATION_ERROR");
+        assertThat(jdbc.queryForObject("SELECT status FROM loyalty_redemptions WHERE id = ?", String.class, id))
+                .isEqualTo("ACCEPTED");
+        assertThat(count("SELECT COUNT(*) FROM customer_membership_ledger WHERE redemption_id = ?", id))
+                .isEqualTo(1);
+        assertThat(count("SELECT loyalty_points FROM customers WHERE id = ?", account.customer())).isEqualTo(40);
+    }
+
+    @Test
     void replacementAndRefundRaceDoesNotCreateFurtherDebits() throws Exception {
         String admin = actor(RoleName.ADMIN);
         Account account = customer(120, 600, 0, "79");

@@ -42,25 +42,25 @@ public class ShippingPolicyController {
 
     @PostMapping(ADMIN_PATH)
     @PreAuthorize("hasAuthority('permission:shipping.policy.write')")
-    public ApiResponse<Policy> create(@RequestBody @Valid Draft input) {
+    public ApiResponse<MutationResult> create(@RequestBody @Valid Draft input) {
         return ApiResponse.created(service.create(input));
     }
 
     @PutMapping(ADMIN_PATH + "/{version}")
     @PreAuthorize("hasAuthority('permission:shipping.policy.write')")
-    public ApiResponse<Policy> edit(@PathVariable long version, @RequestBody @Valid Edit input) {
+    public ApiResponse<MutationResult> edit(@PathVariable long version, @RequestBody @Valid Edit input) {
         return ApiResponse.success(service.edit(version, input));
     }
 
     @PostMapping(ADMIN_PATH + "/{version}/publish")
     @PreAuthorize("hasAuthority('permission:shipping.policy.write')")
-    public ApiResponse<Policy> publish(@PathVariable long version, @RequestBody @Valid Revision input) {
+    public ApiResponse<MutationResult> publish(@PathVariable long version, @RequestBody @Valid Revision input) {
         return ApiResponse.success(service.publish(version, input.revision()));
     }
 
     @PostMapping(ADMIN_PATH + "/{version}/archive")
     @PreAuthorize("hasAuthority('permission:shipping.policy.write')")
-    public ApiResponse<Policy> archive(@PathVariable long version, @RequestBody @Valid Revision input) {
+    public ApiResponse<MutationResult> archive(@PathVariable long version, @RequestBody @Valid Revision input) {
         return ApiResponse.success(service.archive(version, input.revision()));
     }
 

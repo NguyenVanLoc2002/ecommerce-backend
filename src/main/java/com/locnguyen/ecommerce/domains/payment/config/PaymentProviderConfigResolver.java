@@ -1,5 +1,6 @@
 package com.locnguyen.ecommerce.domains.payment.config;
 
+import com.locnguyen.ecommerce.common.config.ProviderEnvironment;
 import com.locnguyen.ecommerce.common.config.payment.PaymentProperties;
 import com.locnguyen.ecommerce.common.exception.AppException;
 import com.locnguyen.ecommerce.common.exception.ErrorCode;
@@ -9,7 +10,6 @@ import com.locnguyen.ecommerce.domains.payment.repository.PaymentConfigRepositor
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
-import java.math.BigDecimal;
 
 @Component
 @RequiredArgsConstructor
@@ -17,10 +17,12 @@ public class PaymentProviderConfigResolver {
 
     public static final String MOMO = "MOMO";
     public static final String PAYPAL = "PAYPAL";
+    private static final int MIN_TIMEOUT_MS = 30_000;
 
     private final PaymentConfigRepository paymentConfigRepository;
     private final PaymentConfigCipher paymentConfigCipher;
     private final PaymentProperties paymentProperties;
+    private final ProviderEnvironment environment;
 
     public MomoResolvedPaymentConfig resolveMomo() {
         return resolveMomo(true);
@@ -28,6 +30,10 @@ public class PaymentProviderConfigResolver {
 
     public MomoResolvedPaymentConfig resolveMomo(boolean requireEnabled) {
         PaymentConfig config = paymentConfigRepository.findByProviderIgnoreCase(MOMO).orElse(null);
+        return resolveMomo(config, requireEnabled);
+    }
+
+    public MomoResolvedPaymentConfig resolveMomo(PaymentConfig config, boolean requireEnabled) {
         boolean enabled = config != null ? config.isEnabled() : paymentProperties.getMomo().isEnabled();
 
         if (requireEnabled && !enabled) {
@@ -38,9 +44,9 @@ public class PaymentProviderConfigResolver {
         MomoResolvedPaymentConfig resolved = new MomoResolvedPaymentConfig(
                 enabled,
                 firstNonBlank(config != null ? config.getEnvironment() : null, paymentProperties.getMomo().getEnvironment()),
-                firstNonBlank(decrypt(config != null ? config.getMomoPartnerCodeEnc() : null), paymentProperties.getMomo().getPartnerCode()),
-                firstNonBlank(decrypt(config != null ? config.getMomoAccessKeyEnc() : null), paymentProperties.getMomo().getAccessKey()),
-                firstNonBlank(decrypt(config != null ? config.getMomoSecretKeyEnc() : null), paymentProperties.getMomo().getSecretKey()),
+                firstNonBlank(decrypt(enabled && config != null ? config.getMomoPartnerCodeEnc() : null), paymentProperties.getMomo().getPartnerCode()),
+                firstNonBlank(decrypt(enabled && config != null ? config.getMomoAccessKeyEnc() : null), paymentProperties.getMomo().getAccessKey()),
+                firstNonBlank(decrypt(enabled && config != null ? config.getMomoSecretKeyEnc() : null), paymentProperties.getMomo().getSecretKey()),
                 firstNonBlank(config != null ? config.getMomoCreateUrl() : null, paymentProperties.getMomo().getCreateUrl()),
                 firstNonBlank(config != null ? config.getMomoRedirectUrl() : null, paymentProperties.getMomo().getRedirectUrl()),
                 firstNonBlank(config != null ? config.getMomoIpnUrl() : null, paymentProperties.getMomo().getIpnUrl()),
@@ -50,7 +56,7 @@ public class PaymentProviderConfigResolver {
                 positiveOrDefault(config != null ? config.getReadTimeoutMs() : null, paymentProperties.getMomo().getReadTimeoutMs())
         );
 
-        validateMomo(resolved, requireEnabled);
+        validateMomo(resolved);
         return resolved;
     }
 
@@ -60,6 +66,10 @@ public class PaymentProviderConfigResolver {
 
     public PaypalResolvedPaymentConfig resolvePaypal(boolean requireEnabled) {
         PaymentConfig config = paymentConfigRepository.findByProviderIgnoreCase(PAYPAL).orElse(null);
+        return resolvePaypal(config, requireEnabled);
+    }
+
+    public PaypalResolvedPaymentConfig resolvePaypal(PaymentConfig config, boolean requireEnabled) {
         boolean enabled = config != null ? config.isEnabled() : paymentProperties.getPaypal().isEnabled();
 
         if (requireEnabled && !enabled) {
@@ -70,8 +80,8 @@ public class PaymentProviderConfigResolver {
         PaypalResolvedPaymentConfig resolved = new PaypalResolvedPaymentConfig(
                 enabled,
                 firstNonBlank(config != null ? config.getEnvironment() : null, paymentProperties.getPaypal().getEnvironment()),
-                firstNonBlank(decrypt(config != null ? config.getPaypalClientIdEnc() : null), paymentProperties.getPaypal().getClientId()),
-                firstNonBlank(decrypt(config != null ? config.getPaypalClientSecretEnc() : null), paymentProperties.getPaypal().getClientSecret()),
+                firstNonBlank(decrypt(enabled && config != null ? config.getPaypalClientIdEnc() : null), paymentProperties.getPaypal().getClientId()),
+                firstNonBlank(decrypt(enabled && config != null ? config.getPaypalClientSecretEnc() : null), paymentProperties.getPaypal().getClientSecret()),
                 firstNonBlank(config != null ? config.getPaypalBaseUrl() : null, paymentProperties.getPaypal().getBaseUrl()),
                 firstNonBlank(config != null ? config.getPaypalReturnUrl() : null, paymentProperties.getPaypal().getReturnUrl()),
                 firstNonBlank(config != null ? config.getPaypalCancelUrl() : null, paymentProperties.getPaypal().getCancelUrl()),
@@ -91,34 +101,37 @@ public class PaymentProviderConfigResolver {
                 positiveOrDefault(config != null ? config.getReadTimeoutMs() : null, paymentProperties.getPaypal().getReadTimeoutMs())
         );
 
-        validatePaypal(resolved, requireEnabled);
+        validatePaypal(resolved);
         return resolved;
     }
 
-    private void validateMomo(MomoResolvedPaymentConfig config, boolean requireEnabled) {
-        if (!requireEnabled || !config.enabled()) {
+    private void validateMomo(MomoResolvedPaymentConfig config) {
+        if (!config.enabled()) {
             return;
         }
-        if (isBlank(config.partnerCode())
-                || isBlank(config.accessKey())
-                || isBlank(config.secretKey())
-                || isBlank(config.createUrl())
-                || isBlank(config.redirectUrl())
-                || isBlank(config.ipnUrl())) {
+        if (isBlank(config.partnerCode()) || isBlank(config.accessKey()) || isBlank(config.secretKey())
+                || isBlank(config.createUrl()) || isBlank(config.redirectUrl()) || isBlank(config.ipnUrl())
+                || isBlank(config.requestType()) || isBlank(config.lang())) {
             throw new AppException(ErrorCode.PAYMENT_CONFIG_MISSING,
                     "MoMo payment configuration is missing required fields");
         }
+        validateTimeouts(config.connectTimeoutMs(), config.readTimeoutMs());
+        environment.validateMomoEndpoint(config.createUrl(), config.environment());
+        environment.validatePublicUrl(config.redirectUrl(), "MoMo redirect URL", ErrorCode.PAYMENT_CONFIG_MISSING);
+        environment.validatePublicUrl(config.ipnUrl(), "MoMo IPN URL", ErrorCode.PAYMENT_CONFIG_MISSING);
+        var confirmed = paymentProperties.getMomo();
+        validateStagingValue(config.partnerCode(), confirmed.getPartnerCode(), "MoMo partner code");
+        validateStagingValue(config.accessKey(), confirmed.getAccessKey(), "MoMo access key");
+        validateStagingValue(config.secretKey(), confirmed.getSecretKey(), "MoMo secret key");
     }
 
-    private void validatePaypal(PaypalResolvedPaymentConfig config, boolean requireEnabled) {
-        if (!requireEnabled || !config.enabled()) {
+    private void validatePaypal(PaypalResolvedPaymentConfig config) {
+        if (!config.enabled()) {
             return;
         }
-        if (isBlank(config.clientId())
-                || isBlank(config.clientSecret())
-                || isBlank(config.baseUrl())
-                || isBlank(config.returnUrl())
-                || isBlank(config.cancelUrl())) {
+        if (isBlank(config.clientId()) || isBlank(config.clientSecret()) || isBlank(config.baseUrl())
+                || isBlank(config.returnUrl()) || isBlank(config.cancelUrl())
+                || isBlank(config.webhookId()) || (environment.isDeployed() && isBlank(config.brandName()))) {
             throw new AppException(ErrorCode.PAYMENT_CONFIG_MISSING,
                     "PayPal payment configuration is missing required fields");
         }
@@ -129,6 +142,31 @@ public class PaymentProviderConfigResolver {
         if (config.conversionRateVndToUsd() == null || config.conversionRateVndToUsd().signum() <= 0) {
             throw new AppException(ErrorCode.PAYMENT_CURRENCY_UNSUPPORTED,
                     "PayPal VND to USD conversion rate must be configured");
+        }
+        validateTimeouts(config.connectTimeoutMs(), config.readTimeoutMs());
+        environment.validatePaypalEndpoint(config.baseUrl(), config.environment());
+        environment.validatePublicUrl(config.returnUrl(), "PayPal return URL", ErrorCode.PAYMENT_CONFIG_MISSING);
+        environment.validatePublicUrl(config.cancelUrl(), "PayPal cancel URL", ErrorCode.PAYMENT_CONFIG_MISSING);
+        var confirmed = paymentProperties.getPaypal();
+        validateStagingValue(config.clientId(), confirmed.getClientId(), "PayPal client ID");
+        validateStagingValue(config.clientSecret(), confirmed.getClientSecret(), "PayPal client secret");
+        validateStagingValue(config.webhookId(), confirmed.getWebhookId(), "PayPal webhook ID");
+    }
+
+    public void validateReturnUrl(String returnUrl) {
+        if (!isBlank(returnUrl)) {
+            environment.validatePublicUrl(returnUrl.trim(), "Payment return URL", ErrorCode.VALIDATION_ERROR);
+        }
+    }
+
+    private void validateStagingValue(String effective, String confirmed, String field) {
+        environment.validateStagingValue(effective, confirmed, field, ErrorCode.PAYMENT_CONFIG_MISSING);
+    }
+
+    private static void validateTimeouts(int connectMs, int readMs) {
+        if (connectMs < MIN_TIMEOUT_MS || readMs < MIN_TIMEOUT_MS) {
+            throw new AppException(ErrorCode.PAYMENT_CONFIG_MISSING,
+                    "Payment connect and read timeouts must be at least 30000 ms");
         }
     }
 

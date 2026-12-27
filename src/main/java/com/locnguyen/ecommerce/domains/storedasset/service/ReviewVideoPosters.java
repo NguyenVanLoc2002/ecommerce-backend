@@ -11,6 +11,8 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.UUID;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -25,6 +27,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 class ReviewVideoPosters {
     private static final Duration LEASE = Duration.ofMinutes(3);
     private static final int MAX_ATTEMPTS = 3;
+    // A slow local attempt can outlive its database lease. Keep overlapping polls
+    // from starting that same work twice inside this replica.
+    private final Set<UUID> generating = ConcurrentHashMap.newKeySet();
     private final StoredAssetRepository assets;
     private final PrivateObjectStorage storage;
     private final TransactionTemplate transactions;
@@ -32,10 +37,17 @@ class ReviewVideoPosters {
     private record Job(UUID id, String key, String etag, long size, int attempt) {}
 
     void generateNext() {
+        int remaining = 2;
         for (UUID id : assets.postersDue(AssetPurpose.REVIEW_VIDEO, AssetState.AVAILABLE,
-                Instant.now(), PageRequest.of(0, 2))) {
-            Job job = transactions.execute(status -> assets.lock(id).map(this::claim).orElse(null));
-            if (job != null) generate(job);
+                Instant.now(), PageRequest.of(0, remaining + generating.size()))) {
+            if (!generating.add(id)) continue;
+            try {
+                Job job = transactions.execute(status -> assets.lock(id).map(this::claim).orElse(null));
+                if (job != null) generate(job);
+            } finally {
+                generating.remove(id);
+            }
+            if (--remaining == 0) break;
         }
     }
 

@@ -31,6 +31,8 @@ public class InventoryCountBatch {
     @JdbcTypeCode(SqlTypes.CHAR)
     private UUID previewToken;
 
+    @Column(length = 64)
+    @JdbcTypeCode(SqlTypes.CHAR)
     private String uploadHash;
 
     @Enumerated(EnumType.STRING)

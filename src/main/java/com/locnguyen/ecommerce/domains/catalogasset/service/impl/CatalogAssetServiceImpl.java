@@ -10,8 +10,8 @@ import com.locnguyen.ecommerce.domains.catalogasset.enums.CatalogUploadPurpose;
 import com.locnguyen.ecommerce.domains.catalogasset.repository.CatalogUploadRepository;
 import com.locnguyen.ecommerce.domains.catalogasset.repository.CatalogAssetAssociationRepository;
 import com.locnguyen.ecommerce.domains.catalogasset.service.CatalogAsset;
+import com.locnguyen.ecommerce.domains.catalogasset.service.CatalogAssetPolicy;
 import com.locnguyen.ecommerce.domains.catalogasset.service.CatalogAssetService;
-import com.locnguyen.ecommerce.infrastructure.storage.R2StorageProperties;
 import com.locnguyen.ecommerce.infrastructure.storage.StorageObjectMetadata;
 import com.locnguyen.ecommerce.infrastructure.storage.StorageService;
 import com.locnguyen.ecommerce.common.utils.SecurityUtils;
@@ -38,7 +38,7 @@ public class CatalogAssetServiceImpl implements CatalogAssetService {
     private final CatalogUploadRepository uploadRepository;
     private final CatalogAssetAssociationRepository associationRepository;
     private final StorageService storageService;
-    private final R2StorageProperties properties;
+    private final CatalogAssetPolicy policy;
 
     @Override
     @Transactional
@@ -47,7 +47,7 @@ public class CatalogAssetServiceImpl implements CatalogAssetService {
         assertPurposeRole(request.getPurpose());
         String contentType = request.getContentType().trim().toLowerCase(Locale.ROOT);
         String storageKey = generateStorageKey(contentType);
-        Duration expiry = Duration.ofSeconds(properties.getPresignExpirySeconds());
+        Duration expiry = Duration.ofSeconds(policy.presignExpirySeconds());
         if (expiry.isNegative() || expiry.isZero() || expiry.compareTo(Duration.ofMinutes(15)) > 0) {
             throw new AppException(ErrorCode.STORAGE_CONFIGURATION_INVALID,
                     "Presigned upload expiry must be between 1 second and 15 minutes");
@@ -152,7 +152,7 @@ public class CatalogAssetServiceImpl implements CatalogAssetService {
     @Override
     @Transactional
     public void deleteExpiredOrPendingAssets() {
-        LocalDateTime cutoff = LocalDateTime.now(ZoneOffset.UTC).minusHours(properties.getOrphanRetentionHours());
+        LocalDateTime cutoff = LocalDateTime.now(ZoneOffset.UTC).minusHours(policy.orphanRetentionHours());
         for (CatalogUpload upload : uploadRepository.findTop100ByStatusOrderByCreatedAtAsc(CatalogAssetStatus.DELETE_PENDING)) {
             deletePending(upload);
         }
@@ -183,7 +183,7 @@ public class CatalogAssetServiceImpl implements CatalogAssetService {
         if (request.getPurpose() == null || !IMAGE_TYPES.contains(contentType)) {
             throw new AppException(ErrorCode.VALIDATION_ERROR, "Only JPEG, PNG, and WebP catalog image uploads are allowed");
         }
-        if (request.getSizeBytes() <= 0 || request.getSizeBytes() > properties.getMaxImageSizeBytes()) {
+        if (request.getSizeBytes() <= 0 || request.getSizeBytes() > policy.maxImageSizeBytes()) {
             throw new AppException(ErrorCode.VALIDATION_ERROR, "Catalog image size exceeds the allowed limit");
         }
         safeFilename(request.getOriginalFilename());
@@ -199,7 +199,7 @@ public class CatalogAssetServiceImpl implements CatalogAssetService {
     }
 
     private String generateStorageKey(String contentType) {
-        return properties.getCatalogPrefix().replaceAll("/+$", "") + "/" + UUID.randomUUID() + extensionFor(contentType);
+        return policy.keyPrefix().replaceAll("/+$", "") + "/" + UUID.randomUUID() + extensionFor(contentType);
     }
 
     private boolean matchesImageSignature(String contentType, byte[] bytes) {
