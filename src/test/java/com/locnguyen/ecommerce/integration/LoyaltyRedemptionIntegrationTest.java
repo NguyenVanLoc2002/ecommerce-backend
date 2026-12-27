@@ -652,6 +652,203 @@ class LoyaltyRedemptionIntegrationTest {
         }
     }
 
+
+    // QA-only: keep baseline production application unchanged.
+    @Test
+    void f12ActualLoyaltyWriterUtcProvenanceAndReceiptPrecision() throws Exception {
+        var zone = java.time.ZoneId.systemDefault().getId();
+        assertThat(zone).isEqualTo(System.getenv("LOYALTY_PROBE_ZONE"));
+        var clockBefore = Instant.now().minusSeconds(1);
+        var account = customer(500, 600, 0, "79");
+        String admin = actor(RoleName.ADMIN);
+        Gift gift = gift(admin, 3, 1);
+        JsonNode accepted = data(redeem(account, gift, key()), HttpStatus.CREATED);
+        String id = accepted.path("redemptionId").asText();
+        Instant acceptedAt = Instant.parse(accepted.path("acceptedAt").asText());
+        Instant targetAt = Instant.parse(accepted.path("targetAt").asText());
+        assertThat(acceptedAt.isBefore(clockBefore)).isFalse();
+        assertThat(acceptedAt.isAfter(Instant.now())).isFalse();
+        assertThat(acceptedAt.getNano() % 1000).isZero();
+        assertThat(targetAt.getNano() % 1000).isZero();
+        f12AssertRaw("SELECT DATE_FORMAT(accepted_at,'%Y-%m-%d %H:%i:%s.%f') FROM loyalty_redemptions WHERE id=?", acceptedAt, id);
+        f12AssertRaw("SELECT DATE_FORMAT(target_at,'%Y-%m-%d %H:%i:%s.%f') FROM loyalty_redemptions WHERE id=?", targetAt, id);
+        assertThat(Instant.parse(accepted.path("events").get(0).path("occurredAt").asText())).isEqualTo(acceptedAt);
+
+        data(action(admin, id, "BEGIN_HANDOVER", null, false), HttpStatus.OK);
+        // Deliberate nonzero six-digit fraction; actual API receives an explicit ICT offset.
+        Instant receiptOne = Instant.now().plusSeconds(1).truncatedTo(ChronoUnit.SECONDS).plus(123456, ChronoUnit.MICROS);
+        Thread.sleep(Math.max(1, Duration.between(Instant.now(), receiptOne).toMillis() + 20));
+        JsonNode fulfilled = f12Receipt(admin, id, "FULFILL", receiptOne);
+        assertThat(Instant.parse(fulfilled.path("receivedAt").asText())).isEqualTo(receiptOne);
+        String rawOne = f12AssertRaw("SELECT DATE_FORMAT(received_at,'%Y-%m-%d %H:%i:%s.%f') FROM loyalty_redemptions WHERE id=?", receiptOne, id);
+        claim(account, id);
+        data(action(admin, id, "REPLACE", null, false), HttpStatus.OK);
+        Instant receiptTwo = Instant.now().plusSeconds(1).truncatedTo(ChronoUnit.SECONDS).plus(654321, ChronoUnit.MICROS);
+        Thread.sleep(Math.max(1, Duration.between(Instant.now(), receiptTwo).toMillis() + 20));
+        JsonNode replacement = f12Receipt(admin, id, "FULFILL_REPLACEMENT", receiptTwo);
+        assertThat(Instant.parse(replacement.path("receivedAt").asText())).isEqualTo(receiptTwo);
+        String rawTwo = f12AssertRaw("SELECT DATE_FORMAT(received_at,'%Y-%m-%d %H:%i:%s.%f') FROM loyalty_redemptions WHERE id=?", receiptTwo, id);
+        claim(account, id);
+        data(action(admin, id, "REFUND", null, false), HttpStatus.OK);
+
+        JsonNode detail = data(call(HttpMethod.GET, ADMIN + "/redemptions/" + id, admin, null, null), HttpStatus.OK);
+        assertThat(detail.path("status").asText()).isEqualTo("REFUNDED");
+        JsonNode events = detail.path("events");
+        var expected = List.of("ACCEPTED", "BEGIN_HANDOVER", "FULFILL", "CLAIM_DAMAGED", "REPLACE",
+                "FULFILL_REPLACEMENT", "CLAIM_DAMAGED", "REFUND");
+        List<String> actions = new java.util.ArrayList<>();
+        List<String> rawEvents = jdbc.queryForList("""
+                SELECT DATE_FORMAT(occurred_at,'%Y-%m-%d %H:%i:%s.%f') FROM loyalty_redemption_events
+                WHERE redemption_id=? ORDER BY id
+                """, String.class, id);
+        assertThat(rawEvents).hasSize(expected.size());
+        assertThat(events.size()).isEqualTo(expected.size());
+        Instant clockAfter = Instant.now().plusSeconds(1);
+        for (int i=0;i<events.size();i++) {
+            JsonNode event = events.get(i);
+            actions.add(event.path("action").asText());
+            Instant observed = Instant.parse(event.path("occurredAt").asText());
+            assertThat(observed.getNano() % 1000).isZero();
+            assertThat(observed.isBefore(clockBefore)).isFalse();
+            assertThat(observed.isAfter(clockAfter)).isFalse();
+            assertThat(rawEvents.get(i)).isEqualTo(f12Raw(observed));
+        }
+        assertThat(actions).containsExactlyElementsOf(expected);
+        assertThat(Instant.parse(events.get(2).path("occurredAt").asText()).isBefore(receiptOne)).isFalse();
+        assertThat(Instant.parse(events.get(5).path("occurredAt").asText()).isBefore(receiptTwo)).isFalse();
+
+        JsonNode ledger = data(call(HttpMethod.GET, CUSTOMER + "/ledger?page=0&size=20", account.token(),
+                null, null), HttpStatus.OK).path("items");
+        assertThat(ledger.size()).isEqualTo(2);
+        List<String> rawLedger = new java.util.ArrayList<>();
+        for (JsonNode entry : ledger) {
+            assertThat(entry.path("redemptionId").asText()).isEqualTo(id);
+            Instant occurredAt = Instant.parse(entry.path("occurredAt").asText());
+            assertThat(occurredAt.isBefore(clockBefore)).isFalse();
+            assertThat(occurredAt.isAfter(clockAfter)).isFalse();
+            assertThat(occurredAt.getNano() % 1000).isZero();
+            rawLedger.add(f12AssertRaw("SELECT DATE_FORMAT(occurred_at,'%Y-%m-%d %H:%i:%s.%f') FROM customer_membership_ledger WHERE id=?",
+                    occurredAt, entry.path("id").asLong()));
+        }
+        assertThat(count("SELECT SUM(available_delta) FROM customer_membership_ledger WHERE redemption_id=?", id)).isZero();
+        assertThat(count("SELECT SUM(qualifying_delta) FROM customer_membership_ledger WHERE redemption_id=?", id)).isZero();
+        assertThat(count("SELECT SUM(recovery_delta) FROM customer_membership_ledger WHERE redemption_id=?", id)).isZero();
+        String dbZone = jdbc.queryForObject("SELECT CONCAT(@@global.time_zone,'/',@@session.time_zone,'/',@@system_time_zone)",
+                String.class);
+        String dbVersion = jdbc.queryForObject("SELECT VERSION()", String.class);
+        var probe = new java.util.LinkedHashMap<String,Object>();
+        probe.put("kind", "actual_http_writers");
+        probe.put("jvmZone", zone); probe.put("dbZonesGlobalSessionSystem", dbZone); probe.put("dbVersion",dbVersion);
+        probe.put("beforeInstant", clockBefore.toString()); probe.put("afterInstant", clockAfter.toString());
+        probe.put("acceptedApi", acceptedAt.toString()); probe.put("acceptedRaw", f12Raw(acceptedAt));
+        probe.put("targetApi", targetAt.toString()); probe.put("targetRaw", f12Raw(targetAt));
+        probe.put("receiptOneApi", receiptOne.toString()); probe.put("receiptOneRaw", rawOne);
+        probe.put("receiptTwoApi", receiptTwo.toString()); probe.put("receiptTwoRaw", rawTwo);
+        probe.put("eventActions", actions); probe.put("eventRawUtc", rawEvents); probe.put("ledgerRawUtc", rawLedger);
+        probe.put("ledgerRows", ledger.size()); probe.put("qualifyingRecoveryAndNetPointsDelta", 0);
+        System.out.println("LOYALTY_TIME_SAFE_PROOF=" + new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(probe));
+    }
+
+    @Test
+    void f12VietnamDayBoundariesPreserveMicrosecondPrecisionAndExcludeUpperBound() throws Exception {
+        var zone = java.time.ZoneId.of("Asia/Ho_Chi_Minh");
+        assertThat(java.time.ZoneId.systemDefault().getId()).isEqualTo(System.getenv("LOYALTY_PROBE_ZONE"));
+        Instant lower = java.time.LocalDate.of(2026, 1, 16).atStartOfDay(zone).toInstant();
+        Instant upper = java.time.LocalDate.of(2026, 1, 17).atStartOfDay(zone).toInstant();
+        assertThat(lower.toString()).isEqualTo("2026-01-15T17:00:00Z");
+        assertThat(upper.toString()).isEqualTo("2026-01-16T17:00:00Z");
+        List<Instant> instants = List.of(lower.minus(1,ChronoUnit.MICROS), lower,
+                upper.minus(1,ChronoUnit.MICROS), upper);
+        String admin = actor(RoleName.ADMIN);
+
+        // A real program API write at the exact VN midnight boundary demonstrates deterministic microsecond input persistence.
+        JsonNode program = data(call(HttpMethod.POST, ADMIN + "/programs", admin, key(), Map.of(
+                "name", "F12 fixed boundary QA only", "provinceCodes", List.of("79"),
+                "startsAt", instants.get(0).atZone(zone).toOffsetDateTime().toString(),
+                "endsAt", lower.plus(1, ChronoUnit.MICROS).atZone(zone).toOffsetDateTime().toString())),
+                HttpStatus.CREATED);
+        String programId = program.path("id").asText();
+        Instant programStart = Instant.parse(program.path("startsAt").asText());
+        Instant programEnd = Instant.parse(program.path("endsAt").asText());
+        assertThat(programStart).isEqualTo(instants.get(0));
+        assertThat(programEnd).isEqualTo(lower.plus(1,ChronoUnit.MICROS));
+        f12AssertRaw("SELECT DATE_FORMAT(starts_at,'%Y-%m-%d %H:%i:%s.%f') FROM loyalty_programs WHERE id=?",
+                programStart, programId);
+        f12AssertRaw("SELECT DATE_FORMAT(ends_at,'%Y-%m-%d %H:%i:%s.%f') FROM loyalty_programs WHERE id=?",
+                programEnd, programId);
+
+        // Controlled QA fixture only: generate four genuine API redemptions first, then position
+        // their synthetic timestamps at exact boundary points. Never claim these forced clock
+        // values were emitted by the writer. Actual wall-clock provenance is the previous test.
+        Account account = customer(500, 600, 0, "79");
+        Gift gift = gift(admin, 4, 4);
+        List<String> ids = new java.util.ArrayList<>();
+        List<String> raw = new java.util.ArrayList<>();
+        for (Instant edge : instants) {
+            String id = data(redeem(account, gift, key()), HttpStatus.CREATED).path("redemptionId").asText();
+            ids.add(id);
+            var utc = java.time.LocalDateTime.ofInstant(edge, java.time.ZoneOffset.UTC);
+            jdbc.update("UPDATE loyalty_redemptions SET accepted_at=? WHERE id=?", utc,id);
+            jdbc.update("UPDATE loyalty_redemption_events SET occurred_at=? WHERE redemption_id=?",utc,id);
+            jdbc.update("UPDATE customer_membership_ledger SET occurred_at=? WHERE redemption_id=?",utc,id);
+            raw.add(f12AssertRaw("SELECT DATE_FORMAT(accepted_at,'%Y-%m-%d %H:%i:%s.%f') FROM loyalty_redemptions WHERE id=?",edge,id));
+            f12AssertRaw("SELECT DATE_FORMAT(occurred_at,'%Y-%m-%d %H:%i:%s.%f') FROM loyalty_redemption_events WHERE redemption_id=?",edge,id);
+            f12AssertRaw("SELECT DATE_FORMAT(occurred_at,'%Y-%m-%d %H:%i:%s.%f') FROM customer_membership_ledger WHERE redemption_id=?",edge,id);
+            JsonNode row = data(call(HttpMethod.GET, CUSTOMER + "/redemptions/" + id, account.token(),null,null),HttpStatus.OK);
+            assertThat(Instant.parse(row.path("acceptedAt").asText())).isEqualTo(edge);
+            assertThat(Instant.parse(row.path("events").get(0).path("occurredAt").asText())).isEqualTo(edge);
+        }
+        var from = java.time.LocalDateTime.ofInstant(lower,java.time.ZoneOffset.UTC);
+        var to = java.time.LocalDateTime.ofInstant(upper,java.time.ZoneOffset.UTC);
+        List<String> cohort = jdbc.queryForList("""
+                SELECT id FROM loyalty_redemptions WHERE customer_id=? AND accepted_at>=? AND accepted_at<?
+                """, String.class, account.customer(), from, to);
+        List<String> workload = jdbc.queryForList("""
+                SELECT e.redemption_id FROM loyalty_redemption_events e JOIN loyalty_redemptions r ON r.id=e.redemption_id
+                WHERE r.customer_id=? AND e.occurred_at>=? AND e.occurred_at<?
+                """, String.class, account.customer(), from, to);
+        List<String> ledgerDB = jdbc.queryForList("""
+                SELECT redemption_id FROM customer_membership_ledger WHERE customer_id=? AND occurred_at>=? AND occurred_at<?
+                """, String.class, account.customer(), from, to);
+        assertThat(cohort).containsExactlyInAnyOrder(ids.get(1),ids.get(2));
+        assertThat(workload).containsExactlyInAnyOrder(ids.get(1),ids.get(2));
+        assertThat(ledgerDB).containsExactlyInAnyOrder(ids.get(1),ids.get(2));
+        JsonNode ledger = data(call(HttpMethod.GET, CUSTOMER + "/ledger?from=" + lower + "&to=" + upper
+                + "&page=0&size=20", account.token(),null,null),HttpStatus.OK).path("items");
+        List<String> ledgerApi = new java.util.ArrayList<>();
+        for (var item: ledger) ledgerApi.add(item.path("redemptionId").asText());
+        assertThat(ledgerApi).containsExactly(ids.get(2),ids.get(1));
+        assertThat(Instant.parse(ledger.get(0).path("occurredAt").asText())).isEqualTo(instants.get(2));
+        assertThat(Instant.parse(ledger.get(1).path("occurredAt").asText())).isEqualTo(instants.get(1));
+        var evidence = new java.util.LinkedHashMap<String,Object>();
+        evidence.put("kind","controlled_boundary_fixture_plus_actual_program_and_ledger_api");
+        evidence.put("jvmZone",java.time.ZoneId.systemDefault().getId());
+        evidence.put("vnDate","2026-01-16"); evidence.put("from",lower.toString()); evidence.put("to",upper.toString());
+        evidence.put("rawUtcEdges",raw); evidence.put("membership",List.of(false,true,true,false));
+        evidence.put("cohortCount",cohort.size()); evidence.put("workloadCount",workload.size());
+        evidence.put("ledgerDbCount",ledgerDB.size()); evidence.put("ledgerApiCount",ledgerApi.size());
+        evidence.put("actualProgramStart",programStart.toString()); evidence.put("actualProgramEnd",programEnd.toString());
+        System.out.println("LOYALTY_TIME_SAFE_PROOF=" + new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(evidence));
+    }
+
+    private JsonNode f12Receipt(String admin, String id, String event, Instant receipt) {
+        String offsetReceipt = receipt.atZone(java.time.ZoneId.of("Asia/Ho_Chi_Minh")).toOffsetDateTime().toString();
+        return data(call(HttpMethod.POST, ADMIN + "/redemptions/" + id + "/actions", admin, key(),
+                Map.of("action",event,"reason","F12 timezone probe","documentRef","F12-QA-RECEIPT",
+                        "restockConfirmed",false,"receivedAt",offsetReceipt)),HttpStatus.OK);
+    }
+
+    private static String f12Raw(Instant value) {
+        return java.time.format.DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss.SSSSSS",java.util.Locale.ROOT)
+                .withZone(java.time.ZoneOffset.UTC).format(value);
+    }
+
+    private String f12AssertRaw(String sql, Instant expected, Object arg) {
+        String raw = jdbc.queryForObject(sql,String.class,arg);
+        assertThat(raw).isEqualTo(f12Raw(expected));
+        return raw;
+    }
+
     private record Account(String customer, String address, String token) {}
     private record Gift(String id, long version, String program) {}
 }

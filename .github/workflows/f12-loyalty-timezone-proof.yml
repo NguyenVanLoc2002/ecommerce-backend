@@ -1,0 +1,75 @@
+name: F12 Loyalty timezone writer proof
+on:
+  push:
+    branches: ['qa/f12-loyalty-timezone-proof-0eeb00d']
+permissions:
+  contents: read
+jobs:
+  proof:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - zone: UTC
+            artifact: utc
+          - zone: Asia/Ho_Chi_Minh
+            artifact: ict
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      LOYALTY_PROBE_ZONE: ${{ matrix.zone }}
+      TZ: ${{ matrix.zone }}
+      JAVA_TOOL_OPTIONS: -Duser.timezone=${{ matrix.zone }}
+      SPRING_PROFILES_ACTIVE: test
+      APP_CANDIDATE: '0eeb00d2503405422830b8af0b8ac04b4cf74d82'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify app unchanged and QA-only scope
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD:src/main)" = "$(git rev-parse "$APP_CANDIDATE":src/main)"
+          test "$(git rev-parse HEAD:pom.xml)" = "$(git rev-parse "$APP_CANDIDATE":pom.xml)"
+          test "$(git diff --name-only "$APP_CANDIDATE" HEAD | wc -l)" -eq 2
+          mkdir -p qa-evidence
+          printf 'application_sha=%s\nqa_launcher_sha=%s\njvm_zone=%s\n' "$APP_CANDIDATE" "$(git rev-parse HEAD)" "$LOYALTY_PROBE_ZONE" > qa-evidence/provenance.txt
+          git diff --name-only "$APP_CANDIDATE" HEAD >> qa-evidence/provenance.txt
+          sha256sum src/test/java/com/locnguyen/ecommerce/integration/LoyaltyRedemptionIntegrationTest.java >> qa-evidence/provenance.txt
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+      - name: Actual Loyalty writer and controlled VN boundary probes
+        shell: bash
+        run: |
+          set +e
+          bash ./mvnw -B -ntp -Dapi.version=1.44 '-Dtest=LoyaltyRedemptionIntegrationTest#f12ActualLoyaltyWriterUtcProvenanceAndReceiptPrecision+f12VietnamDayBoundariesPreserveMicrosecondPrecisionAndExcludeUpperBound' test > /tmp/f12-loyalty-time.log 2>&1
+          code=$?
+          grep -E 'Tests run:|BUILD (SUCCESS|FAILURE)|\[ERROR\].*LoyaltyRedemptionIntegrationTest|LOYALTY_TIME_SAFE_PROOF=' /tmp/f12-loyalty-time.log || true
+          exit "$code"
+      - name: Retain only safe writer evidence and JUnit
+        if: always()
+        run: |
+          mkdir -p qa-evidence
+          grep 'LOYALTY_TIME_SAFE_PROOF=' /tmp/f12-loyalty-time.log | sed 's/^.*LOYALTY_TIME_SAFE_PROOF=//' > qa-evidence/loyalty-timezone.jsonl || true
+          grep -E 'Tests run:|BUILD (SUCCESS|FAILURE)|\[ERROR\].*LoyaltyRedemptionIntegrationTest|Failed to execute goal|Failed to download' /tmp/f12-loyalty-time.log > qa-evidence/summary.log || true
+          python3 - <<'PY'
+          import pathlib,xml.etree.ElementTree as E
+          p=pathlib.Path('target/surefire-reports/TEST-com.locnguyen.ecommerce.integration.LoyaltyRedemptionIntegrationTest.xml')
+          if p.exists():
+              tree=E.parse(p); root=tree.getroot()
+              for node in root.iter():
+                  for child in list(node):
+                      if child.tag in ('properties','system-out','system-err'): node.remove(child)
+              tree.write(pathlib.Path('qa-evidence')/p.name,encoding='utf-8',xml_declaration=True)
+          PY
+          (cd qa-evidence; find . -type f ! -name SHA256SUMS -print0 | LC_ALL=C sort -z | xargs -0 sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: f12-loyalty-timezone-${{ matrix.artifact }}
+          path: qa-evidence/
+          retention-days: 14
