@@ -6,10 +6,12 @@ import com.locnguyen.ecommerce.common.constants.AppConstants;
 import com.locnguyen.ecommerce.common.response.ApiResponse;
 import com.locnguyen.ecommerce.common.response.PagedResponse;
 import com.locnguyen.ecommerce.domains.customer.loyalty.dto.LoyaltyDtos.*;
+import com.locnguyen.ecommerce.domains.customer.loyalty.service.LoyaltyAccess;
 import com.locnguyen.ecommerce.domains.customer.loyalty.service.LoyaltyCatalog;
 import com.locnguyen.ecommerce.domains.customer.loyalty.service.LoyaltyRedemptions;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import jakarta.validation.Valid;
+import java.util.Set;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -24,6 +26,12 @@ import org.springframework.web.bind.annotation.*;
 public class LoyaltyAdminController {
     private final LoyaltyCatalog catalog;
     private final LoyaltyRedemptions redemptions;
+    private final LoyaltyAccess access;
+
+    @GetMapping("/capabilities")
+    public ApiResponse<Set<LoyaltyAccess.Permission>> capabilities() {
+        return ApiResponse.success(access.adminCapabilities());
+    }
 
     @GetMapping("/programs")
     public ApiResponse<PagedResponse<Program>> listPrograms(@RequestParam(defaultValue = "0") int page,

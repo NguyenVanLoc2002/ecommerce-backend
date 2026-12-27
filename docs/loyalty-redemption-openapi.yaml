@@ -326,6 +326,21 @@ paths:
           type: string
           minLength: 1
           maxLength: 100
+  /admin/loyalty/capabilities:
+    get:
+      operationId: getLoyaltyAdminCapabilities
+      description: Current staff-session actor's existing Loyalty permissions. Requires READ; commands still recheck authorization.
+      responses:
+        '200':
+          description: Current permissions (no grants or group membership identifiers)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoyaltyCapabilitiesEnvelope'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
   /admin/loyalty/programs:
     get:
       operationId: listLoyaltyPrograms
@@ -1832,6 +1847,25 @@ components:
       - code
       - data
       - timestamp
+    LoyaltyCapabilitiesEnvelope:
+      type: object
+      properties:
+        success:
+          type: boolean
+        code:
+          type: string
+        message:
+          type: string
+        timestamp:
+          type: string
+          format: date-time
+        data:
+          type: array
+          uniqueItems: true
+          items:
+            type: string
+            enum: [READ, HISTORY, CATALOG, PUBLISH, HANDOVER, CANCEL, RESOLVE, APPROVE, ADJUST]
+      required: [success, code, data, timestamp]
     ProgramEnvelope:
       type: object
       properties:
