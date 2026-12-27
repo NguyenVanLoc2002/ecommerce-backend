@@ -4,6 +4,7 @@ import com.locnguyen.ecommerce.common.exception.AppException;
 import com.locnguyen.ecommerce.common.exception.ErrorCode;
 import com.locnguyen.ecommerce.common.utils.SecurityUtils;
 import com.locnguyen.ecommerce.domains.payment.dto.FinanceReportModels.*;
+import com.locnguyen.ecommerce.domains.payment.service.FinanceReportService;
 import com.locnguyen.ecommerce.domains.user.enums.RoleName;
 import com.locnguyen.ecommerce.domains.user.permission.PermissionModel.Account;
 import com.locnguyen.ecommerce.domains.user.permission.service.EffectivePermissions;
@@ -16,7 +17,7 @@ import java.util.concurrent.TimeUnit;
 
 @Service
 @RequiredArgsConstructor
-public class FinanceReportService {
+public class FinanceReportServiceImpl implements FinanceReportService {
     private final FinanceReportReader reader;
     private final FinanceReportCache cache;
     private final EffectivePermissions permissions;
@@ -37,6 +38,7 @@ public class FinanceReportService {
         if(!before.version().equals(now.version()))
             throw new AppException(ErrorCode.CONCURRENT_MODIFICATION,"Finance permissions changed; reload summary");
     }
+    @Override
     public Summary summary(LocalDate from,LocalDate to,Method method) {
         Account account=actor();
         Filter f=FinanceReportProjection.filter(from,to,method,LocalDate.now(FinanceReportProjection.ZONE));
@@ -55,6 +57,7 @@ public class FinanceReportService {
             return summary;
         } finally { if(!retained)cache.release(lease); }
     }
+    @Override
     public Detail detail(String reportToken,MetricKey metric,int page,int size,LocalDate day,String method) {
         Account account=actor();
         Snapshot snapshot=cache.load(reportToken,account.id().toString());

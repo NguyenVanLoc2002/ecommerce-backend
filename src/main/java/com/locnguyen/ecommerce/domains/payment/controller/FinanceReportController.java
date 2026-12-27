@@ -2,7 +2,7 @@ package com.locnguyen.ecommerce.domains.payment.controller;
 
 import com.locnguyen.ecommerce.common.response.ApiResponse;
 import com.locnguyen.ecommerce.domains.payment.dto.FinanceReportModels.*;
-import com.locnguyen.ecommerce.domains.payment.service.impl.FinanceReportService;
+import com.locnguyen.ecommerce.domains.payment.service.FinanceReportService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.CacheControl;
