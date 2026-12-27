@@ -218,8 +218,9 @@ class LoyaltyRedemptionIntegrationTest {
                 HttpStatus.FORBIDDEN, "FORBIDDEN");
         expect(action(admin, id, "EXCEPTIONAL_REFUND", null, false), HttpStatus.FORBIDDEN, "FORBIDDEN");
 
-        var handover = race(() -> action(admin, id, "FULFILL", Instant.now().truncatedTo(ChronoUnit.MILLIS), false),
-                () -> action(admin, id, "FULFILL", Instant.now().truncatedTo(ChronoUnit.MILLIS), false));
+        Instant receivedAt = Instant.now().truncatedTo(ChronoUnit.MICROS);
+        var handover = race(() -> action(admin, id, "FULFILL", receivedAt, false),
+                () -> action(admin, id, "FULFILL", receivedAt, false));
         assertThat(handover.stream().map(ResponseEntity::getStatusCode))
                 .containsExactlyInAnyOrder(HttpStatus.OK, HttpStatus.CONFLICT);
         claim(account, id);
@@ -234,6 +235,23 @@ class LoyaltyRedemptionIntegrationTest {
         expect(redeem(account, gift, key()), HttpStatus.UNPROCESSABLE_ENTITY, "LOYALTY_LIMIT_REACHED");
         Gift different = gift(admin, 2, 1);
         expect(redeem(account, different, key()), HttpStatus.UNPROCESSABLE_ENTITY, "LOYALTY_RECOVERY_PENDING");
+    }
+
+    @Test
+    void invalidReceiptTimesDoNotChangeAcceptedRedemption() {
+        String admin = actor(RoleName.ADMIN);
+        Account account = customer(120, 600, 0, "79");
+        Gift gift = gift(admin, 2, 1);
+        String id = data(redeem(account, gift, key()), HttpStatus.CREATED).path("redemptionId").asText();
+        expect(action(admin, id, "FULFILL", Instant.now().minus(1, ChronoUnit.DAYS), false),
+                HttpStatus.UNPROCESSABLE_ENTITY, "VALIDATION_ERROR");
+        expect(action(admin, id, "FULFILL", Instant.now().plus(1, ChronoUnit.DAYS), false),
+                HttpStatus.UNPROCESSABLE_ENTITY, "VALIDATION_ERROR");
+        assertThat(jdbc.queryForObject("SELECT status FROM loyalty_redemptions WHERE id = ?", String.class, id))
+                .isEqualTo("ACCEPTED");
+        assertThat(count("SELECT COUNT(*) FROM customer_membership_ledger WHERE redemption_id = ?", id))
+                .isEqualTo(1);
+        assertThat(count("SELECT loyalty_points FROM customers WHERE id = ?", account.customer())).isEqualTo(40);
     }
 
     @Test
