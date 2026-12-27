@@ -1,5 +1,8 @@
 package com.locnguyen.ecommerce.domains.order.service.impl;
 
+import com.locnguyen.ecommerce.common.time.RecordedEventClock;
+import com.locnguyen.ecommerce.common.time.RecordedEventSource;
+import com.locnguyen.ecommerce.domains.order.service.OrderMembership;
 import com.locnguyen.ecommerce.common.exception.AppException;
 import com.locnguyen.ecommerce.common.exception.ErrorCode;
 import com.locnguyen.ecommerce.common.response.PagedResponse;
@@ -24,8 +27,7 @@ import com.locnguyen.ecommerce.domains.idempotency.enums.IdempotencyActionType;
 import com.locnguyen.ecommerce.domains.idempotency.enums.IdempotencyStatus;
 import com.locnguyen.ecommerce.domains.idempotency.service.IdempotencyService;
 import com.locnguyen.ecommerce.domains.inventory.dto.ReserveStockRequest;
-import com.locnguyen.ecommerce.domains.inventory.entity.Inventory;
-import com.locnguyen.ecommerce.domains.inventory.repository.InventoryRepository;
+import com.locnguyen.ecommerce.domains.inventory.dto.StockCandidate;
 import com.locnguyen.ecommerce.domains.inventory.service.InventoryService;
 import com.locnguyen.ecommerce.domains.invoice.service.InvoiceService;
 import com.locnguyen.ecommerce.domains.notification.enums.NotificationType;
@@ -69,6 +71,8 @@ import com.locnguyen.ecommerce.domains.promotion.dto.VoucherLine;
 import com.locnguyen.ecommerce.domains.promotion.service.VoucherService;
 import com.locnguyen.ecommerce.domains.returns.enums.ReturnPolicy;
 import com.locnguyen.ecommerce.domains.shipment.enums.ShipmentStatus;
+import com.locnguyen.ecommerce.domains.shipment.enums.CancellationOperationStatus;
+import com.locnguyen.ecommerce.domains.shipment.service.ShipmentCancellationState;
 import com.locnguyen.ecommerce.domains.shipment.service.ShipmentListSummary;
 import com.locnguyen.ecommerce.domains.shipment.service.ShipmentService;
 import com.locnguyen.ecommerce.domains.shippingpolicy.model.FreeShippingModels.Progress;
@@ -76,6 +80,7 @@ import com.locnguyen.ecommerce.domains.shippingpolicy.service.FreeShippingPolicy
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -97,6 +102,7 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class OrderServiceImpl implements OrderService {
 
+    private final RecordedEventClock recordedEventClock;
     private final OrderRepository orderRepository;
     private final OrderItemRepository orderItemRepository;
     private final OrderMapper orderMapper;
@@ -105,7 +111,6 @@ public class OrderServiceImpl implements OrderService {
     private final AddressRepository addressRepository;
     private final InventoryService inventoryService;
     private final OrderHoldService orderHoldService;
-    private final InventoryRepository inventoryRepository;
     private final PaymentService paymentService;
     private final NotificationService notificationService;
     private final AuditLogService auditLogService;
@@ -114,11 +119,13 @@ public class OrderServiceImpl implements OrderService {
     private final OrderImageLookup orderImages;
     private final VoucherService voucherService;
     private final ShipmentService shipmentService;
+    private final ShipmentCancellationState cancellationState;
     private final InvoiceService invoiceService;
     private final OrderTaxEstimates orderTaxEstimates;
     private final CheckoutPricingConfirmation pricingConfirmation;
     private final CheckoutTransaction checkoutTransaction;
     private final FreeShippingPolicyService freeShippingPolicy;
+    private final OrderMembership membership;
 
     private static final int CUSTOMER_ORDER_ITEM_PREVIEW_LIMIT = 3;
     private static final Set<String> ADMIN_ORDER_SORT_FIELDS = Set.of("orderCode", "status", "createdAt", "totalAmount");
@@ -207,6 +214,7 @@ public class OrderServiceImpl implements OrderService {
         }
 
         snapshotExchangePrices(order);
+        order.recordCreation(recordedEventClock.now(), RecordedEventSource.ORDER_CHECKOUT_V1);
         Order savedOrder = orderRepository.save(order);
         if (confirmed) {
             applyVoucherForConfirmation(() -> {
@@ -218,6 +226,7 @@ public class OrderServiceImpl implements OrderService {
             applyVoucherDuringCheckout(savedOrder, customer, request.getVoucherCode());
             applyShippingSelection(savedOrder, request.getCarrierId(), evaluateFreeShipping(savedOrder));
         }
+        membership.capture(savedOrder);
         if (orderTaxEstimates.enabled()) {
             orderRepository.flush();
             if (confirmed) {
@@ -231,26 +240,23 @@ public class OrderServiceImpl implements OrderService {
                 .map(ci -> ci.getVariant().getId())
                 .toList();
 
-        List<Inventory> allInventories = inventoryRepository.findByVariantIdIn(variantIds);
-        Map<UUID, List<Inventory>> inventoriesByVariant = allInventories.stream()
-                .collect(Collectors.groupingBy(inv -> inv.getVariant().getId()));
+        Map<UUID, List<StockCandidate>> inventoriesByVariant = inventoryService.findStockCandidates(variantIds).stream()
+                .collect(Collectors.groupingBy(StockCandidate::variantId));
 
         for (CartItem ci : draft.cartItems()) {
-            List<Inventory> inventories = inventoriesByVariant.get(ci.getVariant().getId());
+            List<StockCandidate> inventories = inventoriesByVariant.get(ci.getVariant().getId());
             if (inventories == null || inventories.isEmpty()) {
                 throw new AppException(ErrorCode.INVENTORY_NOT_FOUND,
                         "No inventory record found for variant " + ci.getVariant().getId());
             }
 
-            Inventory bestInventory = inventories.stream()
-                    .max((a, b) -> Integer.compare(
-                            a.getOnHand() - a.getReserved(),
-                            b.getOnHand() - b.getReserved()))
+            StockCandidate bestInventory = inventories.stream()
+                    .max(Comparator.comparingInt(StockCandidate::available))
                     .orElseThrow(() -> new AppException(ErrorCode.INVENTORY_NOT_ENOUGH));
 
             ReserveStockRequest reserveRequest = new ReserveStockRequest();
             reserveRequest.setVariantId(ci.getVariant().getId());
-            reserveRequest.setWarehouseId(bestInventory.getWarehouse().getId());
+            reserveRequest.setWarehouseId(bestInventory.warehouseId());
             reserveRequest.setQuantity(ci.getQuantity());
             reserveRequest.setReferenceType("ORDER");
             reserveRequest.setReferenceId(orderCode);
@@ -339,6 +345,8 @@ public class OrderServiceImpl implements OrderService {
         replacement.setShippingStreet(original.getShippingStreet());
         replacement.setShippingWard(original.getShippingWard());
         replacement.setShippingDistrict(original.getShippingDistrict());
+        replacement.setShippingProvinceCode(original.getShippingProvinceCode());
+        replacement.setShippingWardCode(original.getShippingWardCode());
         replacement.setShippingCity(original.getShippingCity());
         replacement.setShippingPostalCode(original.getShippingPostalCode());
         replacement.setPaymentMethod(PaymentMethod.EXCHANGE);
@@ -360,6 +368,7 @@ public class OrderServiceImpl implements OrderService {
         item.setNetLineAmount(BigDecimal.ZERO);
         item.setReturnPolicySnapshot(purchased.getReturnPolicySnapshot());
         replacement.getItems().add(item);
+        replacement.recordCreation(recordedEventClock.now(), RecordedEventSource.ORDER_EXCHANGE_V1);
         return Optional.of(orderRepository.save(replacement).getId());
     }
 
@@ -424,8 +433,10 @@ public class OrderServiceImpl implements OrderService {
                         count -> count.getTotalQuantity() == null ? 0 : count.getTotalQuantity().intValue()));
         Map<UUID, ShipmentListSummary> shipmentSummaries = shipmentService.getListSummaries(orderIds).stream()
                 .collect(Collectors.toMap(ShipmentListSummary::orderId, summary -> summary));
+        var cancellationStatuses = cancellationState.statuses(orderIds);
         return PagedResponse.of(page.map(order -> buildAdminListItemResponse(order,
-                itemCounts.getOrDefault(order.getId(), 0), shipmentSummaries.get(order.getId()))));
+                itemCounts.getOrDefault(order.getId(), 0), shipmentSummaries.get(order.getId()),
+                cancellationStatuses.get(order.getId()))));
     }
 
     private Pageable withWhitelistedAdminSort(Pageable pageable) {
@@ -452,6 +463,7 @@ public class OrderServiceImpl implements OrderService {
     @Transactional
     public OrderResponse confirmOrder(UUID orderId) {
         Order order = findForUpdateOrThrow(orderId);
+        requireNoBlockingCancellation(order);
         String actor = SecurityUtils.getCurrentUsernameOrSystem();
 
         OrderStatus current = order.getStatus();
@@ -592,8 +604,11 @@ public class OrderServiceImpl implements OrderService {
     @Transactional
     public OrderResponse completeOrder(UUID orderId) {
         Order order = findForUpdateOrThrow(orderId);
+        requireNoBlockingCancellation(order);
         String actor = SecurityUtils.getCurrentUsernameOrSystem();
-        ensureOnlinePaymentReceived(order, "complete");
+        if (order.getPaymentStatus() != PaymentStatus.PARTIALLY_REFUNDED || order.getPaidAt() == null) {
+            ensureOnlinePaymentReceived(order, "complete");
+        }
         orderHoldService.requireFulfillmentHold(order);
 
         OrderStatus target = OrderStatus.COMPLETED;
@@ -607,6 +622,7 @@ public class OrderServiceImpl implements OrderService {
         order = orderRepository.save(order);
 
         inventoryService.completeOrder("ORDER", order.getOrderCode());
+        membership.awardIfEligible(order);
 
         log.info("Order completed: code={} by={}", order.getOrderCode(), actor);
         auditLogService.log(AuditAction.ORDER_COMPLETED, "ORDER", order.getOrderCode());
@@ -627,6 +643,7 @@ public class OrderServiceImpl implements OrderService {
     @Transactional
     public OrderResponse processOrder(UUID orderId) {
         Order order = findForUpdateOrThrow(orderId);
+        requireNoBlockingCancellation(order);
         String actor = SecurityUtils.getCurrentUsernameOrSystem();
         ensureOnlinePaymentReceived(order, "process");
         orderHoldService.requireFulfillmentHold(order);
@@ -642,6 +659,7 @@ public class OrderServiceImpl implements OrderService {
     @Transactional
     public OrderResponse deliverOrder(UUID orderId) {
         Order order = findForUpdateOrThrow(orderId);
+        requireNoBlockingCancellation(order);
         String actor = SecurityUtils.getCurrentUsernameOrSystem();
         ensureOnlinePaymentReceived(order, "deliver");
         orderHoldService.requireFulfillmentHold(order);
@@ -671,6 +689,12 @@ public class OrderServiceImpl implements OrderService {
     private Order findForUpdateOrThrow(UUID id) {
         return orderRepository.findByIdWithLock(id)
                 .orElseThrow(() -> new AppException(ErrorCode.ORDER_NOT_FOUND));
+    }
+
+    private void requireNoBlockingCancellation(Order order) {
+        if (cancellationState.blocksFulfillment(order.getId())) {
+            throw new AppException(ErrorCode.ORDER_STATUS_INVALID, "Cancellation prevents order progression");
+        }
     }
 
     private void ensureOnlinePaymentReceived(Order order, String action) {
@@ -729,6 +753,8 @@ public class OrderServiceImpl implements OrderService {
         order.setShippingStreet(address.getStreetAddress());
         order.setShippingWard(address.getWard());
         order.setShippingDistrict(address.getDistrict());
+        order.setShippingProvinceCode(address.getProvinceCode());
+        order.setShippingWardCode(address.getWardCode());
         order.setShippingCity(address.getCity());
         order.setShippingPostalCode(address.getPostalCode());
 
@@ -943,6 +969,8 @@ public class OrderServiceImpl implements OrderService {
                 .shippingStreet(order.getShippingStreet())
                 .shippingWard(order.getShippingWard())
                 .shippingDistrict(order.getShippingDistrict())
+                .shippingProvinceCode(order.getShippingProvinceCode())
+                .shippingWardCode(order.getShippingWardCode())
                 .shippingCity(order.getShippingCity())
                 .shippingPostalCode(order.getShippingPostalCode())
                 .carrierId(order.getCarrierId())
@@ -970,7 +998,11 @@ public class OrderServiceImpl implements OrderService {
     private OrderResponse buildAdminOrderResponse(Order order) {
         var customer = order.getCustomer();
         var user = customer == null ? null : customer.getUser();
+        List<UUID> ids = List.of(order.getId());
+        ShipmentListSummary shipment = shipmentService.getListSummaries(ids).stream().findFirst().orElse(null);
+        var fulfillment = summarizeFulfillment(order, shipment, cancellationState.statuses(ids).get(order.getId()));
         return buildOrderResponse(order).toBuilder()
+                .adminFulfillment(fulfillment)
                 .currentCustomerName(user == null ? null : joinName(user.getFirstName(), user.getLastName()))
                 .currentCustomerEmail(user == null ? null : user.getEmail())
                 .currentCustomerProfileAvailable(user != null)
@@ -993,7 +1025,9 @@ public class OrderServiceImpl implements OrderService {
     }
 
     private AdminOrderListItemResponse buildAdminListItemResponse(Order order, int totalItems,
-                                                                   ShipmentListSummary shipment) {
+                                                                   ShipmentListSummary shipment,
+                                                                   CancellationOperationStatus cancellation) {
+        var fulfillment = summarizeFulfillment(order, shipment, cancellation);
         var profileAvailable = order.getCustomer() != null && order.getCustomer().getUser() != null;
         var user = profileAvailable ? order.getCustomer().getUser() : null;
         return AdminOrderListItemResponse.builder()
@@ -1010,17 +1044,32 @@ public class OrderServiceImpl implements OrderService {
                 .paymentMethod(order.getPaymentMethod())
                 .paymentStatus(order.getPaymentStatus())
                 .totalItems(totalItems)
-                .shipmentStatus(shipment == null ? null : shipment.status())
+                .shipmentStatus(fulfillment.shipmentStatus())
+                .shipmentCreationEligible(fulfillment.shipmentCreationEligible())
                 .carrier(shipment == null ? null : shipment.carrier())
                 .trackingNumber(shipment == null ? null : shipment.trackingNumber())
-                .attention(resolveOrderAttention(order, shipment))
-                .attentionReason(resolveOrderAttentionReason(order, shipment))
+                .attention(fulfillment.attention())
+                .attentionReason(fulfillment.attentionReason())
                 .totalAmount(order.getTotalAmount())
                 .createdAt(order.getCreatedAt())
                 .build();
     }
 
-    private String resolveOrderAttention(Order order, ShipmentListSummary shipment) {
+    private OrderResponse.AdminFulfillment summarizeFulfillment(Order order, ShipmentListSummary shipment,
+                                                                CancellationOperationStatus cancellation) {
+        boolean eligible = shipment == null && order.getStatus() == OrderStatus.PROCESSING
+                && (order.getPaymentMethod() != PaymentMethod.ONLINE || order.getPaymentStatus() == PaymentStatus.PAID)
+                && (cancellation == null || cancellation == CancellationOperationStatus.REJECTED);
+        String attention = resolveOrderAttention(order, shipment, cancellation, eligible);
+        return new OrderResponse.AdminFulfillment(shipment == null ? null : shipment.status(),
+                cancellation, eligible, attention,
+                resolveOrderAttentionReason(attention));
+    }
+
+    private String resolveOrderAttention(Order order, ShipmentListSummary shipment,
+                                         CancellationOperationStatus cancellation, boolean eligible) {
+        if (CancellationOperationStatus.awaitingVerification(cancellation))
+            return "CANCELLATION_REQUIRES_VERIFICATION";
         if (order.getStatus() == OrderStatus.CANCELLED
                 && (order.getPaymentStatus() == PaymentStatus.PAID
                 || order.getPaymentStatus() == PaymentStatus.PARTIALLY_REFUNDED))
@@ -1030,14 +1079,13 @@ public class OrderServiceImpl implements OrderService {
                 && shipment.status() == ShipmentStatus.FAILED) return "DELIVERY_FAILED";
         if (shipment != null && shipment.status() == ShipmentStatus.RETURNED) return "RETURNED_HANDLING";
         if (order.getStatus() == OrderStatus.DELIVERED) return "DELIVERED_AWAITING_COMPLETION";
-        if ((order.getStatus() == OrderStatus.CONFIRMED || order.getStatus() == OrderStatus.PROCESSING)
-                && shipment == null) return "READY_TO_SHIP";
+        if (eligible) return "READY_TO_SHIP";
         return null;
     }
 
-    private String resolveOrderAttentionReason(Order order, ShipmentListSummary shipment) {
-        String attention = resolveOrderAttention(order, shipment);
+    private String resolveOrderAttentionReason(String attention) {
         return switch (attention == null ? "" : attention) {
+            case "CANCELLATION_REQUIRES_VERIFICATION" -> "Verify the cancellation outcome before fulfillment";
             case "REFUND_REQUIRED" -> "Payment received after cancellation; reconcile and refund";
             case "PAYMENT_FAILED" -> "Payment failed";
             case "DELIVERY_FAILED" -> "Carrier delivery attempt failed";

@@ -20,7 +20,7 @@ import java.util.Map;
 @RequiredArgsConstructor
 @RequestMapping(AppConstants.API_V1 + "/admin/notifications")
 @SecurityRequirement(name = "bearerAuth")
-@PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN')")
+@PreAuthorize("denyAll()")
 public class AdminNotificationController {
 
     private final NotificationService notificationService;
@@ -31,6 +31,7 @@ public class AdminNotificationController {
     )
     @ResponseStatus(HttpStatus.CREATED)
     @PostMapping("/broadcast")
+    @PreAuthorize("hasAuthority('permission:notification.write')")
     public ApiResponse<Map<String, Integer>> broadcast(
             @Valid @RequestBody BroadcastNotificationRequest request) {
         int sent = notificationService.broadcast(request);

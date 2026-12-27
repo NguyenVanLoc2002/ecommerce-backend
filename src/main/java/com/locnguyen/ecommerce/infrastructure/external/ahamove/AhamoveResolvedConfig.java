@@ -18,4 +18,9 @@ public record AhamoveResolvedConfig(
         String groupServiceId,
         String paymentMethod,
         List<AhamoveConfigData.RequestOption> groupRequests
-) {}
+) {
+    @Override
+    public String toString() {
+        return "AhamoveResolvedConfig";
+    }
+}

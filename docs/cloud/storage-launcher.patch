@@ -1,0 +1,12 @@
+--- a/start
++++ b/start
+@@ -67,3 +67,3 @@
+ export SPRING_JPA_HIBERNATE_DDL_AUTO="$ddl_mode"
+-export APP_STORAGE_R2_ENABLED=false APP_EMAIL_SMTP_ENABLED=false
++export APP_EMAIL_SMTP_ENABLED=false
+ export APP_CARRIER_AHAMOVE_ENABLED=false APP_PAYMENT_MOMO_ENABLED=false APP_PAYMENT_PAYPAL_ENABLED=false
+@@ -115,2 +115,4 @@
+ unset APP_JWT_SECRET SPRING_DATASOURCE_PASSWORD
++# Storage variables belong to the backend process only.
++for variable in ${!APP_STORAGE_@}; do unset "$variable"; done
+ export VITE_API_BASE_URL=http://localhost:8080/api/v1 VITE_SITE_URL=http://localhost:5174

@@ -14,6 +14,8 @@ public interface NotificationService {
 
     void recordReturnUpdate(UUID customerId, UUID returnId, String message);
 
+    void recordReviewModeration(Customer customer, NotificationType type, String title, String body, UUID reviewId);
+
     void send(Customer customer, NotificationType type, String title, String body);
 
     void send(Customer customer, NotificationType type, String title, String body,

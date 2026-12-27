@@ -217,7 +217,7 @@ class VatConfigurationIntegrationTest {
         when(user.getRoles()).thenReturn(Set.of(role));
         when(users.findByEmailAndDeletedFalse("vat@example.test")).thenReturn(Optional.of(user));
         SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(
-                "vat@example.test", null, List.of(new SimpleGrantedAuthority("ROLE_ADMIN"))));
+                "vat@example.test", null, List.of(new SimpleGrantedAuthority("staff-session"))));
         return users;
     }
 

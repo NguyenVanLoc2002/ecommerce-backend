@@ -45,8 +45,8 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
  *   Public (no token)            → /api/v1/auth/**, GET /api/v1/products/**, swagger, health
  *                                   POST /api/v1/webhooks/payment/** (gateway webhooks; signature verified)
  *   Authenticated (any role)     → /api/v1/cart/**, /api/v1/orders/**, /api/v1/profile/**
- *   ADMIN / SUPER_ADMIN only     → /api/v1/admin/**
- *   STAFF / ADMIN / SUPER_ADMIN  → [handled via @PreAuthorize on individual endpoints]
+ *   Active staff session         → /api/v1/admin/**
+ *   Operation permission         → @PreAuthorize on administrative handlers
  * </pre>
  *
  * <h2>Exception handling layers</h2>
@@ -141,12 +141,10 @@ public class SecurityConfig {
                         // Sensitive actuator endpoints — admin only
                         .requestMatchers(ACTUATOR_SENSITIVE).hasAnyRole("ADMIN", "SUPER_ADMIN")
 
-                        // Admin management API — STAFF and above
-                        // Role hierarchy: SUPER_ADMIN > ADMIN > STAFF
-                        // Fine-grained restrictions (e.g. ADMIN-only destructive ops)
-                        // are enforced via @PreAuthorize on individual endpoints.
+                        // Active staff session. Method authorization checks the effective operation permission.
+                        // Role delegation uses explicit roles and its own service policy.
                         .requestMatchers("/api/v1/admin/**")
-                        .hasAnyRole("STAFF", "ADMIN", "SUPER_ADMIN")
+                        .hasAuthority("staff-session")
 
                         // All other endpoints require a valid token (any role)
                         .anyRequest().authenticated()

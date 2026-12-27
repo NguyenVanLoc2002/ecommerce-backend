@@ -58,8 +58,14 @@ public class Invoice extends BaseEntity {
     @Column(name = "billing_ward", length = 100, nullable = false)
     private String billingWard;
 
-    @Column(name = "billing_district", length = 100, nullable = false)
+    @Column(name = "billing_district", length = 100)
     private String billingDistrict;
+
+    @Column(name = "billing_province_code", length = 2)
+    private String billingProvinceCode;
+
+    @Column(name = "billing_ward_code", length = 5)
+    private String billingWardCode;
 
     @Column(name = "billing_city", length = 100, nullable = false)
     private String billingCity;

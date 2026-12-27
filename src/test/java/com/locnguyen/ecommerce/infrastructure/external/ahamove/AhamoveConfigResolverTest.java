@@ -1,5 +1,10 @@
 package com.locnguyen.ecommerce.infrastructure.external.ahamove;
 
+import com.locnguyen.ecommerce.common.config.CarrierProperties;
+import com.locnguyen.ecommerce.common.config.ProviderEnvironment;
+import com.locnguyen.ecommerce.common.config.ProviderIsolationProperties;
+import org.springframework.mock.env.MockEnvironment;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.locnguyen.ecommerce.common.exception.AppException;
 import com.locnguyen.ecommerce.common.exception.ErrorCode;
@@ -15,6 +20,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.math.BigDecimal;
@@ -42,7 +48,8 @@ class AhamoveConfigResolverTest {
         properties.setWebhookToken("env-webhook");
         properties.setGroupServiceId("TRUCK");
         properties.setPaymentMethod("CASH");
-        resolver = new AhamoveConfigResolver(textCipher, properties, new ObjectMapper(), warehouseService);
+        resolver = new AhamoveConfigResolver(textCipher, properties, new ObjectMapper(), warehouseService,
+                new CarrierProperties(), new ProviderEnvironment(new MockEnvironment(), new ProviderIsolationProperties()));
     }
 
     @Test
@@ -94,6 +101,19 @@ class AhamoveConfigResolverTest {
         assertThat(resolved.apiKey()).isEqualTo("db-api-key");
         assertThat(resolved.phone()).isEqualTo("84338710667");
         assertThat(resolved.groupServiceId()).isEqualTo("BIKE");
+    }
+
+    @Test
+    void resolveForExistingShipmentAuthenticatesWithoutLoadingCurrentPickup() {
+        CarrierConfig config = new CarrierConfig();
+        config.setDefaultPickupWarehouseId(UUID.randomUUID());
+
+        AhamoveResolvedConfig resolved = resolver.resolveForExistingShipment(config);
+
+        assertThat(resolved.apiKey()).isEqualTo("env-api-key");
+        assertThat(resolved.webhookToken()).isEqualTo("env-webhook");
+        assertThat(resolved.pickupAddress()).isNull();
+        verifyNoInteractions(warehouseService);
     }
 
     @Test

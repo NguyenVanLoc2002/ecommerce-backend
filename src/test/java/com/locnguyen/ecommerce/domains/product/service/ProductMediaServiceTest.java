@@ -4,7 +4,7 @@ import com.locnguyen.ecommerce.common.exception.AppException;
 import com.locnguyen.ecommerce.common.exception.ErrorCode;
 import com.locnguyen.ecommerce.domains.auditlog.service.AuditLogService;
 import com.locnguyen.ecommerce.domains.catalogasset.service.CatalogAssetService;
-import com.locnguyen.ecommerce.infrastructure.storage.R2StorageProperties;
+import com.locnguyen.ecommerce.domains.catalogasset.service.CatalogAssetPolicy;
 import com.locnguyen.ecommerce.domains.product.dto.CreateProductMediaRequest;
 import com.locnguyen.ecommerce.domains.product.dto.MediaResponse;
 import com.locnguyen.ecommerce.domains.product.dto.UpdateProductMediaRequest;
@@ -45,7 +45,7 @@ class ProductMediaServiceTest {
     @Mock ProductMediaRepository mediaRepository;
     @Mock AuditLogService auditLogService;
     @Mock CatalogAssetService catalogAssetService;
-    @Mock R2StorageProperties r2StorageProperties;
+    @Mock CatalogAssetPolicy catalogAssetPolicy;
 
     @InjectMocks ProductMediaServiceImpl service;
 

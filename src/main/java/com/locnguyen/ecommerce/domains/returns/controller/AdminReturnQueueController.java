@@ -21,17 +21,19 @@ import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 @RequiredArgsConstructor
-@PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN')")
 @RequestMapping(AppConstants.API_V1 + "/admin/returns")
+@PreAuthorize("denyAll()")
 public class AdminReturnQueueController {
     private final OrderReturnService returnService;
 
     @GetMapping("/{orderId}/{returnId}")
+    @PreAuthorize("hasAuthority('permission:return.read')")
     public ApiResponse<AdminReturnDetail> detail(@PathVariable UUID orderId, @PathVariable UUID returnId) {
         return ApiResponse.success(returnService.getForAdmin(orderId, returnId));
     }
 
     @GetMapping
+    @PreAuthorize("hasAuthority('permission:return.read')")
     public ApiResponse<PagedResponse<ReturnResponse>> list(
             @RequestParam(required = false) ReturnStatus status,
             @RequestParam(required = false) UUID orderId,

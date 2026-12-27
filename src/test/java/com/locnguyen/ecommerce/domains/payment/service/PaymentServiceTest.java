@@ -1,5 +1,7 @@
 package com.locnguyen.ecommerce.domains.payment.service;
 
+import com.locnguyen.ecommerce.common.time.RecordedEventClock;
+import org.mockito.Spy;
 import com.locnguyen.ecommerce.common.config.payment.PaymentProperties;
 import com.locnguyen.ecommerce.common.exception.AppException;
 import com.locnguyen.ecommerce.common.exception.ErrorCode;
@@ -8,6 +10,7 @@ import com.locnguyen.ecommerce.domains.order.entity.Order;
 import com.locnguyen.ecommerce.domains.order.enums.PaymentMethod;
 import com.locnguyen.ecommerce.domains.order.enums.PaymentStatus;
 import com.locnguyen.ecommerce.domains.order.repository.OrderRepository;
+import com.locnguyen.ecommerce.domains.order.service.OrderMembership;
 import com.locnguyen.ecommerce.domains.order.service.OrderHoldService;
 import com.locnguyen.ecommerce.domains.order.enums.OrderStatus;
 import com.locnguyen.ecommerce.domains.payment.dto.InitPaymentRequest;
@@ -74,6 +77,9 @@ class PaymentServiceTest {
     @Mock PaymentProperties paymentProperties;
     @Mock InvoiceService invoiceService;
 
+    @Mock OrderMembership membership;
+
+    @Spy RecordedEventClock recordedEventClock = new RecordedEventClock();
     @InjectMocks PaymentServiceImpl paymentService;
 
     @BeforeEach

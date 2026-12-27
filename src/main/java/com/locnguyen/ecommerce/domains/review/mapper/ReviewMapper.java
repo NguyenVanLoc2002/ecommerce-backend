@@ -20,5 +20,8 @@ public interface ReviewMapper {
     @Mapping(target = "sku",          source = "variant.sku")
     @Mapping(target = "orderItemId",  source = "orderItem.id")
     @Mapping(target = "orderId",      source = "orderItem.order.id")
+    @Mapping(target = "mediaCount", ignore = true)
+    @Mapping(target = "mediaPreview", ignore = true)
+    @Mapping(target = "media", ignore = true)
     ReviewResponse toResponse(Review review);
 }

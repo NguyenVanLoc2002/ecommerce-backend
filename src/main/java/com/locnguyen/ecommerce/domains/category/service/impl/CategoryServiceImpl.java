@@ -43,13 +43,14 @@ public class CategoryServiceImpl implements CategoryService {
     private final CategoryMapper categoryMapper;
     private final AuditLogService auditLogService;
     private final CatalogAssetService catalogAssetService;
+    private final CategoryHierarchy categoryHierarchy;
 
     @Override
     public PagedResponse<CategoryResponse> getAllCategories(CategoryFilter filter, Pageable pageable) {
         Page<Category> pageCategories = categoryRepository.findAll(
                 CategorySpecification.withFilter(filter), pageable
         );
-        return PagedResponse.of(pageCategories.map(categoryMapper::toResponse));
+        return PagedResponse.of(pageCategories.map(categoryMapper::toAdminResponse));
     }
 
     @Override
@@ -70,9 +71,17 @@ public class CategoryServiceImpl implements CategoryService {
     }
 
     @Override
+    @Transactional(readOnly = true)
+    public CategoryResponse getAdminCategoryById(UUID id) {
+        return categoryMapper.toAdminResponse(findOrThrow(id));
+    }
+
+    @Override
     @CacheEvict(value = AppConstants.CACHE_CATEGORIES, allEntries = true)
     @Transactional
     public CategoryResponse createCategory(CreateCategoryRequest request) {
+        Category parent = request.getParentId() == null
+                ? null : categoryHierarchy.validateParent(null, request.getParentId());
         if (categoryRepository.existsBySlug(request.getSlug())) {
             throw new AppException(ErrorCode.SLUG_ALREADY_EXISTS);
         }
@@ -95,18 +104,14 @@ public class CategoryServiceImpl implements CategoryService {
         category.setStatus(CategoryStatus.ACTIVE);
         category.setSortOrder(request.getSortOrder() != null ? request.getSortOrder() : 0);
 
-        if (request.getParentId() != null) {
-            Category parent = categoryRepository.findByIdAndDeletedFalse(request.getParentId())
-                    .orElseThrow(() -> new AppException(ErrorCode.CATEGORY_NOT_FOUND));
-            category.setParent(parent);
-        }
+        category.setParent(parent);
 
         category = categoryRepository.save(category);
         if (category.getAssetStorageKey() != null) catalogAssetService.associateAsset(category.getAssetStorageKey(), CatalogUploadPurpose.CATEGORY_IMAGE, "CATEGORY", category.getId());
         log.info("Category created: id={} name={}", category.getId(), category.getName());
         auditLogService.log(AuditAction.CATEGORY_CREATED, "CATEGORY",
                 String.valueOf(category.getId()), "name=" + category.getName());
-        return categoryMapper.toResponse(category);
+        return categoryMapper.toAdminResponse(category);
     }
 
     @Override
@@ -117,7 +122,13 @@ public class CategoryServiceImpl implements CategoryService {
     })
     @Transactional
     public CategoryResponse updateCategory(UUID id, UpdateCategoryRequest request) {
+        Category parent = request.getParentId() == null
+                ? null : categoryHierarchy.validateParent(id, request.getParentId());
         Category category = findOrThrow(id);
+        String expectedVersion = request.getWriteVersion();
+        if (expectedVersion != null && !expectedVersion.equals(String.valueOf(category.getVersion()))) {
+            throw new AppException(ErrorCode.CONCURRENT_MODIFICATION);
+        }
 
         if (request.getReturnPolicy() != null) {
             category.setReturnPolicy(request.getReturnPolicy());
@@ -153,21 +164,23 @@ public class CategoryServiceImpl implements CategoryService {
         if (request.getSortOrder() != null) {
             category.setSortOrder(request.getSortOrder());
         }
-        if (request.getParentId() != null) {
-            if (request.getParentId().equals(id)) {
-                throw new AppException(ErrorCode.BAD_REQUEST, "Category cannot be its own parent");
-            }
-            Category parent = categoryRepository.findByIdAndDeletedFalse(request.getParentId())
-                    .orElseThrow(() -> new AppException(ErrorCode.CATEGORY_NOT_FOUND));
+        if (parent != null) {
             category.setParent(parent);
         }
 
-        category = categoryRepository.save(category);
+        category = categoryRepository.saveAndFlush(category);
+        if (expectedVersion != null && expectedVersion.equals(String.valueOf(category.getVersion()))) {
+            return categoryMapper.toAdminResponse(category);
+        }
         if (previousAsset != null && !previousAsset.equals(category.getAssetStorageKey())) catalogAssetService.detachAsset(previousAsset, "CATEGORY", category.getId());
         if (category.getAssetStorageKey() != null && !category.getAssetStorageKey().equals(previousAsset)) catalogAssetService.associateAsset(category.getAssetStorageKey(), CatalogUploadPurpose.CATEGORY_IMAGE, "CATEGORY", category.getId());
         log.info("Category updated: id={}", id);
-        auditLogService.log(AuditAction.CATEGORY_UPDATED, "CATEGORY", String.valueOf(id));
-        return categoryMapper.toResponse(category);
+        if (expectedVersion != null) {
+            auditLogService.logInTransaction(AuditAction.CATEGORY_UPDATED, "CATEGORY", String.valueOf(id), null);
+        } else {
+            auditLogService.log(AuditAction.CATEGORY_UPDATED, "CATEGORY", String.valueOf(id));
+        }
+        return categoryMapper.toAdminResponse(category);
     }
 
     @Override

@@ -29,26 +29,28 @@ import java.util.UUID;
 @RequestMapping(AppConstants.API_V1 + "/admin/warehouses")
 @RequiredArgsConstructor
 @SecurityRequirement(name = "bearerAuth")
-@PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN', 'STAFF')")
+@PreAuthorize("denyAll()")
 public class AdminWarehouseController {
 
     private final WarehouseService warehouseService;
 
     @Operation(summary = "List warehouses")
     @GetMapping
+    @PreAuthorize("hasAuthority('permission:warehouse.read')")
     public ApiResponse<List<WarehouseResponse>> listWarehouses(WarehouseFilter filter) {
         return ApiResponse.success(warehouseService.getWarehouses(filter));
     }
 
     @Operation(summary = "Get warehouse by ID")
     @GetMapping("/{id}")
+    @PreAuthorize("hasAuthority('permission:warehouse.read')")
     public ApiResponse<WarehouseResponse> getWarehouse(@PathVariable UUID id) {
         return ApiResponse.success(warehouseService.getWarehouseById(id));
     }
 
     @Operation(summary = "Create warehouse")
     @PostMapping
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN')")
+    @PreAuthorize("hasAuthority('permission:warehouse.write')")
     public ApiResponse<WarehouseResponse> createWarehouse(
             @Valid @RequestBody CreateWarehouseRequest request) {
         return ApiResponse.created(warehouseService.createWarehouse(request));
@@ -56,7 +58,7 @@ public class AdminWarehouseController {
 
     @Operation(summary = "Update warehouse")
     @PatchMapping("/{id}")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN')")
+    @PreAuthorize("hasAuthority('permission:warehouse.write')")
     public ApiResponse<WarehouseResponse> updateWarehouse(
             @PathVariable UUID id,
             @Valid @RequestBody UpdateWarehouseRequest request) {
@@ -65,7 +67,7 @@ public class AdminWarehouseController {
 
     @Operation(summary = "Soft-delete warehouse")
     @DeleteMapping("/{id}")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN')")
+    @PreAuthorize("hasAuthority('permission:warehouse.write')")
     public ApiResponse<Void> deleteWarehouse(@PathVariable UUID id) {
         warehouseService.deleteWarehouse(id);
         return ApiResponse.noContent();

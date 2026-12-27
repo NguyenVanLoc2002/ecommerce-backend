@@ -28,6 +28,14 @@ import java.util.UUID;
 public class ProductDetailResponse implements Serializable {
     private static final long serialVersionUID = 1L;
 
+    // Admin-only additive fields. Public mappings deliberately leave them null.
+    private final String writeVersion;
+    private final String dependencyRevision;
+    private final ReturnPolicy rawReturnPolicy;
+    private final ReturnPolicy effectiveReturnPolicy;
+    private final String returnPolicySource;
+    private final List<UUID> returnPolicyCategoryIds;
+
     private final UUID id;
     private final String name;
     private final ReturnPolicy returnPolicy;

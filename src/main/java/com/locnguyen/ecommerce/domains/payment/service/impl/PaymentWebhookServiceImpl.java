@@ -1,5 +1,7 @@
 package com.locnguyen.ecommerce.domains.payment.service.impl;
 
+import com.locnguyen.ecommerce.common.time.RecordedEventClock;
+import com.locnguyen.ecommerce.common.time.RecordedEventSource;
 import com.locnguyen.ecommerce.common.exception.AppException;
 import com.locnguyen.ecommerce.common.exception.ErrorCode;
 import com.locnguyen.ecommerce.common.utils.CodeGenerator;
@@ -29,7 +31,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
@@ -40,6 +41,7 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class PaymentWebhookServiceImpl implements PaymentWebhookService {
 
+    private final RecordedEventClock recordedEventClock;
     private final PaymentWebhookLogRepository webhookLogRepository;
     private final PaymentWebhookLogMapper webhookLogMapper;
     private final PaymentWebhookLogPersister webhookLogPersister;
@@ -151,14 +153,12 @@ public class PaymentWebhookServiceImpl implements PaymentWebhookService {
         Payment payment = paymentRepository.findByOrderIdWithLock(order.getId())
                 .orElseThrow(() -> new AppException(ErrorCode.PAYMENT_NOT_FOUND));
 
-        // Amount guard: reject IPN whose amount differs from the stored payment amount
-        BigDecimal ipnAmount = paymentProvider.extractAmount(rawBody);
-        if (ipnAmount != null && payment.getAmount().compareTo(ipnAmount) != 0) {
-            log.warn("Webhook amount mismatch: provider={} paymentCode={} expected={} received={}",
-                    provider, payment.getPaymentCode(), payment.getAmount(), ipnAmount);
-            updateLog(webhookLog, WebhookLogStatus.FAILED, "Amount mismatch in IPN");
+        boolean success = paymentProvider.isSuccess(rawBody);
+        if (!paymentProvider.matchesWebhookAmount(payment, rawBody, success)) {
+            log.warn("Webhook amount could not be verified: provider={} paymentCode={}", provider, payment.getPaymentCode());
+            updateLog(webhookLog, WebhookLogStatus.FAILED, "Payment amount could not be verified");
             throw new AppException(ErrorCode.PAYMENT_CALLBACK_INVALID,
-                    "IPN amount does not match stored payment amount");
+                    "IPN amount or currency could not be verified");
         }
 
         // Guard: already PAID → idempotent return
@@ -178,11 +178,11 @@ public class PaymentWebhookServiceImpl implements PaymentWebhookService {
         }
 
         // Determine outcome and mutate payment + order status
-        boolean success = paymentProvider.isSuccess(rawBody);
         boolean lateSuccessAfterCancellation = success
                 && !orderHoldService.acceptOnlineSuccess(order);
 
         if (success) {
+            payment.recordCollection(recordedEventClock.now(), RecordedEventSource.PAYMENT_WEBHOOK_V1);
             payment.setStatus(PaymentRecordStatus.PAID);
             payment.setPaidAt(LocalDateTime.now());
             order.setPaymentStatus(PaymentStatus.PAID);

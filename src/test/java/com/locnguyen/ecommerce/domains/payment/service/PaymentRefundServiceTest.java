@@ -1,5 +1,7 @@
 package com.locnguyen.ecommerce.domains.payment.service;
 
+import com.locnguyen.ecommerce.common.time.RecordedEventClock;
+import org.mockito.Spy;
 import com.locnguyen.ecommerce.common.exception.AppException;
 import com.locnguyen.ecommerce.common.exception.ErrorCode;
 import com.locnguyen.ecommerce.domains.payment.dto.RefundResponse;
@@ -16,10 +18,13 @@ import com.locnguyen.ecommerce.domains.payment.repository.PaymentRefundRepositor
 import com.locnguyen.ecommerce.domains.payment.repository.PaymentRepository;
 import com.locnguyen.ecommerce.domains.payment.repository.PaymentTransactionRepository;
 import com.locnguyen.ecommerce.domains.order.repository.OrderRepository;
+import com.locnguyen.ecommerce.domains.order.service.OrderMembership;
 import com.locnguyen.ecommerce.domains.payment.service.impl.PaymentRefundServiceImpl;
 import com.locnguyen.ecommerce.domains.invoice.service.InvoiceService;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
@@ -56,6 +61,9 @@ class PaymentRefundServiceTest {
 
     @Mock com.locnguyen.ecommerce.infrastructure.payment.paypal.PaypalClient paypalClient;
 
+    @Mock OrderMembership membership;
+
+    @Spy RecordedEventClock recordedEventClock = new RecordedEventClock();
     @InjectMocks PaymentRefundServiceImpl refundService;
 
     // ─── factories ─────────────────────────────────────────────────────────────
@@ -66,6 +74,7 @@ class PaymentRefundServiceTest {
         Order order = new Order();
         ReflectionTestUtils.setField(order, "id", uuid(20));
         order.setPaymentStatus(com.locnguyen.ecommerce.domains.order.enums.PaymentStatus.PAID);
+        order.setTotalAmount(BigDecimal.valueOf(200_000));
         Payment payment = new Payment();
         ReflectionTestUtils.setField(payment, "id", uuid(10));
         payment.setOrder(order);
@@ -97,8 +106,6 @@ class PaymentRefundServiceTest {
         stubReturnLocks(refund);
         when(refundRepository.saveAndFlush(refund)).thenReturn(refund);
         when(refundRepository.save(refund)).thenReturn(refund);
-        when(refundRepository.findByPaymentIdAndStatusIn(eq(payment.getId()), anyList()))
-                .thenReturn(java.util.List.of(refund));
 
         refundService.submitCodReturnRefundEvidence(uuid(20), uuid(2), "TRANSFER01", "maker");
         assertThat(refund.getStatus()).isEqualTo(RefundStatus.PROCESSING);
@@ -131,8 +138,6 @@ class PaymentRefundServiceTest {
         when(paypalClient.getRefund("PS-1")).thenReturn(paypalDetails("PENDING", 4, link),
                 paypalDetails("COMPLETED", 3, link), paypalDetails("COMPLETED", 4, link));
         when(refundRepository.save(refund)).thenReturn(refund);
-        when(refundRepository.findByPaymentIdAndStatusIn(eq(payment.getId()), anyList()))
-                .thenReturn(java.util.List.of(refund));
         refundService.verifyPaypalReturnRefund(uuid(20), uuid(2), "PS-1");
         assertThat(refund.getStatus()).isEqualTo(RefundStatus.PENDING);
         assertThatThrownBy(() -> refundService.verifyPaypalReturnRefund(uuid(20), uuid(2), "PS-1"))
@@ -182,8 +187,6 @@ class PaymentRefundServiceTest {
             PaymentRefund refund = refund("REF-001", RefundStatus.PENDING);
             stubLocks(refund.getPayment());
             when(refundRepository.findByRefundCode("REF-001")).thenReturn(Optional.of(refund));
-            when(refundRepository.findByPaymentIdAndStatusIn(eq(uuid(10)), anyList()))
-                    .thenAnswer(inv -> refund.getStatus() == RefundStatus.COMPLETED ? java.util.List.of(refund) : java.util.List.of());
             when(refundRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
             stubMapper(refund);
 
@@ -201,22 +204,25 @@ class PaymentRefundServiceTest {
             verify(transactionRepository).save(argThat(txn -> txn.getStatus() == TransactionStatus.REFUNDED));
         }
 
-        @Test
-        void completeRefund_pendingRefund_withNullProviderRefundId_succeeds() {
+        @ParameterizedTest
+        @NullAndEmptySource
+        void completeRefund_withoutAnOptionalReference_doesNotConflictWithAPreviousRefund(String providerRefundId) {
             PaymentRefund refund = refund("REF-002", RefundStatus.PENDING);
+            PaymentRefund previous = refund("REF-OLD", RefundStatus.COMPLETED);
+            previous.setProviderRefundId(providerRefundId);
             stubLocks(refund.getPayment());
             when(refundRepository.findByRefundCode("REF-002")).thenReturn(Optional.of(refund));
-            when(refundRepository.findByPaymentIdAndStatusIn(eq(uuid(10)), anyList()))
-                    .thenAnswer(inv -> java.util.List.of(refund));
+            when(refundRepository.findByPaymentIdAndStatusIn(uuid(10), java.util.List.of(RefundStatus.COMPLETED)))
+                    .thenReturn(java.util.List.of(previous));
             when(refundRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
             stubMapper(refund);
 
-            refundService.completeRefund("REF-002", null);
+            refundService.completeRefund("REF-002", providerRefundId);
 
             ArgumentCaptor<PaymentRefund> captor = ArgumentCaptor.forClass(PaymentRefund.class);
             verify(refundRepository).save(captor.capture());
             assertThat(captor.getValue().getStatus()).isEqualTo(RefundStatus.COMPLETED);
-            assertThat(captor.getValue().getProviderRefundId()).isNull();
+            assertThat(captor.getValue().getProviderRefundId()).isEqualTo(providerRefundId);
         }
 
         @Test
@@ -284,8 +290,6 @@ class PaymentRefundServiceTest {
             refund.setAmount(refund.getPayment().getAmount());
             stubLocks(refund.getPayment());
             when(refundRepository.findByRefundCode("REF-007")).thenReturn(Optional.of(refund));
-            when(refundRepository.findByPaymentIdAndStatusIn(eq(uuid(10)), anyList()))
-                    .thenAnswer(inv -> refund.getStatus() == RefundStatus.COMPLETED ? java.util.List.of(refund) : java.util.List.of());
             when(refundRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
             stubMapper(refund);
 

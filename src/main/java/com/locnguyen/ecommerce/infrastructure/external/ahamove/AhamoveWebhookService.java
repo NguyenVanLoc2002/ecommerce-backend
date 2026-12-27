@@ -53,7 +53,7 @@ public class AhamoveWebhookService {
         CarrierConfig carrierConfig = carrierConfigRepository.findByCarrierId(carrier.getId())
                 .orElseThrow(() -> new AppException(ErrorCode.CARRIER_CONFIG_MISSING,
                         "AhaMove carrier config is missing"));
-        AhamoveResolvedConfig resolvedConfig = configResolver.resolve(carrierConfig);
+        AhamoveResolvedConfig resolvedConfig = configResolver.resolveForExistingShipment(carrierConfig);
 
         Map<String, String> headers = normalizeHeaders(rawHeaders);
         if (!verifyToken(headers, resolvedConfig.webhookToken())) {

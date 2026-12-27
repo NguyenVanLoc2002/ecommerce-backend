@@ -85,6 +85,6 @@ public class OrderItem extends BaseEntity {
     private ReturnPolicy returnPolicySnapshot;
 
     @JdbcTypeCode(SqlTypes.JSON)
-    @Column(name = "exchange_base_prices", updatable = false)
+    @Column(name = "exchange_base_prices", updatable = false, columnDefinition = "LONGTEXT")
     private Map<UUID, BigDecimal> exchangeBasePrices;
 }

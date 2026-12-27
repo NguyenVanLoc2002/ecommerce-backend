@@ -51,15 +51,19 @@ public interface PaymentProvider {
     /**
      * Extract the payment amount from the callback payload for server-side amount validation.
      *
-     * <p>Providers that embed the amount in their IPN payload should override this method.
-     * The returned value is compared to the stored {@link Payment#getAmount()} before any
-     * mutation occurs — a mismatch causes the webhook to be rejected.
+     * <p>The default verification uses the VND order amount. Providers that settle
+     * in a different currency verify the recorded provider amount and currency.
      *
      * @param payload raw callback payload
      * @return payment amount as received from the gateway, or {@code null} if not available
      */
     default BigDecimal extractAmount(String payload) {
         return null;
+    }
+
+    default boolean matchesWebhookAmount(Payment payment, String payload, boolean successful) {
+        BigDecimal amount = extractAmount(payload);
+        return amount == null ? !successful : payment.getAmount().compareTo(amount) == 0;
     }
 
     /**

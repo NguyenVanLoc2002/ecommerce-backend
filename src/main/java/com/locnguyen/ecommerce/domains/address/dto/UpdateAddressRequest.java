@@ -3,6 +3,8 @@ package com.locnguyen.ecommerce.domains.address.dto;
 import com.locnguyen.ecommerce.common.validation.PhoneNumber;
 import com.locnguyen.ecommerce.domains.address.enums.AddressType;
 import io.swagger.v3.oas.annotations.media.Schema;
+import jakarta.validation.constraints.Null;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import lombok.Data;
 
@@ -26,17 +28,22 @@ public class UpdateAddressRequest {
     @Schema(example = "456 Le Loi, Ben Thanh")
     private String streetAddress;
 
-    @Size(max = 100, message = "Ward must not exceed 100 characters")
-    @Schema(example = "Phuong Ben Thanh")
-    private String ward;
+    @Pattern(regexp = "[0-9]{2}", message = "Province code must contain 2 digits")
+    @Schema(example = "01")
+    private String provinceCode;
 
-    @Size(max = 100, message = "District must not exceed 100 characters")
-    @Schema(example = "Quan 1")
+    @Pattern(regexp = "[0-9]{5}", message = "Ward code must contain 5 digits")
+    @Schema(example = "00004")
+    private String wardCode;
+
+    @Null(message = "Use provinceCode and wardCode to update location")
+    private String city;
+
+    @Null(message = "Use provinceCode and wardCode to update location")
     private String district;
 
-    @Size(max = 100, message = "City must not exceed 100 characters")
-    @Schema(example = "TP. Ho Chi Minh")
-    private String city;
+    @Null(message = "Use provinceCode and wardCode to update location")
+    private String ward;
 
     @Size(max = 20, message = "Postal code must not exceed 20 characters")
     @Schema(example = "700000")

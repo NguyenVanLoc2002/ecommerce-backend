@@ -32,6 +32,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -133,6 +134,94 @@ class CustomerAccountSecurityIntegrationTest {
                 .andExpect(jsonPath("$.data.emailVerified").value(true));
         assertThat(verificationTokenRepository
                 .findActiveByTargetAndPurpose(email, VerificationPurpose.VERIFY_EMAIL, LocalDateTime.now())).isEmpty();
+    }
+
+    @Test
+    void returnsThePersistedDefaultAddressAndKeepsItOnAnIdenticalPatch() throws Exception {
+        Session owner = register(randomEmail());
+        String firstId = createAddress(owner, "First address", true);
+        String secondId = createAddress(owner, "Second address", false);
+
+        mvc.perform(get("/api/v1/addresses").header("Authorization", owner.authorization()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].id").value(firstId))
+                .andExpect(jsonPath("$.data[0].isDefault").value(true))
+                .andExpect(jsonPath("$.data[0].default").value(true));
+
+        for (int attempt = 0; attempt < 2; attempt++) {
+            mvc.perform(patch("/api/v1/addresses/{id}", secondId)
+                            .header("Authorization", owner.authorization())
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"isDefault\":true}"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.isDefault").value(true))
+                    .andExpect(jsonPath("$.data.default").value(true));
+        }
+
+        mvc.perform(get("/api/v1/addresses/{id}", firstId).header("Authorization", owner.authorization()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.isDefault").value(false));
+        mvc.perform(get("/api/v1/addresses/{id}", secondId).header("Authorization", owner.authorization()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.isDefault").value(true));
+        Session otherCustomer = register(randomEmail());
+        mvc.perform(patch("/api/v1/addresses/{id}", secondId)
+                        .header("Authorization", otherCustomer.authorization())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"isDefault\":true}"))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void listsTheSeededCatalogAndRejectsPartialOrCrossProvinceLocationChanges() throws Exception {
+        mvc.perform(get("/api/v1/locations/provinces"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(34))
+                .andExpect(jsonPath("$.data[?(@.code == '22')].name").value("Thành phố Quảng Ninh"));
+        mvc.perform(get("/api/v1/locations/provinces/01/wards"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(126))
+                .andExpect(jsonPath("$.data[0].code").value("00004"));
+
+        Session customer = register(randomEmail());
+        String addressId = createAddress(customer, "Test address", false);
+        for (String invalid : new String[]{
+                "{\"provinceCode\":\"79\"}",
+                "{\"provinceCode\":\"79\",\"wardCode\":\"00004\"}",
+                "{\"district\":\"Quận 1\"}"
+        }) {
+            mvc.perform(patch("/api/v1/addresses/{id}", addressId)
+                            .header("Authorization", customer.authorization())
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(invalid))
+                    .andExpect(status().is4xxClientError())
+                    .andExpect(jsonPath("$.success").value(false));
+        }
+        mvc.perform(get("/api/v1/addresses/{id}", addressId).header("Authorization", customer.authorization()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.provinceCode").value("01"))
+                .andExpect(jsonPath("$.data.wardCode").value("00004"));
+    }
+
+    private String createAddress(Session owner, String label, boolean isDefault) throws Exception {
+        MvcResult result = mvc.perform(post("/api/v1/addresses")
+                        .header("Authorization", owner.authorization())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of(
+                                "receiverName", "Fixture Customer", "phoneNumber", "0912345678",
+                                "streetAddress", "25 Test Street", "provinceCode", "01", "wardCode", "00004",
+                                "addressType", "SHIPPING", "label", label,
+                                "isDefault", isDefault))))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.isDefault").value(isDefault))
+                .andExpect(jsonPath("$.data.default").value(isDefault))
+                .andExpect(jsonPath("$.data.provinceCode").value("01"))
+                .andExpect(jsonPath("$.data.wardCode").value("00004"))
+                .andExpect(jsonPath("$.data.city").value("Thành phố Hà Nội"))
+                .andExpect(jsonPath("$.data.ward").value("Phường Ba Đình"))
+                .andExpect(jsonPath("$.data.district").doesNotExist())
+                .andReturn();
+        return json.readTree(result.getResponse().getContentAsString()).at("/data/id").asText();
     }
 
     private Session register(String email) throws Exception {

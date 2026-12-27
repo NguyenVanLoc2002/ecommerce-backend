@@ -40,8 +40,14 @@ public class Address extends SoftDeleteEntity {
     @Column(name = "ward", length = 100, nullable = false)
     private String ward;
 
-    @Column(name = "district", length = 100, nullable = false)
+    @Column(name = "district", length = 100)
     private String district;
+
+    @Column(name = "province_code", length = 2)
+    private String provinceCode;
+
+    @Column(name = "ward_code", length = 5)
+    private String wardCode;
 
     @Column(name = "city", length = 100, nullable = false)
     private String city;

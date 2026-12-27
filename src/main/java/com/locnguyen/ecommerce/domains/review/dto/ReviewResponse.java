@@ -1,9 +1,11 @@
 package com.locnguyen.ecommerce.domains.review.dto;
 
 import com.locnguyen.ecommerce.domains.review.enums.ReviewStatus;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import lombok.*;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 import java.util.UUID;
 @Getter
@@ -40,4 +42,12 @@ public class ReviewResponse {
 
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
+
+    private int mediaCount;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private ReviewMediaResponse.Preview mediaPreview;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private List<ReviewMediaResponse> media;
 }

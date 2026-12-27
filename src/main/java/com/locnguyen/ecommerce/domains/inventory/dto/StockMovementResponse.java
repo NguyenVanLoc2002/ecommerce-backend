@@ -26,6 +26,7 @@ public class StockMovementResponse {
     private final String referenceType;
     private final String referenceId;
     private final String note;
+    private final Integer sourceRow;
     private final int beforeOnHand;
     private final int beforeReserved;
     private final int beforeAvailable;

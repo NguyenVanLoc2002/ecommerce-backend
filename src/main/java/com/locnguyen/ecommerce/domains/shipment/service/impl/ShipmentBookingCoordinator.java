@@ -1,6 +1,8 @@
 package com.locnguyen.ecommerce.domains.shipment.service.impl;
 
 import com.locnguyen.ecommerce.common.exception.AppException;
+import com.locnguyen.ecommerce.domains.shipment.service.ShipmentCancellationState;
+import com.locnguyen.ecommerce.domains.shipment.service.ShipmentExceptionSource;
 import com.locnguyen.ecommerce.common.exception.ErrorCode;
 import com.locnguyen.ecommerce.common.utils.CodeGenerator;
 import com.locnguyen.ecommerce.common.utils.SecurityUtils;
@@ -45,6 +47,7 @@ import java.security.NoSuchAlgorithmException;
 import java.time.LocalDateTime;
 import java.util.HexFormat;
 import java.util.UUID;
+import java.util.function.Supplier;
 
 @Service
 @RequiredArgsConstructor
@@ -54,17 +57,22 @@ public class ShipmentBookingCoordinator {
     private final ShipmentEventRepository shipmentEventRepository;
     private final ShipmentBookingAttemptRepository attemptRepository;
     private final OrderRepository orderRepository;
+    private final ShipmentCancellationState cancellationState;
     private final OrderHoldService orderHoldService;
     private final CarrierRepository carrierRepository;
     private final CarrierConfigRepository carrierConfigRepository;
     private final CarrierProviderRegistry providerRegistry;
     private final AuditLogService auditLogService;
     private final ShipmentMapper shipmentMapper;
+    private final ShipmentExceptionSource exceptionSource;
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public PreparedBooking prepare(CreateShipmentRequest request) {
         Order order = orderRepository.findByIdWithItemsAndLock(request.getOrderId())
                 .orElseThrow(() -> new AppException(ErrorCode.ORDER_NOT_FOUND));
+        if (cancellationState.blocksFulfillment(order.getId())) {
+            throw new AppException(ErrorCode.ORDER_STATUS_INVALID, "Cancellation prevents shipment creation");
+        }
         if (order.getStatus() != OrderStatus.PROCESSING) {
             throw new AppException(ErrorCode.ORDER_STATUS_INVALID,
                     "Order must be in PROCESSING status to create a shipment. Current: " + order.getStatus());
@@ -92,8 +100,8 @@ public class ShipmentBookingCoordinator {
                 : checkoutCarrierName != null && (selectedCarrierId != null
                 || !checkoutCarrierName.equals(normalizeOptional(selectedCarrierName)));
         if (carrierOverride) {
-            if (!SecurityUtils.hasAnyRole("ADMIN", "SUPER_ADMIN")) {
-                throw new AppException(ErrorCode.FORBIDDEN, "Carrier override requires ADMIN or SUPER_ADMIN permission");
+            if (!SecurityUtils.hasPermission("shipment.carrier.override")) {
+                throw new AppException(ErrorCode.FORBIDDEN, "Carrier override permission is required");
             }
             CarrierOverrideReason reason = request.getOverrideReasonCode();
             if (reason == null || (reason == CarrierOverrideReason.OTHER
@@ -133,6 +141,11 @@ public class ShipmentBookingCoordinator {
             }
         }
 
+        String idempotencyKey = provider != null && providerType != CarrierProviderType.MANUAL
+                ? UUID.randomUUID().toString() : null;
+        Supplier<ShippingOrderResult> booking = idempotencyKey != null
+                ? provider.prepareBooking(shipment, order, config, idempotencyKey) : null;
+
         shipment = shipmentRepository.saveAndFlush(shipment);
         if (carrierOverride) {
             auditLogService.logWithActor(AuditAction.SHIPMENT_CARRIER_OVERRIDDEN, "SHIPMENT",
@@ -149,10 +162,9 @@ public class ShipmentBookingCoordinator {
             ShipmentAuditAfterCommit.log(auditLogService, AuditAction.SHIPMENT_CREATED, shipment.getId(),
                     SecurityUtils.getCurrentUsernameOrSystem(), "source=MANUAL; status=PENDING");
 
-            return new PreparedBooking(shipment.getId(), null, null, null, null, shipment);
+            return new PreparedBooking(shipment.getId(), null, null, null, shipment);
         }
 
-        String idempotencyKey = UUID.randomUUID().toString();
         ShipmentBookingAttempt attempt = new ShipmentBookingAttempt();
         attempt.setShipment(shipment);
         attempt.setProviderType(providerType);
@@ -162,13 +174,13 @@ public class ShipmentBookingCoordinator {
                 + "|" + shipment.getEstimatedDeliveryDate() + "|" + shipment.getEstimatedCarrierCost()));
         attempt.setStatus(BookingAttemptStatus.PENDING);
         attempt.setStartedAt(LocalDateTime.now());
-        attemptRepository.saveAndFlush(attempt);
+        attempt = attemptRepository.saveAndFlush(attempt);
         shipment.setBookingAttemptKey(idempotencyKey);
         shipment.setBookingStatus(BookingAttemptStatus.PENDING);
         shipmentRepository.saveAndFlush(shipment);
         auditLogService.log(AuditAction.SHIPMENT_CREATED, "SHIPMENT", shipment.getId().toString(),
                 "Carrier booking attempt persisted before provider call; provider=" + providerType);
-        return new PreparedBooking(shipment.getId(), attempt.getId(), provider, config, idempotencyKey, shipment);
+        return new PreparedBooking(shipment.getId(), attempt.getId(), booking, idempotencyKey, shipment);
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -185,6 +197,7 @@ public class ShipmentBookingCoordinator {
         shipmentRepository.save(shipment);
         attemptRepository.save(attempt);
         recordEvent(shipment, "Carrier booking confirmed.");
+        exceptionSource.bookingChanged(attempt, attempt.getShipment().getOrder().getId());
 
     }
 
@@ -201,13 +214,20 @@ public class ShipmentBookingCoordinator {
         attempt.getShipment().setBookingStatus(BookingAttemptStatus.UNKNOWN);
         attemptRepository.save(attempt);
         shipmentRepository.save(attempt.getShipment());
+        exceptionSource.bookingChanged(attempt, attempt.getShipment().getOrder().getId());
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public void startSafeRetry(UUID attemptId) {
+    public boolean startSafeRetry(UUID orderId, UUID attemptId) {
+        // A plain read before this lock can freeze a repeatable-read snapshot that misses a concurrent cancellation.
+        orderRepository.findByIdWithLock(orderId).orElseThrow(() -> new AppException(ErrorCode.ORDER_NOT_FOUND));
+        if (cancellationState.blocksFulfillment(orderId)) return false;
         ShipmentBookingAttempt attempt = attemptRepository.findById(attemptId)
                 .orElseThrow(() -> new AppException(ErrorCode.SHIPMENT_NOT_FOUND));
-        if (attempt.getStatus() == BookingAttemptStatus.SUCCEEDED) return;
+        if (!orderId.equals(attempt.getShipment().getOrder().getId())) {
+            throw new AppException(ErrorCode.SHIPMENT_NOT_FOUND);
+        }
+        if (attempt.getStatus() == BookingAttemptStatus.SUCCEEDED) return false;
         attempt.setAttemptCount(attempt.getAttemptCount() + 1);
         attempt.setStatus(BookingAttemptStatus.PENDING);
         attempt.setStartedAt(LocalDateTime.now());
@@ -216,6 +236,8 @@ public class ShipmentBookingCoordinator {
         attempt.getShipment().setBookingStatus(BookingAttemptStatus.PENDING);
         attemptRepository.save(attempt);
         shipmentRepository.save(attempt.getShipment());
+        exceptionSource.bookingChanged(attempt, attempt.getShipment().getOrder().getId());
+        return true;
     }
 
     @Transactional(readOnly = true)
@@ -297,8 +319,8 @@ public class ShipmentBookingCoordinator {
         }
     }
 
-    public record PreparedBooking(UUID shipmentId, UUID attemptId, CarrierProvider provider,
-                                  CarrierConfig config, String idempotencyKey, Shipment shipment) {}
+    public record PreparedBooking(UUID shipmentId, UUID attemptId, Supplier<ShippingOrderResult> booking,
+                                  String idempotencyKey, Shipment shipment) {}
 
     public record BookingLookup(UUID attemptId, BookingAttemptStatus status, String idempotencyKey,
                                 String shipmentCode, CarrierProvider provider, CarrierConfig config,

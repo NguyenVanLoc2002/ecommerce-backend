@@ -33,13 +33,14 @@ import java.util.UUID;
 @RequestMapping(AppConstants.API_V1 + "/admin/product-attributes")
 @RequiredArgsConstructor
 @SecurityRequirement(name = "bearerAuth")
-@PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN')")
+@PreAuthorize("denyAll()")
 public class AdminProductAttributeController {
 
     private final ProductAttributeService attributeService;
 
     @Operation(summary = "List product attributes (filterable by type and keyword)")
     @GetMapping
+    @PreAuthorize("hasAuthority('permission:product.attribute.read')")
     public ApiResponse<PagedResponse<ProductAttributeResponse>> getAttributes(
             ProductAttributeFilter filter,
             @PageableDefault(
@@ -52,12 +53,14 @@ public class AdminProductAttributeController {
 
     @Operation(summary = "Get a single product attribute by id")
     @GetMapping("/{id}")
+    @PreAuthorize("hasAuthority('permission:product.attribute.read')")
     public ApiResponse<ProductAttributeResponse> getAttribute(@PathVariable UUID id) {
         return ApiResponse.success(attributeService.getAttribute(id));
     }
 
     @Operation(summary = "Create a product attribute (optionally seed values)")
     @PostMapping
+    @PreAuthorize("hasAuthority('permission:product.attribute.write')")
     public ApiResponse<ProductAttributeResponse> createAttribute(
             @Valid @RequestBody CreateProductAttributeRequest request) {
         return ApiResponse.created(attributeService.createAttribute(request));
@@ -65,6 +68,7 @@ public class AdminProductAttributeController {
 
     @Operation(summary = "Update a product attribute (partial). 'values' replaces the value set if present.")
     @PutMapping("/{id}")
+    @PreAuthorize("hasAuthority('permission:product.attribute.write')")
     public ApiResponse<ProductAttributeResponse> updateAttribute(
             @PathVariable UUID id,
             @Valid @RequestBody UpdateProductAttributeRequest request) {
@@ -73,6 +77,7 @@ public class AdminProductAttributeController {
 
     @Operation(summary = "Soft-delete a product attribute (and all its values)")
     @DeleteMapping("/{id}")
+    @PreAuthorize("hasAuthority('permission:product.attribute.write')")
     public ApiResponse<Void> deleteAttribute(@PathVariable UUID id) {
         attributeService.deleteAttribute(id);
         return ApiResponse.noContent();
@@ -82,6 +87,7 @@ public class AdminProductAttributeController {
 
     @Operation(summary = "Add a single value to an attribute")
     @PostMapping("/{attributeId}/values")
+    @PreAuthorize("hasAuthority('permission:product.attribute.write')")
     public ApiResponse<ProductAttributeValueResponse> addValue(
             @PathVariable UUID attributeId,
             @Valid @RequestBody CreateProductAttributeValueRequest request) {
@@ -90,6 +96,7 @@ public class AdminProductAttributeController {
 
     @Operation(summary = "Update a single attribute value")
     @PutMapping("/{attributeId}/values/{valueId}")
+    @PreAuthorize("hasAuthority('permission:product.attribute.write')")
     public ApiResponse<ProductAttributeValueResponse> updateValue(
             @PathVariable UUID attributeId,
             @PathVariable UUID valueId,
@@ -99,6 +106,7 @@ public class AdminProductAttributeController {
 
     @Operation(summary = "Soft-delete a single attribute value (forbidden if used by any variant)")
     @DeleteMapping("/{attributeId}/values/{valueId}")
+    @PreAuthorize("hasAuthority('permission:product.attribute.write')")
     public ApiResponse<Void> deleteValue(
             @PathVariable UUID attributeId,
             @PathVariable UUID valueId) {

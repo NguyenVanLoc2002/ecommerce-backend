@@ -1,5 +1,7 @@
 package com.locnguyen.ecommerce.domains.order.service;
 
+import com.locnguyen.ecommerce.common.time.RecordedEventClock;
+import org.mockito.Spy;
 import com.locnguyen.ecommerce.common.exception.AppException;
 import com.locnguyen.ecommerce.common.exception.ErrorCode;
 import com.locnguyen.ecommerce.domains.address.entity.Address;
@@ -18,9 +20,7 @@ import com.locnguyen.ecommerce.domains.customer.entity.Customer;
 import com.locnguyen.ecommerce.domains.idempotency.entity.IdempotencyKey;
 import com.locnguyen.ecommerce.domains.idempotency.enums.IdempotencyStatus;
 import com.locnguyen.ecommerce.domains.idempotency.service.IdempotencyService;
-import com.locnguyen.ecommerce.domains.inventory.entity.Inventory;
-import com.locnguyen.ecommerce.domains.inventory.entity.Warehouse;
-import com.locnguyen.ecommerce.domains.inventory.repository.InventoryRepository;
+import com.locnguyen.ecommerce.domains.inventory.dto.StockCandidate;
 import com.locnguyen.ecommerce.domains.inventory.service.InventoryService;
 import com.locnguyen.ecommerce.domains.invoice.service.InvoiceService;
 import com.locnguyen.ecommerce.domains.notification.service.NotificationService;
@@ -53,6 +53,9 @@ import com.locnguyen.ecommerce.domains.shipment.service.ShipmentListSummary;
 import com.locnguyen.ecommerce.domains.shipment.service.ShipmentService;
 import com.locnguyen.ecommerce.domains.shippingpolicy.service.FreeShippingPolicyService;
 import com.locnguyen.ecommerce.domains.user.entity.User;
+import com.locnguyen.ecommerce.domains.shipment.service.ShipmentCancellationState;
+import com.locnguyen.ecommerce.domains.shipment.enums.CancellationOperationStatus;
+
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -94,6 +97,7 @@ class OrderServiceTest {
     private static UUID uuid(long n) { return new UUID(0L, n); }
 
     @Mock OrderRepository orderRepository;
+    @Mock ShipmentCancellationState cancellationState;
     @Mock OrderItemRepository orderItemRepository;
     @Mock OrderMapper orderMapper;
     @Mock CartRepository cartRepository;
@@ -101,7 +105,6 @@ class OrderServiceTest {
     @Mock AddressRepository addressRepository;
     @Mock InventoryService inventoryService;
     @Mock OrderHoldService orderHoldService;
-    @Mock InventoryRepository inventoryRepository;
     @Mock PaymentService paymentService;
     @Mock AuditLogService auditLogService;
     @Mock NotificationService notificationService;
@@ -122,6 +125,9 @@ class OrderServiceTest {
         lenient().when(checkoutTransaction.execute(any())).thenAnswer(call ->
                 call.<java.util.function.Supplier<OrderResponse>>getArgument(0).get());
     }
+    @Mock OrderMembership membership;
+
+    @Spy RecordedEventClock recordedEventClock = new RecordedEventClock();
     @InjectMocks OrderServiceImpl orderService;
 
     // ─── factories ───────────────────────────────────────────────────────────
@@ -220,17 +226,8 @@ class OrderServiceTest {
         return ci;
     }
 
-    private Inventory inventory(UUID id, ProductVariant variant, int onHand, int reserved) {
-        Warehouse warehouse = new Warehouse();
-        setId(warehouse, uuid(1));
-
-        Inventory inv = new Inventory();
-        setId(inv, id);
-        inv.setVariant(variant);
-        inv.setWarehouse(warehouse);
-        inv.setOnHand(onHand);
-        inv.setReserved(reserved);
-        return inv;
+    private StockCandidate inventory(UUID warehouseId, ProductVariant variant, int onHand, int reserved) {
+        return new StockCandidate(variant.getId(), warehouseId, onHand - reserved);
     }
 
     private Order savedOrder(UUID id, Customer customer, OrderStatus status,
@@ -409,6 +406,72 @@ class OrderServiceTest {
     }
 
     @Test
+    void adminListComputesCancellationBeforeReadinessUsingOneBatch() {
+        List<Order> orders = java.util.stream.IntStream.range(0, 7).mapToObj(i -> {
+            Order order = new Order();
+            setId(order, uuid(520 + i));
+            order.setOrderCode("ORD-GATE-" + i);
+            order.setStatus(i == 5 ? OrderStatus.CONFIRMED : OrderStatus.PROCESSING);
+            order.setPaymentMethod(i == 6 ? PaymentMethod.ONLINE : PaymentMethod.COD);
+            order.setPaymentStatus(PaymentStatus.PENDING);
+            return order;
+        }).toList();
+        List<UUID> ids = orders.stream().map(Order::getId).toList();
+        when(orderRepository.adminSearch(any(), any(), any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(new PageImpl<>(orders));
+        when(cancellationState.statuses(ids)).thenReturn(java.util.Map.of(
+                ids.get(0), CancellationOperationStatus.PENDING,
+                ids.get(1), CancellationOperationStatus.UNKNOWN,
+                ids.get(2), CancellationOperationStatus.CONFIRMED,
+                ids.get(3), CancellationOperationStatus.REJECTED));
+        when(shipmentService.getListSummaries(ids)).thenReturn(List.of(
+                new ShipmentListSummary(ids.get(1), ShipmentStatus.FAILED, "Local", "SIM-1")));
+
+        var result = orderService.getAllOrders(new OrderAdminFilter(), PageRequest.of(0, 20));
+
+        assertThat(result.getItems()).extracting("attention").containsExactly(
+                "CANCELLATION_REQUIRES_VERIFICATION", "CANCELLATION_REQUIRES_VERIFICATION",
+                null, "READY_TO_SHIP", "READY_TO_SHIP", null, null);
+        assertThat(result.getItems()).extracting("shipmentCreationEligible")
+                .containsExactly(false, false, false, true, true, false, false);
+        verify(cancellationState, times(1)).statuses(ids);
+    }
+
+    @Test
+    void adminDetailReportsBlockingCancellationWithoutChangingOrder() {
+        Order order = new Order();
+        setId(order, uuid(530));
+        order.setStatus(OrderStatus.PROCESSING);
+        order.setPaymentMethod(PaymentMethod.COD);
+        order.setPaymentStatus(PaymentStatus.PENDING);
+        order.setItems(new ArrayList<>());
+        when(orderRepository.findAdminByIdWithCurrentCustomer(order.getId())).thenReturn(Optional.of(order));
+        when(cancellationState.statuses(List.of(order.getId())))
+                .thenReturn(java.util.Map.of(order.getId(), CancellationOperationStatus.UNKNOWN));
+
+        var response = orderService.getOrderByIdAdmin(order.getId());
+        assertThat(response.getStatus()).isEqualTo(OrderStatus.PROCESSING);
+        assertThat(response.getAdminFulfillment().cancellationStatus()).isEqualTo(CancellationOperationStatus.UNKNOWN);
+        assertThat(response.getAdminFulfillment().attention()).isEqualTo("CANCELLATION_REQUIRES_VERIFICATION");
+        assertThat(response.getAdminFulfillment().shipmentCreationEligible()).isFalse();
+    }
+
+    @Test
+    void orderProgressIsBlockedBeforeInventoryOrWriteWhenCancellationIsUnresolved() {
+        Order order = new Order();
+        setId(order, uuid(531));
+        order.setStatus(OrderStatus.CONFIRMED);
+        when(orderRepository.findByIdWithLock(order.getId())).thenReturn(Optional.of(order));
+        when(cancellationState.blocksFulfillment(order.getId())).thenReturn(true);
+
+        assertThatThrownBy(() -> orderService.processOrder(order.getId()))
+                .isInstanceOf(AppException.class).hasMessageContaining("Cancellation prevents");
+        assertThat(order.getStatus()).isEqualTo(OrderStatus.CONFIRMED);
+        verify(orderRepository, org.mockito.Mockito.never()).save(any());
+        org.mockito.Mockito.verifyNoInteractions(orderHoldService, inventoryService);
+    }
+
+    @Test
     void adminOrderListRejectsUnsupportedSortField() {
         assertThatThrownBy(() -> orderService.getAllOrders(new OrderAdminFilter(),
                 PageRequest.of(0, 20, org.springframework.data.domain.Sort.by("customerEmail"))))
@@ -523,7 +586,7 @@ class OrderServiceTest {
                     .thenReturn(Optional.of(cart));
             when(cartItemRepository.findByCartIdOrderByCreatedAtAsc(uuid(5))).thenReturn(List.of(ci));
             when(addressRepository.findByIdAndDeletedFalse(uuid(10))).thenReturn(Optional.of(addr));
-            when(inventoryRepository.findByVariantIdIn(List.of(uuid(1)))).thenReturn(List.of());
+            when(inventoryService.findStockCandidates(List.of(uuid(1)))).thenReturn(List.of());
 
             assertThatThrownBy(() -> orderService.createOrder(cust, createRequest(uuid(10), null), "idem-key"))
                     .isInstanceOf(AppException.class)
@@ -538,7 +601,7 @@ class OrderServiceTest {
             ProductVariant v = variant(uuid(1), new BigDecimal("100000"), null);
             CartItem ci = cartItem(cart, v, 1);
             Address addr = address(uuid(10), cust);
-            Inventory inv = inventory(uuid(20), v, 10, 0);
+            StockCandidate inv = inventory(uuid(1), v, 10, 0);
 
             stubSuccessfulCreateOrder(cust, cart, List.of(ci), addr, List.of(inv));
 
@@ -559,7 +622,7 @@ class OrderServiceTest {
             ProductVariant variant = variant(uuid(1), new BigDecimal("150000"), null);
             CartItem item = cartItem(cart, variant, 2);
             Address addr = address(uuid(10), cust);
-            Inventory inventory = inventory(uuid(20), variant, 10, 0);
+            StockCandidate inventory = inventory(uuid(1), variant, 10, 0);
             CreateOrderRequest request = createRequest(uuid(10), "COD");
             request.setVoucherCode("SAVE50");
 
@@ -588,7 +651,7 @@ class OrderServiceTest {
             ProductVariant v = variant(uuid(1), new BigDecimal("100000"), null);
             CartItem ci = cartItem(cart, v, 1);
             Address addr = address(uuid(10), cust);
-            Inventory inv = inventory(uuid(20), v, 10, 0);
+            StockCandidate inv = inventory(uuid(1), v, 10, 0);
 
             stubSuccessfulCreateOrder(cust, cart, List.of(ci), addr, List.of(inv));
 
@@ -607,7 +670,7 @@ class OrderServiceTest {
             ProductVariant v = variant(uuid(1), new BigDecimal("100000"), null);
             CartItem ci = cartItem(cart, v, 1);
             Address addr = address(uuid(10), cust);
-            Inventory inv = inventory(uuid(20), v, 10, 0);
+            StockCandidate inv = inventory(uuid(1), v, 10, 0);
             stubSuccessfulCreateOrder(cust, cart, List.of(ci), addr, List.of(inv));
             when(orderImages.resolve(v.getProduct().getId(), v.getId())).thenReturn("https://cdn.example.com/variant-primary.jpg");
 
@@ -628,7 +691,7 @@ class OrderServiceTest {
             ProductVariant v = variant(uuid(1), new BigDecimal("100000"), null);
             CartItem ci = cartItem(cart, v, 1);
             Address addr = address(uuid(10), cust);
-            Inventory inv = inventory(uuid(20), v, 10, 0);
+            StockCandidate inv = inventory(uuid(1), v, 10, 0);
 
             stubSuccessfulCreateOrder(cust, cart, List.of(ci), addr, List.of(inv));
 
@@ -644,7 +707,7 @@ class OrderServiceTest {
             ProductVariant v = variant(uuid(1), new BigDecimal("100000"), null);
             CartItem ci = cartItem(cart, v, 1);
             Address addr = address(uuid(10), cust);
-            Inventory inv = inventory(uuid(20), v, 10, 0);
+            StockCandidate inv = inventory(uuid(1), v, 10, 0);
 
             stubSuccessfulCreateOrder(cust, cart, List.of(ci), addr, List.of(inv));
 
@@ -660,7 +723,7 @@ class OrderServiceTest {
             ProductVariant v = variant(uuid(1), new BigDecimal("100000"), null);
             CartItem ci = cartItem(cart, v, 1);
             Address addr = address(uuid(10), cust);
-            Inventory inv = inventory(uuid(20), v, 10, 0);
+            StockCandidate inv = inventory(uuid(1), v, 10, 0);
             UUID carrierId = uuid(77);
 
             stubSuccessfulCreateOrder(cust, cart, List.of(ci), addr, List.of(inv));
@@ -697,7 +760,7 @@ class OrderServiceTest {
             ProductVariant v = variant(uuid(1), new BigDecimal("100000"), null);
             CartItem ci = cartItem(cart, v, 1);
             Address addr = address(uuid(10), cust);
-            Inventory inv = inventory(uuid(20), v, 10, 0);
+            StockCandidate inv = inventory(uuid(1), v, 10, 0);
 
             stubSuccessfulCreateOrder(cust, cart, List.of(ci), addr, List.of(inv));
 
@@ -715,7 +778,7 @@ class OrderServiceTest {
             ProductVariant v = variant(uuid(1), new BigDecimal("200000"), new BigDecimal("150000"));
             CartItem ci = cartItem(cart, v, 2);
             Address addr = address(uuid(10), cust);
-            Inventory inv = inventory(uuid(20), v, 10, 0);
+            StockCandidate inv = inventory(uuid(1), v, 10, 0);
 
             stubSuccessfulCreateOrder(cust, cart, List.of(ci), addr, List.of(inv));
 
@@ -735,7 +798,7 @@ class OrderServiceTest {
             ProductVariant v = variant(uuid(1), new BigDecimal("100000"), null);
             CartItem ci = cartItem(cart, v, 3);
             Address addr = address(uuid(10), cust);
-            Inventory inv = inventory(uuid(20), v, 10, 0);
+            StockCandidate inv = inventory(uuid(1), v, 10, 0);
 
             stubSuccessfulCreateOrder(cust, cart, List.of(ci), addr, List.of(inv));
 
@@ -753,7 +816,7 @@ class OrderServiceTest {
             ProductVariant v = variant(uuid(1), new BigDecimal("100000"), null);
             CartItem ci = cartItem(cart, v, 1);
             Address addr = address(uuid(10), cust);  // fields set in factory
-            Inventory inv = inventory(uuid(20), v, 5, 0);
+            StockCandidate inv = inventory(uuid(1), v, 5, 0);
 
             stubSuccessfulCreateOrder(cust, cart, List.of(ci), addr, List.of(inv));
 
@@ -776,12 +839,10 @@ class OrderServiceTest {
             Address addr = address(uuid(10), cust);
 
             // Warehouse A: onHand=5, reserved=3 → available=2
-            Inventory invA = inventory(uuid(20), v, 5, 3);
-            setId(invA.getWarehouse(), uuid(1));
+            StockCandidate invA = inventory(uuid(1), v, 5, 3);
 
             // Warehouse B: onHand=20, reserved=2 → available=18 ← best
-            Inventory invB = inventory(uuid(21), v, 20, 2);
-            setId(invB.getWarehouse(), uuid(2));
+            StockCandidate invB = inventory(uuid(2), v, 20, 2);
 
             stubSuccessfulCreateOrder(cust, cart, List.of(ci), addr, List.of(invA, invB));
 
@@ -800,15 +861,15 @@ class OrderServiceTest {
             CartItem ci1 = cartItem(cart, v1, 1);
             CartItem ci2 = cartItem(cart, v2, 2);
             Address addr = address(uuid(10), cust);
-            Inventory inv1 = inventory(uuid(20), v1, 10, 0);
-            Inventory inv2 = inventory(uuid(21), v2, 10, 0);
+            StockCandidate inv1 = inventory(uuid(1), v1, 10, 0);
+            StockCandidate inv2 = inventory(uuid(1), v2, 10, 0);
 
             when(cartRepository.findByCustomerIdAndStatusWithLock(uuid(1), CartStatus.ACTIVE))
                     .thenReturn(Optional.of(cart));
             when(cartItemRepository.findByCartIdOrderByCreatedAtAsc(uuid(5)))
                     .thenReturn(List.of(ci1, ci2));
             when(addressRepository.findByIdAndDeletedFalse(uuid(10))).thenReturn(Optional.of(addr));
-            when(inventoryRepository.findByVariantIdIn(List.of(uuid(1), uuid(2))))
+            when(inventoryService.findStockCandidates(List.of(uuid(1), uuid(2))))
                     .thenReturn(List.of(inv1, inv2));
             when(orderItemRepository.findByOrderIdOrderByCreatedAtAsc(any(UUID.class)))
                     .thenReturn(List.of());
@@ -820,7 +881,7 @@ class OrderServiceTest {
 
         // helper: stubs all the happy-path repository calls for a single-item order
         private void stubSuccessfulCreateOrder(Customer cust, Cart cart, List<CartItem> items,
-                                                Address addr, List<Inventory> inventories) {
+                                                Address addr, List<StockCandidate> inventories) {
             when(cartRepository.findByCustomerIdAndStatusWithLock(cust.getId(), CartStatus.ACTIVE))
                     .thenReturn(Optional.of(cart));
             when(cartRepository.findByCustomerIdAndStatus(cust.getId(), CartStatus.ACTIVE))
@@ -831,7 +892,7 @@ class OrderServiceTest {
             List<UUID> variantIds = items.stream()
                     .map(ci -> ci.getVariant().getId())
                     .toList();
-            when(inventoryRepository.findByVariantIdIn(variantIds)).thenReturn(inventories);
+            when(inventoryService.findStockCandidates(variantIds)).thenReturn(inventories);
             when(orderItemRepository.findByOrderIdOrderByCreatedAtAsc(any(UUID.class)))
                     .thenReturn(List.of());
         }

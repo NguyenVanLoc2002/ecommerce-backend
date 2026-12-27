@@ -39,4 +39,11 @@ public class UpdateUserRequest {
             example = "[\"STAFF\"]",
             allowableValues = {"STAFF", "ADMIN", "SUPER_ADMIN"})
     private Set<RoleName> roles;
+
+    @Schema(description = "Required when roles or status change. Maximum 500 characters.")
+    private String reason;
+
+    @Size(max = 45)
+    @Schema(description = "Optional version returned by the permission role preview. A stale value returns 409.")
+    private String permissionVersion;
 }

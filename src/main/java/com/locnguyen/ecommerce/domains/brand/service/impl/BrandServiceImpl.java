@@ -45,7 +45,7 @@ public class BrandServiceImpl implements BrandService {
     public PagedResponse<BrandResponse> getBrands(BrandFilter filter, Pageable pageable) {
         return PagedResponse.of(
                 brandRepository.findAll(BrandSpecification.withFilter(filter), pageable)
-                        .map(brandMapper::toResponse)
+                        .map(brandMapper::toAdminResponse)
         );
     }
 
@@ -62,6 +62,12 @@ public class BrandServiceImpl implements BrandService {
     @Transactional(readOnly = true)
     public BrandResponse getBrandById(UUID id) {
         return brandMapper.toResponse(findOrThrow(id));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public BrandResponse getAdminBrandById(UUID id) {
+        return brandMapper.toAdminResponse(findOrThrow(id));
     }
 
     @Override
@@ -87,7 +93,7 @@ public class BrandServiceImpl implements BrandService {
         log.info("Brand created: id={} name={}", brand.getId(), brand.getName());
         auditLogService.log(AuditAction.BRAND_CREATED, "BRAND",
                 String.valueOf(brand.getId()), "name=" + brand.getName());
-        return brandMapper.toResponse(brand);
+        return brandMapper.toAdminResponse(brand);
     }
 
     @Override
@@ -95,6 +101,10 @@ public class BrandServiceImpl implements BrandService {
     @Transactional
     public BrandResponse updateBrand(UUID id, UpdateBrandRequest request) {
         Brand brand = findOrThrow(id);
+        String expectedVersion = request.getWriteVersion();
+        if (expectedVersion != null && !expectedVersion.equals(String.valueOf(brand.getVersion()))) {
+            throw new AppException(ErrorCode.CONCURRENT_MODIFICATION);
+        }
         if (request.getName() != null) brand.setName(request.getName().trim());
         if (request.getSlug() != null) {
             String newSlug = request.getSlug().trim();
@@ -117,12 +127,19 @@ public class BrandServiceImpl implements BrandService {
         }
         if (request.getDescription() != null) brand.setDescription(request.getDescription());
         if (request.getStatus() != null) brand.setStatus(request.getStatus());
-        brand = brandRepository.save(brand);
+        brand = brandRepository.saveAndFlush(brand);
+        if (expectedVersion != null && expectedVersion.equals(String.valueOf(brand.getVersion()))) {
+            return brandMapper.toAdminResponse(brand);
+        }
         if (previousAsset != null && !previousAsset.equals(brand.getAssetStorageKey())) catalogAssetService.detachAsset(previousAsset, "BRAND", brand.getId());
         if (brand.getAssetStorageKey() != null && !brand.getAssetStorageKey().equals(previousAsset)) catalogAssetService.associateAsset(brand.getAssetStorageKey(), CatalogUploadPurpose.BRAND_LOGO, "BRAND", brand.getId());
         log.info("Brand updated: id={}", id);
-        auditLogService.log(AuditAction.BRAND_UPDATED, "BRAND", String.valueOf(id));
-        return brandMapper.toResponse(brand);
+        if (expectedVersion != null) {
+            auditLogService.logInTransaction(AuditAction.BRAND_UPDATED, "BRAND", String.valueOf(id), null);
+        } else {
+            auditLogService.log(AuditAction.BRAND_UPDATED, "BRAND", String.valueOf(id));
+        }
+        return brandMapper.toAdminResponse(brand);
     }
 
     @Override

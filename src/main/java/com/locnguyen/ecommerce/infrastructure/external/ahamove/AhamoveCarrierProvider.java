@@ -10,7 +10,7 @@ import com.locnguyen.ecommerce.domains.shipment.entity.Shipment;
 import com.locnguyen.ecommerce.domains.shipment.enums.ShipmentStatus;
 import com.locnguyen.ecommerce.infrastructure.external.ahamove.dto.AhamoveOrderPayload;
 import com.locnguyen.ecommerce.infrastructure.external.ahamove.dto.AhamovePathPoint;
-import com.locnguyen.ecommerce.infrastructure.external.ahamove.dto.AhamoveCreateOrderResponse;
+import com.locnguyen.ecommerce.infrastructure.external.ahamove.dto.AhamoveCreateOrderRequest;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -19,6 +19,7 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.function.Supplier;
 
 @Slf4j
 @Component
@@ -53,16 +54,20 @@ public class AhamoveCarrierProvider implements CarrierProvider {
 
     @Override
     public ShippingOrderResult createShipment(Shipment shipment, Order order, CarrierConfig config) {
+        return prepareBooking(shipment, order, config, null).get();
+    }
+
+    @Override
+    public Supplier<ShippingOrderResult> prepareBooking(
+            Shipment shipment, Order order, CarrierConfig config, String idempotencyKey) {
         AhamoveResolvedConfig resolvedConfig = configResolver.resolve(config);
-        AhamoveCreateOrderResponse response = client.createOrder(
-                mapper.toCreateOrderRequest(shipment, order, resolvedConfig),
-                resolvedConfig);
-        return mapper.toOrderResult(response, shipment);
+        AhamoveCreateOrderRequest request = mapper.toCreateOrderRequest(shipment, order, resolvedConfig);
+        return () -> mapper.toOrderResult(client.createOrder(request, resolvedConfig), shipment);
     }
 
     @Override
     public boolean cancelShipment(Shipment shipment, String reason, CarrierConfig config) {
-        AhamoveResolvedConfig resolvedConfig = configResolver.resolve(config);
+        AhamoveResolvedConfig resolvedConfig = configResolver.resolveForExistingShipment(config);
         return client.cancelOrder(
                 shipment.getCarrierShipmentId(),
                 shipment.getTrackingNumber(),
@@ -72,7 +77,7 @@ public class AhamoveCarrierProvider implements CarrierProvider {
 
     @Override
     public ShipmentTrackingResult getTracking(Shipment shipment, CarrierConfig config) {
-        AhamoveResolvedConfig resolvedConfig = configResolver.resolve(config);
+        AhamoveResolvedConfig resolvedConfig = configResolver.resolveForExistingShipment(config);
         if (shipment.getCarrierShipmentId() == null || shipment.getCarrierShipmentId().isBlank()) {
             throw new AppException(ErrorCode.SHIPMENT_PROVIDER_ORDER_NOT_FOUND,
                     "AhaMove provider order id is missing on shipment");

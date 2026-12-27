@@ -46,15 +46,13 @@ class DeliveryEstimateRuleIntegrationTest {
         jdbc = new JdbcTemplate(source);
         client = JdbcClient.create(jdbc);
         tx = new TransactionTemplate(new DataSourceTransactionManager(source));
-        jdbc.update("INSERT INTO address_provinces (code,name) VALUES ('01','Province 1'),('79','Province 2')");
-        jdbc.update("INSERT INTO address_wards (code,province_code,name) VALUES ('00001','01','Ward 1'),('26734','79','Ward 2')");
     }
 
     @Test
     void ranksWardThenPriorityAndFallsBackToProvinceOnlyWhenEffective() {
         Fixture fixture = fixture();
         var province = tx.execute(status -> fixture.service.create(new Create(fixture.route(null), fixture.terms(1, 4, 1))));
-        var exact = fixture.route("00001");
+        var exact = fixture.route("00004");
         tx.execute(status -> fixture.service.create(new Create(exact, fixture.terms(2, 3, 9))));
         var strongest = tx.execute(status -> fixture.service.create(new Create(exact, fixture.terms(1, 2, 4))));
         var selected = fixture.service.preview(new Preview(exact, START)).orElseThrow();
@@ -68,7 +66,7 @@ class DeliveryEstimateRuleIntegrationTest {
         assertThatThrownBy(() -> tx.execute(status -> fixture.service.create(
                 new Create(exact, fixture.terms(0, 2, 4)))))
                 .isInstanceOf(AppException.class).hasMessageContaining("overlap");
-        assertThatThrownBy(() -> tx.execute(status -> fixture.service.create(new Create(fixture.route("26734"), fixture.terms(1, 2, 4)))))
+        assertThatThrownBy(() -> tx.execute(status -> fixture.service.create(new Create(fixture.route("26740"), fixture.terms(1, 2, 4)))))
                 .isInstanceOf(AppException.class);
         assertThatThrownBy(() -> tx.execute(status -> fixture.service.create(new Create(exact, fixture.terms(3, 1, 8)))))
                 .isInstanceOf(AppException.class).hasMessageContaining("range");

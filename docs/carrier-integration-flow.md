@@ -498,7 +498,13 @@ At runtime, the selected warehouse is the pickup source for AhaMove quote and
 shipment requests. If no warehouse has been selected, the backend continues to
 use typed carrier pickup fields and then legacy `configJson` as a migration
 fallback. A selected warehouse that is inactive, soft-deleted, or incomplete
-fails validation rather than silently using stale carrier pickup data.
+fails validation rather than silently using stale carrier pickup data. An
+incomplete selected profile blocks a new booking before a booking attempt is
+created. The request sent to AhaMove uses the pickup values resolved during
+booking preparation. Future warehouse edits affect future requests. AhaMove
+keeps the submitted pickup path with its order, and tracking, callbacks and
+cancellation for that order use its existing provider identity and account
+configuration independently of current warehouse readiness.
 
 ### 12.4 Cac bien moi truong lien quan
 

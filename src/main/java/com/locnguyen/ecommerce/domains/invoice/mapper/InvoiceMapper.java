@@ -40,6 +40,8 @@ public interface InvoiceMapper {
                 .billingStreet(invoice.getBillingStreet())
                 .billingWard(invoice.getBillingWard())
                 .billingDistrict(invoice.getBillingDistrict())
+                .billingProvinceCode(invoice.getBillingProvinceCode())
+                .billingWardCode(invoice.getBillingWardCode())
                 .billingCity(invoice.getBillingCity())
                 .billingPostalCode(invoice.getBillingPostalCode())
                 // amounts

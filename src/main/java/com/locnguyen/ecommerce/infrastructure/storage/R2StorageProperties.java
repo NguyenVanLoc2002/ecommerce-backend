@@ -6,15 +6,11 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 
 @Getter
 @Setter
-@ConfigurationProperties(prefix = "app.storage.r2")
-public class R2StorageProperties {
+@ConfigurationProperties(prefix = R2StorageProperties.PREFIX)
+public class R2StorageProperties extends StorageConnectionProperties {
 
-    private boolean enabled = false;
-    private String endpoint;
-    private String accessKeyId;
-    private String secretAccessKey;
-    private String bucket;
-    private String region = "auto";
+    static final String PREFIX = "app.storage.catalog-assets";
+
     private String publicBaseUrl;
     private String catalogPrefix = "catalog/products";
     private long maxImageSizeBytes = 10 * 1024 * 1024;

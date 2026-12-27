@@ -96,6 +96,8 @@ public class InvoiceServiceImpl implements InvoiceService {
         invoice.setBillingStreet(order.getShippingStreet());
         invoice.setBillingWard(order.getShippingWard());
         invoice.setBillingDistrict(order.getShippingDistrict());
+        invoice.setBillingProvinceCode(order.getShippingProvinceCode());
+        invoice.setBillingWardCode(order.getShippingWardCode());
         invoice.setBillingCity(order.getShippingCity());
         invoice.setBillingPostalCode(order.getShippingPostalCode());
 

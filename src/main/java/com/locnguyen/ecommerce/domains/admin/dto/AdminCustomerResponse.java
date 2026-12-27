@@ -1,5 +1,6 @@
 package com.locnguyen.ecommerce.domains.admin.dto;
 
+import com.locnguyen.ecommerce.domains.customer.model.MembershipProgress;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.locnguyen.ecommerce.domains.customer.enums.Gender;
 import com.locnguyen.ecommerce.domains.user.enums.UserStatus;
@@ -19,6 +20,9 @@ public class AdminCustomerResponse {
 
     @Schema(description = "Customer ID")
     private final UUID id;
+
+    @Schema(description = "Opaque version for conditional account status updates")
+    private final String writeVersion;
 
     @Schema(description = "Linked user ID (authentication identity)")
     private final UUID userId;
@@ -51,7 +55,8 @@ public class AdminCustomerResponse {
     private final String avatarStorageKey;
 
     @Schema(description = "Loyalty points")
-    private final Integer loyaltyPoints;
+    private final Long loyaltyPoints;
+    private final MembershipProgress membership;
 
     @Schema(description = "Customer profile creation timestamp")
     private final LocalDateTime createdAt;

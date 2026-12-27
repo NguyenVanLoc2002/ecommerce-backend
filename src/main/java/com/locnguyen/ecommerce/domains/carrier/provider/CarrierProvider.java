@@ -5,6 +5,8 @@ import com.locnguyen.ecommerce.domains.order.entity.Order;
 import com.locnguyen.ecommerce.domains.shipment.entity.Shipment;
 import com.locnguyen.ecommerce.domains.shipment.enums.ShipmentStatus;
 
+import java.util.function.Supplier;
+
 
 public interface CarrierProvider {
 
@@ -17,6 +19,12 @@ public interface CarrierProvider {
     default ShippingOrderResult createShipment(Shipment shipment, Order order, CarrierConfig config,
                                                String idempotencyKey) {
         return createShipment(shipment, order, config);
+    }
+
+    /** Prepare and validate a booking locally, without sending it before the attempt commits. */
+    default Supplier<ShippingOrderResult> prepareBooking(
+            Shipment shipment, Order order, CarrierConfig config, String idempotencyKey) {
+        return () -> createShipment(shipment, order, config, idempotencyKey);
     }
 
     default CarrierProviderCapabilities capabilities() {

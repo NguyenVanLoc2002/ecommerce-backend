@@ -23,6 +23,15 @@ public enum ErrorCode {
     INTERNAL_SERVER_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "INTERNAL_SERVER_ERROR",
             "An internal error occurred. Please try again later."),
 
+    LOYALTY_INACTIVE(HttpStatus.UNPROCESSABLE_ENTITY, "LOYALTY_INACTIVE", "Loyalty program or reward is inactive"),
+    LOYALTY_OUTSIDE_PILOT(HttpStatus.UNPROCESSABLE_ENTITY, "LOYALTY_OUTSIDE_PILOT", "Delivery address is outside the Loyalty pilot area"),
+    LOYALTY_STOCK_EXHAUSTED(HttpStatus.UNPROCESSABLE_ENTITY, "LOYALTY_STOCK_EXHAUSTED", "No rewards are available"),
+    LOYALTY_LIMIT_REACHED(HttpStatus.UNPROCESSABLE_ENTITY, "LOYALTY_LIMIT_REACHED", "Reward limit reached"),
+    LOYALTY_INSUFFICIENT_POINTS(HttpStatus.UNPROCESSABLE_ENTITY, "LOYALTY_INSUFFICIENT_POINTS", "Insufficient available points"),
+    LOYALTY_RECOVERY_PENDING(HttpStatus.UNPROCESSABLE_ENTITY, "LOYALTY_RECOVERY_PENDING", "Points recovery is pending"),
+    LOYALTY_INVALID_TRANSITION(HttpStatus.CONFLICT, "LOYALTY_INVALID_TRANSITION", "Redemption or adjustment state does not permit this action"),
+    LOYALTY_CLAIM_WINDOW_EXPIRED(HttpStatus.UNPROCESSABLE_ENTITY, "LOYALTY_CLAIM_WINDOW_EXPIRED", "The claim window has expired"),
+
     // ─── Auth ────────────────────────────────────────────────────────────────
     INVALID_CREDENTIALS(HttpStatus.UNAUTHORIZED, "INVALID_CREDENTIALS",
             "Invalid email or password"),
@@ -63,6 +72,8 @@ public enum ErrorCode {
     STORAGE_METADATA_MISMATCH(HttpStatus.UNPROCESSABLE_ENTITY, "STORAGE_METADATA_MISMATCH", "Uploaded object metadata does not match the request"),
     STORAGE_OPERATION_FAILED(HttpStatus.UNPROCESSABLE_ENTITY, "STORAGE_OPERATION_FAILED", "Storage operation failed"),
     STORAGE_CONFIGURATION_INVALID(HttpStatus.SERVICE_UNAVAILABLE, "STORAGE_CONFIGURATION_INVALID", "Storage configuration is invalid"),
+    PRIVATE_ASSET_CONFLICT(HttpStatus.CONFLICT, "PRIVATE_ASSET_CONFLICT", "Private asset operation conflicts with its current state"),
+    PRIVATE_ASSET_QUOTA_EXCEEDED(HttpStatus.UNPROCESSABLE_ENTITY, "PRIVATE_ASSET_QUOTA_EXCEEDED", "Private upload quota exceeded"),
     PRODUCT_INACTIVE(HttpStatus.UNPROCESSABLE_ENTITY, "PRODUCT_INACTIVE",
             "Product is currently inactive"),
 
@@ -97,6 +108,8 @@ public enum ErrorCode {
             "Attribute value is currently used by one or more variants"),
 
     // ─── Inventory ──────────────────────────────────────────────────────────
+    INVENTORY_EXPORT_LIMIT_EXCEEDED(HttpStatus.UNPROCESSABLE_ENTITY, "INVENTORY_EXPORT_LIMIT_EXCEEDED",
+            "Inventory export exceeds the synchronous row limit. Narrow the scope and retry."),
     INVENTORY_NOT_FOUND(HttpStatus.NOT_FOUND, "INVENTORY_NOT_FOUND",
             "Inventory record not found"),
     INVENTORY_NOT_ENOUGH(HttpStatus.UNPROCESSABLE_ENTITY, "INVENTORY_NOT_ENOUGH",

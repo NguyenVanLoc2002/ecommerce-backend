@@ -72,11 +72,12 @@ Thumbs.db
 .env
 .env.*
 *.env
+!/.env.example
 
 ############################
 # APPLICATION CONFIG SECRETS
 ############################
-application-dev.properties
+!src/main/resources/application-dev.properties
 
 
 ############################

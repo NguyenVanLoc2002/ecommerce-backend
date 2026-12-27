@@ -10,6 +10,7 @@ import com.locnguyen.ecommerce.domains.payment.entity.Payment;
 import com.locnguyen.ecommerce.domains.payment.enums.PaymentRecordStatus;
 import com.locnguyen.ecommerce.domains.payment.provider.PaymentProviderCaptureResult;
 import com.locnguyen.ecommerce.domains.payment.provider.PaymentProviderCreateResult;
+import com.locnguyen.ecommerce.infrastructure.payment.paypal.dto.PaypalAmount;
 import com.locnguyen.ecommerce.infrastructure.payment.paypal.dto.PaypalCapture;
 import com.locnguyen.ecommerce.infrastructure.payment.paypal.dto.PaypalCaptureOrderResponse;
 import com.locnguyen.ecommerce.infrastructure.payment.paypal.dto.PaypalCapturePayments;
@@ -135,6 +136,7 @@ class PaypalPaymentProviderTest {
         setField(capture, "id", captureId);
         setField(capture, "status", captureStatus);
         setField(capture, "customId", "ORD001");
+        setField(capture, "amount", new PaypalAmount("USD", "20.00"));
 
         PaypalCapturePayments payments = new PaypalCapturePayments();
         setField(payments, "captures", List.of(capture));
@@ -374,14 +376,28 @@ class PaypalPaymentProviderTest {
             when(paypalClient.captureOrder(eq("PAYPAL_ORDER_123")))
                     .thenReturn(captureResponse("CAPTURE_ID_001", "COMPLETED"));
 
-            Optional<PaymentProviderCaptureResult> result = provider.capturePayment(
-                    payment("PAY001", new BigDecimal("500000")),
-                    "PAYPAL_ORDER_123");
+            Payment payment = payment("PAY001", new BigDecimal("500000"));
+            payment.setProviderAmount(new BigDecimal("20.00"));
+            payment.setProviderCurrency("USD");
+            Optional<PaymentProviderCaptureResult> result = provider.capturePayment(payment, "PAYPAL_ORDER_123");
 
             assertThat(result).isPresent();
             assertThat(result.get().isSuccess()).isTrue();
             assertThat(result.get().getProviderTxnId()).isEqualTo("CAPTURE_ID_001");
             assertThat(result.get().getStatus()).isEqualTo("COMPLETED");
+        }
+
+        @Test
+        void rejectsCompletedCaptureWhenTheAmountIsShort() {
+            when(paypalClient.captureOrder("PAYPAL_ORDER_123"))
+                    .thenReturn(captureResponse("CAPTURE_ID_001", "COMPLETED"));
+            Payment payment = payment("PAY001", new BigDecimal("525000"));
+            payment.setProviderAmount(new BigDecimal("21.00"));
+            payment.setProviderCurrency("USD");
+
+            assertThatThrownBy(() -> provider.capturePayment(payment, "PAYPAL_ORDER_123"))
+                    .isInstanceOf(AppException.class).extracting("errorCode")
+                    .isEqualTo(ErrorCode.PAYMENT_CALLBACK_INVALID);
         }
 
         @Test
@@ -424,6 +440,21 @@ class PaypalPaymentProviderTest {
                     .extracting(exception -> ((AppException) exception).getErrorCode())
                     .isEqualTo(ErrorCode.PAYMENT_FAILED);
         }
+    }
+
+    @Test
+    void webhookVerifiesTheCaptureAmountAndCurrencyFromThePayload() {
+        Payment payment = payment("PAY001", new BigDecimal("500000"));
+        payment.setProviderAmount(new BigDecimal("20.00"));
+        payment.setProviderCurrency("USD");
+        String payload = """
+                {"resource":{"amount":{"value":"20.00","currency_code":"USD"}}}
+                """;
+
+        assertThat(provider.matchesWebhookAmount(payment, payload, true)).isTrue();
+        assertThat(provider.matchesWebhookAmount(payment, payload.replace("20.00", "19.99"), true)).isFalse();
+        assertThat(provider.matchesWebhookAmount(payment, payload.replace("USD", "EUR"), true)).isFalse();
+        assertThat(provider.matchesWebhookAmount(payment, "{\"resource\":{}}", true)).isFalse();
     }
 
     @Nested

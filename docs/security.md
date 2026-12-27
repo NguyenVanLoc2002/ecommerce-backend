@@ -59,7 +59,7 @@ Source of truth:
 ### 1.6 Customer vs admin auth separation
 
 - Customers, staff, admins, and super admins all use the same `/api/v1/auth/login` endpoint.
-- Separation happens through roles inside the access token and the Spring Security authorization rules.
+- The JWT filter checks account status and resolves staff functional permissions from current server-side grants. Explicit delegation uses the intersection of current roles and signed token roles.
 - There is no separate admin login controller or separate admin refresh-token mechanism.
 
 ---
@@ -70,6 +70,8 @@ Source of truth:
 
 - Both access tokens and refresh tokens are self-contained signed JWTs.
 - Access token contains subject and roles.
+- Each bearer-authenticated request reads the account, current roles and permission revisions. Staff role and override changes take effect on the next request after commit. A newly granted delegation role requires a fresh token.
+- A locked, inactive or deleted account receives `401 UNAUTHORIZED` at protected routes. An authenticated session without the required permission receives `403 FORBIDDEN`. See [Staff effective permissions](staff-permissions.md).
 - Refresh token contains subject and token type, but no roles.
 
 ### 2.2 Server-side storage

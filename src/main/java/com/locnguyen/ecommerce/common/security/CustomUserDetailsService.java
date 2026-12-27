@@ -1,6 +1,5 @@
 package com.locnguyen.ecommerce.common.security;
 
-import com.locnguyen.ecommerce.domains.user.entity.Role;
 import com.locnguyen.ecommerce.domains.user.entity.User;
 import com.locnguyen.ecommerce.domains.user.enums.UserStatus;
 import com.locnguyen.ecommerce.domains.user.repository.UserRepository;
@@ -17,8 +16,7 @@ import java.util.List;
 /**
  * Loads user data for Spring Security's {@link org.springframework.security.authentication.AuthenticationManager}.
  *
- * <p>Used exclusively by the <b>login</b> flow — the JWT filter does NOT call this
- * class (it builds {@code Authentication} directly from token claims).
+ * <p>Used by the password login flow.
  *
  * <p>Maps application {@link User} entity to Spring Security's {@link UserDetails}:
  * <ul>

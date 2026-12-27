@@ -1,6 +1,7 @@
 package com.locnguyen.ecommerce.common.security;
 
 import com.locnguyen.ecommerce.common.constants.AppConstants;
+import com.locnguyen.ecommerce.domains.user.permission.service.EffectivePermissions;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -17,6 +18,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.ArrayList;
 
 /**
  * Stateless JWT authentication filter — runs once per request.
@@ -26,8 +28,8 @@ import java.util.List;
  *   <li>Extract {@code Bearer} token from the {@code Authorization} header.</li>
  *   <li>Validate token signature and expiration via {@link JwtTokenProvider}.</li>
  *   <li>Reject refresh tokens used as access tokens.</li>
- *   <li>Build {@link UsernamePasswordAuthenticationToken} from token claims
- *       (username + roles) — <b>no database lookup</b>.</li>
+ *   <li>Build {@link UsernamePasswordAuthenticationToken} from the current active account
+ *       and the roles present in both the account and the token.</li>
  *   <li>Set the {@code Authentication} in {@link SecurityContextHolder}.</li>
  * </ol>
  *
@@ -43,6 +45,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     private final JwtTokenProvider tokenProvider;
     private final TokenBlacklistService tokenBlacklistService;
     private final RefreshSessionService refreshSessionService;
+    private final EffectivePermissions effectivePermissions;
 
     @Override
     protected void doFilterInternal(HttpServletRequest request,
@@ -77,17 +80,24 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         }
 
         String username = tokenProvider.extractUsername(token);
-        List<String> roles = tokenProvider.extractRoles(token);
+        List<String> tokenRoles = tokenProvider.extractRoles(token);
 
-        if (roles.contains("CUSTOMER") && refreshSessionService.isCustomerAccessRevoked(
+        if (tokenRoles.contains("CUSTOMER") && refreshSessionService.isCustomerAccessRevoked(
                 username, tokenProvider.extractAccessTokenFamilyId(token))) {
             return;
         }
 
-        // Build authorities — Spring Security expects "ROLE_" prefix
-        List<SimpleGrantedAuthority> authorities = roles.stream()
-                .map(role -> new SimpleGrantedAuthority("ROLE_" + role))
-                .toList();
+        var access = effectivePermissions.authenticate(username, tokenRoles).orElse(null);
+        if (access == null) {
+            return;
+        }
+
+        List<SimpleGrantedAuthority> authorities = new ArrayList<>();
+        access.roles().forEach(role -> authorities.add(new SimpleGrantedAuthority("ROLE_" + role)));
+        if (access.staffSession()) {
+            authorities.add(new SimpleGrantedAuthority("staff-session"));
+        }
+        access.permissions().forEach(code -> authorities.add(new SimpleGrantedAuthority("permission:" + code)));
 
         UsernamePasswordAuthenticationToken authentication =
                 new UsernamePasswordAuthenticationToken(username, null, authorities);
@@ -98,7 +108,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         SecurityContextHolder.getContext().setAuthentication(authentication);
 
         log.debug("Authenticated user='{}' roles={} path={}",
-                username, roles, request.getRequestURI());
+                username, access.roles(), request.getRequestURI());
     }
 
     /**

@@ -8,6 +8,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -31,10 +32,12 @@ public class ProductSearchReindexService {
     private final ProductSearchTextBuilder productSearchTextBuilder;
 
     /** Rebuild every product's search_text using {@link #DEFAULT_BATCH_SIZE}. */
+    @PreAuthorize("hasAuthority('permission:product.reindex')")
     public ReindexResult reindexAll() {
         return reindexAll(DEFAULT_BATCH_SIZE);
     }
 
+    @PreAuthorize("hasAuthority('permission:product.reindex')")
     public ReindexResult reindexAll(int batchSize) {
         long total = 0;
         int page = 0;

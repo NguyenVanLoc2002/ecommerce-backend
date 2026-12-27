@@ -60,13 +60,18 @@ public final class SecurityUtils {
      * <p>Example: {@code SecurityUtils.hasRole("ADMIN")}
      */
     public static boolean hasRole(String role) {
-        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
-        if (auth == null) return false;
+        return hasAuthority("ROLE_" + role);
+    }
 
-        String prefixed = "ROLE_" + role;
-        return auth.getAuthorities().stream()
+    public static boolean hasPermission(String permission) {
+        return hasAuthority("permission:" + permission);
+    }
+
+    public static boolean hasAuthority(String authority) {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        return auth != null && auth.isAuthenticated() && auth.getAuthorities().stream()
                 .map(GrantedAuthority::getAuthority)
-                .anyMatch(prefixed::equals);
+                .anyMatch(authority::equals);
     }
 
     /**

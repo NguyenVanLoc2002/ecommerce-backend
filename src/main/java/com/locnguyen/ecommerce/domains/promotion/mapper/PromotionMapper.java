@@ -20,6 +20,7 @@ public interface PromotionMapper {
 
         return PromotionResponse.builder()
                 .id(promotion.getId())
+                .writeVersion(String.valueOf(promotion.getVersion()))
                 .name(promotion.getName())
                 .description(promotion.getDescription())
                 .discountType(promotion.getDiscountType().name())
@@ -47,6 +48,7 @@ public interface PromotionMapper {
 
         return PromotionResponse.builder()
                 .id(promotion.getId())
+                .writeVersion(String.valueOf(promotion.getVersion()))
                 .name(promotion.getName())
                 .discountType(promotion.getDiscountType().name())
                 .discountValue(promotion.getDiscountValue())

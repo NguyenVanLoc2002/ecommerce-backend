@@ -12,12 +12,14 @@ import com.locnguyen.ecommerce.domains.order.entity.Order;
 import com.locnguyen.ecommerce.domains.shipment.entity.Shipment;
 import com.locnguyen.ecommerce.domains.shipment.enums.ShipmentStatus;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
 @Component
+@Profile("!prod & !staging")
 @ConditionalOnProperty(name = "app.carrier.mock.enabled", havingValue = "true")
 public class MockCarrierProvider implements CarrierProvider {
 

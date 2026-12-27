@@ -24,4 +24,5 @@ public class InventoryResponse {
     private final int reserved;
     private final int available;
     private final LocalDateTime updatedAt;
+    private final long version;
 }

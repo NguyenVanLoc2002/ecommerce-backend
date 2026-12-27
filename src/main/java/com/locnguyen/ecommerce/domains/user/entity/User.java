@@ -1,6 +1,7 @@
 package com.locnguyen.ecommerce.domains.user.entity;
 
 import com.locnguyen.ecommerce.common.auditing.SoftDeleteEntity;
+import com.locnguyen.ecommerce.domains.user.enums.RoleName;
 import com.locnguyen.ecommerce.domains.user.enums.UserStatus;
 import jakarta.persistence.*;
 import lombok.Getter;
@@ -48,6 +49,10 @@ public class User extends SoftDeleteEntity {
     @Column(name = "status", length = 50, nullable = false)
     private UserStatus status = UserStatus.ACTIVE;
 
+    @Version
+    @Column(name = "version", nullable = false)
+    private Long version;
+
     @Column(name = "email_verified_at")
     private LocalDateTime emailVerifiedAt;
 
@@ -62,4 +67,8 @@ public class User extends SoftDeleteEntity {
     )
     @ToString.Exclude
     private Set<Role> roles = new HashSet<>();
+
+    public boolean hasSystemRole() {
+        return roles.stream().anyMatch(role -> role.getName() != RoleName.CUSTOMER);
+    }
 }

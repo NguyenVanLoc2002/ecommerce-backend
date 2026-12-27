@@ -1,5 +1,7 @@
 package com.locnguyen.ecommerce.domains.payment.service;
 
+import com.locnguyen.ecommerce.common.time.RecordedEventClock;
+import org.mockito.Spy;
 import com.locnguyen.ecommerce.common.exception.AppException;
 import com.locnguyen.ecommerce.common.exception.ErrorCode;
 import com.locnguyen.ecommerce.domains.order.entity.Order;
@@ -52,6 +54,7 @@ class PaymentWebhookServiceImplTest {
     @Mock InvoiceService invoiceService;
     @Mock PaymentProvider paymentProvider;
 
+    @Spy RecordedEventClock recordedEventClock = new RecordedEventClock();
     @InjectMocks PaymentWebhookServiceImpl paymentWebhookService;
 
     private Order cancelledOnlineOrder(UUID id) {
@@ -108,6 +111,7 @@ class PaymentWebhookServiceImplTest {
         when(paymentProvider.extractOrderCode("body")).thenReturn(order.getOrderCode());
         when(paymentProvider.extractProviderTxnId("body")).thenReturn("TXN-MISMATCH");
         when(paymentProvider.extractAmount("body")).thenReturn(new BigDecimal("99.00"));
+        when(paymentProvider.matchesWebhookAmount(payment, "body", false)).thenCallRealMethod();
         when(orderRepository.findByOrderCodeWithLock(order.getOrderCode())).thenReturn(Optional.of(order));
         when(paymentRepository.findByOrderIdWithLock(order.getId())).thenReturn(Optional.of(payment));
         when(transactionRepository.findByProviderTxnId("TXN-MISMATCH")).thenReturn(Optional.empty());
@@ -161,6 +165,7 @@ class PaymentWebhookServiceImplTest {
         when(paymentProvider.extractProviderTxnId("body")).thenReturn("TXN-LATE");
         when(paymentProvider.extractAmount("body")).thenReturn(new BigDecimal("100.00"));
         when(paymentProvider.isSuccess("body")).thenReturn(true);
+        when(paymentProvider.matchesWebhookAmount(payment, "body", true)).thenCallRealMethod();
         when(orderRepository.findByOrderCodeWithLock(order.getOrderCode())).thenReturn(Optional.of(order));
         when(paymentRepository.findByOrderIdWithLock(order.getId())).thenReturn(Optional.of(payment));
         when(transactionRepository.findByProviderTxnId("TXN-LATE")).thenReturn(Optional.empty());

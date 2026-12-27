@@ -22,7 +22,7 @@ public interface IdempotencyKeyRepository extends JpaRepository<IdempotencyKey, 
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT i FROM IdempotencyKey i WHERE i.id = :id AND i.actionType = :action AND i.status = :status")
-    Optional<IdempotencyKey> lockProcessingCheckout(@Param("id") Long id,
+    Optional<IdempotencyKey> lockProcessingClaim(@Param("id") Long id,
             @Param("action") IdempotencyActionType action, @Param("status") IdempotencyStatus status);
 
     @Modifying

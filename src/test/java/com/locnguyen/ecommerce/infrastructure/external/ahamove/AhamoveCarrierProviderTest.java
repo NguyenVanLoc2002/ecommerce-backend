@@ -8,6 +8,8 @@ import com.locnguyen.ecommerce.domains.carrier.provider.ShippingRateResult;
 import com.locnguyen.ecommerce.domains.order.entity.Order;
 import com.locnguyen.ecommerce.domains.shipment.entity.Shipment;
 import com.locnguyen.ecommerce.domains.shipment.enums.ShipmentStatus;
+import com.locnguyen.ecommerce.infrastructure.external.ahamove.dto.AhamoveCreateOrderRequest;
+import com.locnguyen.ecommerce.infrastructure.external.ahamove.dto.AhamoveCreateOrderResponse;
 import com.locnguyen.ecommerce.infrastructure.external.ahamove.dto.AhamoveEstimateRequest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -18,6 +20,9 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -78,6 +83,31 @@ class AhamoveCarrierProviderTest {
                 .isInstanceOf(AppException.class)
                 .extracting(ex -> ((AppException) ex).getErrorCode())
                 .isEqualTo(ErrorCode.CARRIER_CONFIG_DISABLED);
+    }
+
+    @Test
+    void preparedBookingSendsTheOriginalPickupRequestAfterWarehouseChanges() {
+        CarrierConfig config = new CarrierConfig();
+        Shipment shipment = new Shipment();
+        Order order = new Order();
+        AhamoveResolvedConfig pickupA = new AhamoveResolvedConfig(
+                "https://example.test", "api-key", "0900000000",
+                null, null, "Pickup A", null, "Sender", "0900000000",
+                java.math.BigDecimal.TEN, java.math.BigDecimal.ONE, "BIKE", "CASH", java.util.List.of());
+        AhamoveCreateOrderRequest request = AhamoveCreateOrderRequest.builder().build();
+        AhamoveCreateOrderResponse response = new AhamoveCreateOrderResponse();
+        when(configResolver.resolve(config)).thenReturn(pickupA);
+        when(mapper.toCreateOrderRequest(shipment, order, pickupA)).thenReturn(request);
+        when(client.createOrder(request, pickupA)).thenReturn(response);
+
+        var prepared = provider.prepareBooking(shipment, order, config, "attempt-key");
+        verifyNoInteractions(client);
+        config.setDefaultPickupWarehouseId(java.util.UUID.randomUUID());
+        prepared.get();
+
+        verify(client).createOrder(request, pickupA);
+        verify(configResolver).resolve(config);
+        verifyNoMoreInteractions(configResolver);
     }
 
     @Test

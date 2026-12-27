@@ -17,14 +17,16 @@ public class AdminActorLookup {
     private final UserRepository users;
 
     public UUID requireActiveAdmin() {
-        if (!SecurityUtils.hasAnyRole("ADMIN", "SUPER_ADMIN")) {
+        if (!SecurityUtils.hasAuthority("staff-session")) {
             throw new AppException(ErrorCode.FORBIDDEN);
         }
         return SecurityUtils.getCurrentUsername().flatMap(users::findByEmailAndDeletedFalse)
-                .filter(user -> user.getStatus() == UserStatus.ACTIVE)
-                .filter(user -> user.getRoles().stream().anyMatch(role ->
-                        role.getName() == RoleName.ADMIN || role.getName() == RoleName.SUPER_ADMIN))
+                .filter(this::isActiveAdmin)
                 .map(User::getId)
                 .orElseThrow(() -> new AppException(ErrorCode.FORBIDDEN));
+    }
+    private boolean isActiveAdmin(User user) {
+        return user.getStatus() == UserStatus.ACTIVE && user.getRoles().stream().anyMatch(role ->
+                role.getName() == RoleName.ADMIN || role.getName() == RoleName.SUPER_ADMIN);
     }
 }

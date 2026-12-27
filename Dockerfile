@@ -16,6 +16,8 @@ RUN ./mvnw package -DskipTests -q
 # ─── Runtime stage ────────────────────────────────────────────────────────────
 FROM eclipse-temurin:17-jre-alpine AS runtime
 
+RUN apk add --no-cache ffmpeg
+
 # Non-root user for security
 RUN addgroup -S appgroup && adduser -S appuser -G appgroup
 USER appuser

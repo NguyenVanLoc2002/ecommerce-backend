@@ -16,6 +16,7 @@ import java.util.UUID;
 public class VoucherResponse {
 
     private final UUID id;
+    private final String writeVersion;
     private final String code;
     private final UUID promotionId;
     private final String promotionName;

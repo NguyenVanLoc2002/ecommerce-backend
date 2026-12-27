@@ -12,6 +12,10 @@ public enum ReturnStatus {
     REJECTED,
     CANCELLED;
 
+    public boolean closed() {
+        return this == COMPLETED || this == REJECTED || this == CANCELLED;
+    }
+
     public boolean canTransitionTo(ReturnStatus next) {
         return switch (this) {
             case PENDING_DELIVERY_VERIFICATION -> Set.of(REQUESTED, REJECTED, CANCELLED).contains(next);

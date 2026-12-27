@@ -89,7 +89,7 @@ class ShipmentWebhookReconciliationIntegrationTest {
 
     @BeforeEach
     void configureAuthenticatedWebhook() {
-        when(configResolver.resolve(any())).thenReturn(new AhamoveResolvedConfig(
+        when(configResolver.resolveForExistingShipment(any())).thenReturn(new AhamoveResolvedConfig(
                 "https://example.test", "test-api-key", "0900000000", "Test carrier",
                 "test-webhook-token", "Test pickup", "Test pickup", "Test sender", "0900000000",
                 null, null, "BIKE", "CASH", List.of()));

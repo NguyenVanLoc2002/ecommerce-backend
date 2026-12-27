@@ -18,6 +18,7 @@ public interface OrderMapper {
     @Mapping(target = "currentCustomerName", ignore = true)
     @Mapping(target = "currentCustomerEmail", ignore = true)
     @Mapping(target = "currentCustomerProfileAvailable", ignore = true)
+    @Mapping(target = "adminFulfillment", ignore = true)
     OrderResponse toResponse(Order order);
 
     @Mapping(target = "variantId", source = "variant.id")

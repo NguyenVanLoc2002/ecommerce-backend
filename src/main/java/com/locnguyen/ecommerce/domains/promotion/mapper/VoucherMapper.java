@@ -14,6 +14,7 @@ public interface VoucherMapper {
 
         return VoucherResponse.builder()
                 .id(voucher.getId())
+                .writeVersion(String.valueOf(voucher.getVersion()))
                 .code(voucher.getCode())
                 .promotionId(voucher.getPromotion().getId())
                 .promotionName(voucher.getPromotion().getName())

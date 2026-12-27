@@ -19,5 +19,5 @@ public interface AdminUserService {
 
     UserResponse updateUser(UUID id, UpdateUserRequest request);
 
-    void deleteUser(UUID id);
+    void deleteUser(UUID id, String reason);
 }

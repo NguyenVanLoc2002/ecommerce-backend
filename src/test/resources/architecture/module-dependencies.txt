@@ -1,3 +1,4 @@
+address -> addresscatalog
 address -> customer
 address -> user
 admin -> auditlog
@@ -45,8 +46,10 @@ category -> product
 category -> returns
 customer -> address
 customer -> user
+inventory -> idempotency
 inventory -> product
 inventory -> productvariant
+inventory -> user
 invoice -> customer
 invoice -> order
 invoice -> productvariant
@@ -99,6 +102,7 @@ returns -> payment
 returns -> product
 returns -> productvariant
 returns -> shipment
+returns -> storedasset
 returns -> user
 review -> auditlog
 review -> brand
@@ -107,6 +111,7 @@ review -> notification
 review -> order
 review -> product
 review -> productvariant
+review -> storedasset
 review -> user
 shipment -> auditlog
 shipment -> carrier

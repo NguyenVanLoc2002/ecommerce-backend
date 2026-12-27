@@ -15,6 +15,8 @@ import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 
 import java.util.UUID;
@@ -25,6 +27,16 @@ public interface OrderRepository extends JpaRepository<Order, UUID>, JpaSpecific
 
     @Query("SELECT o FROM Order o LEFT JOIN FETCH o.customer c LEFT JOIN FETCH c.user WHERE o.orderCode = :orderCode")
     Optional<Order> findAdminByOrderCodeWithCurrentCustomer(@Param("orderCode") String orderCode);
+
+    interface OrderReference {
+        UUID getId();
+        String getOrderCode();
+    }
+
+    @Query("SELECT o.orderCode FROM Order o WHERE o.id = :id")
+    Optional<String> findOrderCodeById(@Param("id") UUID id);
+
+    List<OrderReference> findAllByOrderCodeIn(Collection<String> orderCodes);
 
     Optional<Order> findByOrderCode(String orderCode);
 

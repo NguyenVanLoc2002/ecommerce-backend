@@ -36,7 +36,7 @@ import java.util.UUID;
 @RequestMapping(AppConstants.API_V1 + "/admin/orders")
 @RequiredArgsConstructor
 @SecurityRequirement(name = "bearerAuth")
-@PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN', 'STAFF')")
+@PreAuthorize("denyAll()")
 public class AdminOrderController {
 
     private final OrderService orderService;
@@ -46,6 +46,7 @@ public class AdminOrderController {
 
     @Operation(summary = "List all orders with optional filters")
     @GetMapping
+    @PreAuthorize("hasAuthority('permission:order.read')")
     public ApiResponse<PagedResponse<AdminOrderListItemResponse>> getAllOrders(
             OrderAdminFilter filter,
             @PageableDefault(size = AppConstants.DEFAULT_PAGE_SIZE) Pageable pageable) {
@@ -54,12 +55,14 @@ public class AdminOrderController {
 
     @Operation(summary = "Get order detail by ID (no ownership check)")
     @GetMapping("/{id}")
+    @PreAuthorize("hasAuthority('permission:order.read')")
     public ApiResponse<OrderResponse> getOrderById(@PathVariable UUID id) {
         return ApiResponse.success(orderService.getOrderByIdAdmin(id));
     }
 
     @Operation(summary = "Get order detail by order code")
     @GetMapping("/code/{orderCode}")
+    @PreAuthorize("hasAuthority('permission:order.read')")
     public ApiResponse<OrderResponse> getOrderByCode(@PathVariable String orderCode) {
         return ApiResponse.success(orderService.getOrderByCode(orderCode));
     }
@@ -68,12 +71,14 @@ public class AdminOrderController {
 
     @Operation(summary = "Confirm order — PENDING / AWAITING_PAYMENT → CONFIRMED")
     @PostMapping("/{id}/confirm")
+    @PreAuthorize("hasAuthority('permission:order.write')")
     public ApiResponse<OrderResponse> confirmOrder(@PathVariable UUID id) {
         return ApiResponse.success(orderService.confirmOrder(id));
     }
 
     @Operation(summary = "Mark order as PROCESSING — CONFIRMED → PROCESSING")
     @PostMapping("/{id}/process")
+    @PreAuthorize("hasAuthority('permission:order.write')")
     public ApiResponse<OrderResponse> processOrder(@PathVariable UUID id) {
         return ApiResponse.success(orderService.processOrder(id));
     }
@@ -83,19 +88,21 @@ public class AdminOrderController {
         description = "Note: SHIPPED status is set automatically when a shipment is created via the shipment API."
     )
     @PostMapping("/{id}/deliver")
+    @PreAuthorize("hasAuthority('permission:order.write')")
     public ApiResponse<OrderResponse> deliverOrder(@PathVariable UUID id) {
         return ApiResponse.success(orderService.deliverOrder(id));
     }
 
     @Operation(summary = "Complete order — DELIVERED → COMPLETED (commits reserved stock)")
     @PostMapping("/{id}/complete")
+    @PreAuthorize("hasAuthority('permission:order.write')")
     public ApiResponse<OrderResponse> completeOrder(@PathVariable UUID id) {
         return ApiResponse.success(orderService.completeOrder(id));
     }
 
     @Operation(summary = "Request order and shipment cancellation")
     @PostMapping("/{id}/cancel")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN')")
+    @PreAuthorize("hasAuthority('permission:order.write.restricted')")
     public ApiResponse<CancellationOperationResponse> cancelOrder(
             @PathVariable UUID id, @Valid @RequestBody CancelOrderRequest request) {
         return ApiResponse.success(orderCancellationService.cancelOrder(id, request));
@@ -103,7 +110,7 @@ public class AdminOrderController {
 
     @Operation(summary = "Manually reconcile an unknown order cancellation")
     @PostMapping("/{id}/cancellation/reconcile")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN')")
+    @PreAuthorize("hasAuthority('permission:order.write.restricted')")
     public ApiResponse<CancellationOperationResponse> reconcileCancellation(
             @PathVariable UUID id, @Valid @RequestBody ReconcileCancellationRequest request) {
         return ApiResponse.success(orderCancellationService.reconcile(id, request));
@@ -111,6 +118,7 @@ public class AdminOrderController {
 
     @Operation(summary = "Get the cancellation and reconciliation state for an order")
     @GetMapping("/{id}/cancellation")
+    @PreAuthorize("hasAuthority('permission:order.read')")
     public ApiResponse<CancellationOperationResponse> getCancellation(@PathVariable UUID id) {
         return ApiResponse.success(orderCancellationService.getByOrderId(id));
     }

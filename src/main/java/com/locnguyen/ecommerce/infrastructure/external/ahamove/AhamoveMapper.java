@@ -17,6 +17,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.stream.Stream;
 import java.util.Objects;
 
 @Component
@@ -25,13 +26,14 @@ public class AhamoveMapper {
     public AhamoveEstimateRequest toEstimateRequest(Order order, AhamoveResolvedConfig config) {
         validateOrder(order);
         validatePickup(config);
+        List<AhamoveRequestOption> groupRequests = buildGroupRequests(config);
         return AhamoveEstimateRequest.builder()
                 .orderTime(0L)
                 .path(buildEstimatePath(order, config))
                 .paymentMethod(resolvePaymentMethod(order, config))
                 .groupServices(List.of(AhamoveEstimateRequest.AhamoveGroupService.builder()
                         .id(requireNonBlank(config.groupServiceId(), "AhaMove groupServiceId must be configured"))
-                        .groupRequests(buildGroupRequests(config))
+                        .groupRequests(groupRequests.isEmpty() ? null : groupRequests)
                         .build()))
                 .build();
     }
@@ -140,8 +142,8 @@ public class AhamoveMapper {
                 .shortAddress(buildShortAddress(order))
                 .name(requireNonBlank(order.getReceiverName(), "Receiver name is required"))
                 .mobile(normalizePhoneNumber(requireNonBlank(order.getReceiverPhone(), "Receiver phone is required")))
-                .cod(resolveCodAmount(order))
-                .itemValue(resolveItemValue(order))
+                .cod(toWholeVnd(resolveCodAmount(order)))
+                .itemValue(toWholeVnd(resolveItemValue(order)))
                 .trackingNumber(shipment != null ? shipment.getShipmentCode() : null)
                 .remarks(buildRemarks(order, shipment))
                 .build());
@@ -161,8 +163,8 @@ public class AhamoveMapper {
     }
 
     private List<AhamoveRequestOption> buildGroupRequests(AhamoveResolvedConfig config) {
-        if (config.groupRequests() == null || config.groupRequests().isEmpty()) {
-            return null;
+        if (config.groupRequests() == null) {
+            return List.of();
         }
         return config.groupRequests().stream()
                 .map(option -> AhamoveRequestOption.builder()
@@ -183,7 +185,7 @@ public class AhamoveMapper {
                     .id(item.getSku())
                     .num(item.getQuantity())
                     .name(item.getProductName() + " - " + item.getVariantName())
-                    .price(firstNonNull(item.getSalePrice(), item.getUnitPrice()))
+                    .price(toWholeVnd(firstNonNull(item.getSalePrice(), item.getUnitPrice())))
                     .build());
         }
         return items;
@@ -191,6 +193,9 @@ public class AhamoveMapper {
 
     private List<AhamovePackageDetail> buildPackageDetails(Order order) {
         BigDecimal weightKg = calculateWeightKg(order);
+        if (weightKg == null) {
+            return null;
+        }
         String description = order.getItems().stream()
                 .map(OrderItem::getProductName)
                 .filter(Objects::nonNull)
@@ -198,11 +203,6 @@ public class AhamoveMapper {
                 .limit(3)
                 .reduce((a, b) -> a + ", " + b)
                 .orElse("Fashion items");
-        if (weightKg == null) {
-            return List.of(AhamovePackageDetail.builder()
-                    .description(description)
-                    .build());
-        }
         return List.of(AhamovePackageDetail.builder()
                 .weight(weightKg)
                 .description(description)
@@ -222,6 +222,17 @@ public class AhamoveMapper {
         }
         return totalGram.divide(BigDecimal.valueOf(1000), 3, RoundingMode.HALF_UP)
                 .stripTrailingZeros();
+    }
+
+    private BigDecimal toWholeVnd(BigDecimal amount) {
+        if (amount == null) {
+            return null;
+        }
+        try {
+            return amount.setScale(0, RoundingMode.UNNECESSARY);
+        } catch (ArithmeticException ex) {
+            throw new AppException(ErrorCode.VALIDATION_ERROR, "AhaMove booking amounts must be whole VND");
+        }
     }
 
     private BigDecimal resolveCodAmount(Order order) {
@@ -262,9 +273,9 @@ public class AhamoveMapper {
     }
 
     private String buildShippingAddress(Order order) {
-        List<String> parts = List.of(order.getShippingStreet(), order.getShippingWard(),
+        var parts = Stream.of(order.getShippingStreet(), order.getShippingWard(),
                 order.getShippingDistrict(), order.getShippingCity());
-        String address = parts.stream()
+        String address = parts
                 .filter(part -> part != null && !part.isBlank())
                 .reduce((a, b) -> a + ", " + b)
                 .orElse(null);

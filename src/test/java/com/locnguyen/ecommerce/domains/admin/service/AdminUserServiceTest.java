@@ -1,5 +1,6 @@
 package com.locnguyen.ecommerce.domains.admin.service;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.locnguyen.ecommerce.common.exception.AppException;
 import com.locnguyen.ecommerce.common.exception.ErrorCode;
 import com.locnguyen.ecommerce.domains.admin.dto.CreateUserRequest;
@@ -13,7 +14,9 @@ import com.locnguyen.ecommerce.domains.user.entity.User;
 import com.locnguyen.ecommerce.domains.user.enums.RoleName;
 import com.locnguyen.ecommerce.domains.user.enums.UserStatus;
 import com.locnguyen.ecommerce.domains.user.repository.RoleRepository;
+import com.locnguyen.ecommerce.domains.user.permission.service.EffectivePermissions;
 import com.locnguyen.ecommerce.domains.user.repository.UserRepository;
+import com.locnguyen.ecommerce.domains.user.permission.service.WarehouseAssignments;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
@@ -21,10 +24,12 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -45,10 +50,13 @@ class AdminUserServiceTest {
 
     @Mock UserRepository userRepository;
     @Mock RoleRepository roleRepository;
+    @Mock EffectivePermissions permissions;
     @Mock PasswordEncoder passwordEncoder;
     @Mock UserMapper userMapper;
     @Mock AuditLogService auditLogService;
+    @Spy ObjectMapper objectMapper = new ObjectMapper();
 
+    @Mock WarehouseAssignments assignments;
     @InjectMocks AdminUserServiceImpl adminUserService;
 
     private static final UUID TARGET_ID = UUID.fromString("11111111-1111-1111-1111-111111111111");
@@ -58,7 +66,10 @@ class AdminUserServiceTest {
     @BeforeEach
     void setUpAuth() {
         SecurityContextHolder.getContext().setAuthentication(
-                new UsernamePasswordAuthenticationToken(CALLER_EMAIL, "n/a", List.of()));
+                new UsernamePasswordAuthenticationToken(CALLER_EMAIL, "n/a", List.of(
+                        new SimpleGrantedAuthority("ROLE_ADMIN"), new SimpleGrantedAuthority("ROLE_SUPER_ADMIN"))));
+        when(roleRepository.lockByName(RoleName.SUPER_ADMIN)).thenReturn(Optional.of(role(RoleName.SUPER_ADMIN)));
+        mockCallerLookup(userWithRoles(CALLER_ID, RoleName.SUPER_ADMIN));
     }
 
     @AfterEach
@@ -103,6 +114,7 @@ class AdminUserServiceTest {
             req.setEmail("dup@example.com");
             req.setPassword("Passw0rd!");
             req.setFirstName("A");
+            req.setReason("Test change");
             req.setRoles(Set.of(RoleName.STAFF));
             when(userRepository.existsByEmail("dup@example.com")).thenReturn(true);
 
@@ -118,6 +130,7 @@ class AdminUserServiceTest {
             req.setPassword("Passw0rd!");
             req.setFirstName("A");
             req.setPhoneNumber("0912345678");
+            req.setReason("Test change");
             req.setRoles(Set.of(RoleName.STAFF));
             when(userRepository.existsByEmail("a@example.com")).thenReturn(false);
             when(userRepository.existsByPhoneNumber("0912345678")).thenReturn(true);
@@ -133,6 +146,7 @@ class AdminUserServiceTest {
             req.setEmail("a@example.com");
             req.setPassword("Passw0rd!");
             req.setFirstName("A");
+            req.setReason("Test change");
             req.setRoles(Set.of(RoleName.STAFF, RoleName.ADMIN));
             when(userRepository.existsByEmail(any())).thenReturn(false);
             when(roleRepository.findByNameIn(any())).thenReturn(Set.of(role(RoleName.STAFF)));
@@ -148,11 +162,16 @@ class AdminUserServiceTest {
             req.setEmail("New@Example.com");
             req.setPassword("Passw0rd!");
             req.setFirstName(" Loc ");
+            req.setReason("Test change");
             req.setRoles(Set.of(RoleName.STAFF));
             when(userRepository.existsByEmail(any())).thenReturn(false);
             when(roleRepository.findByNameIn(any())).thenReturn(Set.of(role(RoleName.STAFF)));
             when(passwordEncoder.encode("Passw0rd!")).thenReturn("ENC");
-            when(userRepository.save(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
+            when(userRepository.save(any(User.class))).thenAnswer(inv -> {
+                User saved = inv.getArgument(0);
+                if (saved.getId() == null) ReflectionTestUtils.setField(saved, "id", TARGET_ID);
+                return saved;
+            });
             when(userMapper.toUserResponse(any())).thenReturn(UserResponse.builder().build());
 
             adminUserService.createUser(req);
@@ -191,6 +210,7 @@ class AdminUserServiceTest {
             mockCallerLookup(userWithRoles(CALLER_ID, RoleName.SUPER_ADMIN));
 
             UpdateUserRequest req = new UpdateUserRequest();
+            req.setReason("Test change");
             req.setRoles(Set.of());
 
             assertThatThrownBy(() -> adminUserService.updateUser(TARGET_ID, req))
@@ -206,6 +226,7 @@ class AdminUserServiceTest {
             when(roleRepository.findByNameIn(any())).thenReturn(Set.of(role(RoleName.ADMIN)));
 
             UpdateUserRequest req = new UpdateUserRequest();
+            req.setReason("Test change");
             req.setRoles(Set.of(RoleName.ADMIN));
 
             assertThatThrownBy(() -> adminUserService.updateUser(CALLER_ID, req))
@@ -220,6 +241,7 @@ class AdminUserServiceTest {
             mockCallerLookup(self);
 
             UpdateUserRequest req = new UpdateUserRequest();
+            req.setReason("Test change");
             req.setStatus(UserStatus.INACTIVE);
 
             assertThatThrownBy(() -> adminUserService.updateUser(CALLER_ID, req))
@@ -237,6 +259,7 @@ class AdminUserServiceTest {
             when(userRepository.countActiveByRoleName(RoleName.SUPER_ADMIN)).thenReturn(1L);
 
             UpdateUserRequest req = new UpdateUserRequest();
+            req.setReason("Test change");
             req.setRoles(Set.of(RoleName.ADMIN));
 
             assertThatThrownBy(() -> adminUserService.updateUser(TARGET_ID, req))
@@ -253,6 +276,7 @@ class AdminUserServiceTest {
             when(userRepository.countActiveByRoleName(RoleName.SUPER_ADMIN)).thenReturn(1L);
 
             UpdateUserRequest req = new UpdateUserRequest();
+            req.setReason("Test change");
             req.setStatus(UserStatus.INACTIVE);
 
             assertThatThrownBy(() -> adminUserService.updateUser(TARGET_ID, req))
@@ -272,6 +296,7 @@ class AdminUserServiceTest {
             when(userMapper.toUserResponse(any())).thenReturn(UserResponse.builder().build());
 
             UpdateUserRequest req = new UpdateUserRequest();
+            req.setReason("Test change");
             req.setRoles(Set.of(RoleName.ADMIN));
 
             adminUserService.updateUser(TARGET_ID, req);
@@ -307,7 +332,7 @@ class AdminUserServiceTest {
             when(userRepository.findByIdAndDeletedFalse(CALLER_ID)).thenReturn(Optional.of(self));
             mockCallerLookup(self);
 
-            assertThatThrownBy(() -> adminUserService.deleteUser(CALLER_ID))
+            assertThatThrownBy(() -> adminUserService.deleteUser(CALLER_ID, "Test change"))
                     .isInstanceOf(AppException.class)
                     .extracting("errorCode").isEqualTo(ErrorCode.FORBIDDEN);
         }
@@ -320,7 +345,7 @@ class AdminUserServiceTest {
             mockCallerLookup(caller);
             when(userRepository.countActiveByRoleName(RoleName.SUPER_ADMIN)).thenReturn(1L);
 
-            assertThatThrownBy(() -> adminUserService.deleteUser(TARGET_ID))
+            assertThatThrownBy(() -> adminUserService.deleteUser(TARGET_ID, "Test change"))
                     .isInstanceOf(AppException.class)
                     .extracting("errorCode").isEqualTo(ErrorCode.FORBIDDEN);
         }
@@ -333,7 +358,7 @@ class AdminUserServiceTest {
             mockCallerLookup(caller);
             when(userRepository.save(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
 
-            adminUserService.deleteUser(TARGET_ID);
+            adminUserService.deleteUser(TARGET_ID, "Test change");
 
             assertThat(target.isDeleted()).isTrue();
             assertThat(target.getStatus()).isEqualTo(UserStatus.INACTIVE);
@@ -349,7 +374,7 @@ class AdminUserServiceTest {
             when(userRepository.countActiveByRoleName(RoleName.SUPER_ADMIN)).thenReturn(2L);
             when(userRepository.save(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
 
-            adminUserService.deleteUser(TARGET_ID);
+            adminUserService.deleteUser(TARGET_ID, "Test change");
 
             assertThat(target.isDeleted()).isTrue();
             assertThat(target.getStatus()).isEqualTo(UserStatus.INACTIVE);

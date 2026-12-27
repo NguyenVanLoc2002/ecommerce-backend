@@ -37,7 +37,7 @@ import java.util.UUID;
 @RequestMapping(AppConstants.API_V1 + "/admin/products")
 @RequiredArgsConstructor
 @SecurityRequirement(name = "bearerAuth")
-@PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN')")
+@PreAuthorize("denyAll()")
 public class AdminProductController {
 
     private final ProductService productService;
@@ -49,6 +49,7 @@ public class AdminProductController {
 
     @Operation(summary = "List all products including drafts (filtered, paginated)")
     @GetMapping
+    @PreAuthorize("hasAuthority('permission:product.read')")
     public ApiResponse<PagedResponse<ProductListItemResponse>> getAllProducts(
             ProductFilter filter,
             @PageableDefault(
@@ -61,12 +62,14 @@ public class AdminProductController {
 
     @Operation(summary = "Get any product detail by ID (no status filter)")
     @GetMapping("/{id}")
+    @PreAuthorize("hasAuthority('permission:product.read')")
     public ApiResponse<ProductDetailResponse> getProduct(@PathVariable UUID id) {
         return ApiResponse.success(productService.getProductDetailAdmin(id));
     }
 
     @Operation(summary = "Create product")
     @PostMapping
+    @PreAuthorize("hasAuthority('permission:product.write')")
     public ApiResponse<ProductDetailResponse> createProduct(
             @Valid @RequestBody CreateProductRequest request) {
         return ApiResponse.created(productService.createProduct(request));
@@ -74,14 +77,36 @@ public class AdminProductController {
 
     @Operation(summary = "Update product")
     @PatchMapping("/{id}")
+    @PreAuthorize("hasAuthority('permission:product.write')")
     public ApiResponse<ProductDetailResponse> updateProduct(
             @PathVariable UUID id,
             @Valid @RequestBody UpdateProductRequest request) {
         return ApiResponse.success(productService.updateProduct(id, request));
     }
 
+    @PatchMapping("/{id}/quick-edit")
+    @PreAuthorize("hasAuthority('permission:product.write')")
+    public ApiResponse<ProductDetailResponse> quickEdit(@PathVariable UUID id,
+                                                       @Valid @RequestBody ProductQuickEditRequest request) {
+        return ApiResponse.success(productService.quickEdit(id, request));
+    }
+
+    @GetMapping("/{id}/return-policy/reset-preview")
+    @PreAuthorize("hasAuthority('permission:product.read')")
+    public ApiResponse<ProductReturnPolicyResetPreview> previewReset(@PathVariable UUID id) {
+        return ApiResponse.success(productService.previewReturnPolicyReset(id));
+    }
+
+    @PostMapping("/{id}/return-policy/reset")
+    @PreAuthorize("hasAuthority('permission:product.write')")
+    public ApiResponse<ProductDetailResponse> resetPolicy(@PathVariable UUID id,
+                                                         @Valid @RequestBody ProductReturnPolicyResetRequest request) {
+        return ApiResponse.success(productService.resetReturnPolicy(id, request));
+    }
+
     @Operation(summary = "Soft-delete product")
     @DeleteMapping("/{id}")
+    @PreAuthorize("hasAuthority('permission:product.write')")
     public ApiResponse<Void> deleteProduct(@PathVariable UUID id) {
         productService.deleteProduct(id);
         return ApiResponse.noContent();
@@ -89,6 +114,7 @@ public class AdminProductController {
 
     @Operation(summary = "Add URL-based media to a product or variant")
     @PostMapping("/{productId}/media")
+    @PreAuthorize("hasAuthority('permission:product.write')")
     public ApiResponse<MediaResponse> createMedia(
             @PathVariable UUID productId,
             @Valid @RequestBody CreateProductMediaRequest request) {
@@ -97,6 +123,7 @@ public class AdminProductController {
 
     @Operation(summary = "Partially update product media")
     @PatchMapping("/{productId}/media/{mediaId}")
+    @PreAuthorize("hasAuthority('permission:product.write')")
     public ApiResponse<MediaResponse> updateMedia(
             @PathVariable UUID productId,
             @PathVariable UUID mediaId,
@@ -106,6 +133,7 @@ public class AdminProductController {
 
     @Operation(summary = "Remove product media metadata without deleting the remote asset")
     @DeleteMapping("/{productId}/media/{mediaId}")
+    @PreAuthorize("hasAuthority('permission:product.write')")
     public ApiResponse<Void> deleteMedia(@PathVariable UUID productId, @PathVariable UUID mediaId) {
         productMediaService.deleteMedia(productId, mediaId);
         return ApiResponse.noContent();
@@ -115,6 +143,7 @@ public class AdminProductController {
 
     @Operation(summary = "List variants for a product")
     @GetMapping("/{productId}/variants")
+    @PreAuthorize("hasAuthority('permission:product.read')")
     public ApiResponse<List<VariantResponse>> getVariants(@PathVariable UUID productId,
                                                           @RequestParam(required = false) Boolean isDeleted,
                                                           @RequestParam(required = false) Boolean includeDeleted) {
@@ -123,6 +152,7 @@ public class AdminProductController {
 
     @Operation(summary = "Create variant for a product")
     @PostMapping("/{productId}/variants")
+    @PreAuthorize("hasAuthority('permission:product.write')")
     public ApiResponse<VariantResponse> createVariant(
             @PathVariable UUID productId,
             @Valid @RequestBody CreateVariantRequest request) {
@@ -131,6 +161,7 @@ public class AdminProductController {
 
     @Operation(summary = "Update variant")
     @PatchMapping("/{productId}/variants/{variantId}")
+    @PreAuthorize("hasAuthority('permission:product.write')")
     public ApiResponse<VariantResponse> updateVariant(
             @PathVariable UUID productId,
             @PathVariable UUID variantId,
@@ -140,6 +171,7 @@ public class AdminProductController {
 
     @Operation(summary = "Soft-delete variant")
     @DeleteMapping("/{productId}/variants/{variantId}")
+    @PreAuthorize("hasAuthority('permission:product.write')")
     public ApiResponse<Void> deleteVariant(
             @PathVariable UUID productId,
             @PathVariable UUID variantId) {
@@ -151,6 +183,7 @@ public class AdminProductController {
 
     @Operation(summary = "Rebuild products.search_text for FULLTEXT keyword search")
     @PostMapping("/search/reindex")
+    @PreAuthorize("hasAuthority('permission:product.reindex')")
     public ApiResponse<ReindexResult> reindexSearchText() {
         return ApiResponse.success(productSearchReindexService.reindexAll());
     }

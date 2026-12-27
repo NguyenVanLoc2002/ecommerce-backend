@@ -6,6 +6,14 @@
     <springProperty scope="context" name="APP_NAME"
                     source="spring.application.name" defaultValue="ecommerce"/>
 
+    <!-- These loggers can include query strings, signed URLs or request headers. -->
+    <logger name="org.springframework.security.web.FilterChainProxy" level="WARN"/>
+    <logger name="org.springframework.web.servlet.DispatcherServlet" level="WARN"/>
+    <logger name="software.amazon.awssdk.request" level="WARN"/>
+    <logger name="software.amazon.awssdk.auth" level="WARN"/>
+    <logger name="org.apache.http.headers" level="WARN"/>
+    <logger name="org.apache.http.wire" level="WARN"/>
+
     <!--
         %X{key} reads from MDC (Mapped Diagnostic Context).
         RequestLoggingFilter populates: requestId, user, method, uri.
@@ -111,7 +119,7 @@
 
     <!-- ─── Prod profile ─────────────────────────────────────────────────────── -->
 
-    <springProfile name="prod">
+    <springProfile name="prod | staging">
         <root level="WARN">
             <appender-ref ref="CONSOLE"/>
             <appender-ref ref="ASYNC_FILE"/>
@@ -144,4 +152,10 @@
         <logger name="org.springframework.cache" level="WARN"/>
     </springProfile>
 
+    <!-- Keep startup diagnostics visible before an environment has been selected. -->
+    <springProfile name="!dev &amp; !staging &amp; !prod &amp; !test">
+        <root level="WARN">
+            <appender-ref ref="CONSOLE"/>
+        </root>
+    </springProfile>
 </configuration>

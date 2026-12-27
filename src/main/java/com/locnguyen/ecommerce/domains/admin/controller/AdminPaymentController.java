@@ -35,7 +35,7 @@ import java.util.UUID;
 @RequiredArgsConstructor
 @RequestMapping(AppConstants.API_V1 + "/admin/payments")
 @SecurityRequirement(name = "bearerAuth")
-@PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN', 'STAFF')")
+@PreAuthorize("denyAll()")
 public class AdminPaymentController {
 
     private final PaymentService paymentService;
@@ -45,6 +45,7 @@ public class AdminPaymentController {
 
     @Operation(summary = "[Admin] List all payments (paginated, filterable)")
     @GetMapping
+    @PreAuthorize("hasAuthority('permission:payment.read')")
     public ApiResponse<PagedResponse<PaymentResponse>> getPayments(
             PaymentFilter filter,
             @PageableDefault(size = AppConstants.DEFAULT_PAGE_SIZE) Pageable pageable) {
@@ -53,18 +54,21 @@ public class AdminPaymentController {
 
     @Operation(summary = "[Admin] Get payment by ID")
     @GetMapping("/{id}")
+    @PreAuthorize("hasAuthority('permission:payment.read')")
     public ApiResponse<PaymentResponse> getById(@PathVariable UUID id) {
         return ApiResponse.success(paymentService.adminGetById(id));
     }
 
     @Operation(summary = "[Admin] Get payment by payment code")
     @GetMapping("/code/{code}")
+    @PreAuthorize("hasAuthority('permission:payment.read')")
     public ApiResponse<PaymentResponse> getByCode(@PathVariable String code) {
         return ApiResponse.success(paymentService.adminGetByCode(code));
     }
 
     @Operation(summary = "[Admin] Get payment by order ID")
     @GetMapping("/order/{orderId}")
+    @PreAuthorize("hasAuthority('permission:payment.read')")
     public ApiResponse<PaymentResponse> getByOrderId(@PathVariable UUID orderId) {
         return ApiResponse.success(paymentService.adminGetByOrderId(orderId));
     }
@@ -76,12 +80,14 @@ public class AdminPaymentController {
                     "Idempotent: calling again on an already-PAID payment is a no-op."
     )
     @PostMapping("/order/{orderId}/complete")
+    @PreAuthorize("hasAuthority('permission:payment.write')")
     public ApiResponse<PaymentResponse> completeCodPayment(@PathVariable UUID orderId) {
         return ApiResponse.success(paymentService.completeCodPayment(orderId));
     }
 
     @Operation(summary = "[Admin] Get transaction audit trail for a payment")
     @GetMapping("/{id}/transactions")
+    @PreAuthorize("hasAuthority('permission:payment.read')")
     public ApiResponse<List<TransactionResponse>> getTransactions(@PathVariable UUID id) {
         return ApiResponse.success(paymentService.getTransactions(id));
     }
@@ -94,7 +100,7 @@ public class AdminPaymentController {
                     "Requires ADMIN or SUPER_ADMIN role."
     )
     @PostMapping("/{id}/refund")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN')")
+    @PreAuthorize("hasAuthority('permission:payment.write.restricted')")
     public ApiResponse<RefundResponse> initiateRefund(
             @PathVariable UUID id,
             @Valid @RequestBody RefundRequest request) {
@@ -103,6 +109,7 @@ public class AdminPaymentController {
 
     @Operation(summary = "[Admin] List all refunds for a payment")
     @GetMapping("/{id}/refunds")
+    @PreAuthorize("hasAuthority('permission:payment.read')")
     public ApiResponse<List<RefundResponse>> getRefunds(@PathVariable UUID id) {
         return ApiResponse.success(paymentRefundService.getRefundsForPayment(id));
     }
@@ -114,7 +121,7 @@ public class AdminPaymentController {
                     "Requires ADMIN or SUPER_ADMIN role."
     )
     @PostMapping("/refunds/{refundCode}/complete")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN')")
+    @PreAuthorize("hasAuthority('permission:payment.write.restricted')")
     public ApiResponse<RefundResponse> completeRefund(
             @PathVariable String refundCode,
             @RequestParam(required = false) String providerRefundId) {
@@ -125,18 +132,21 @@ public class AdminPaymentController {
 
     @Operation(summary = "[Admin] List webhook logs for a payment")
     @GetMapping("/{id}/webhook-logs")
+    @PreAuthorize("hasAuthority('permission:payment.read')")
     public ApiResponse<List<WebhookLogResponse>> getWebhookLogs(@PathVariable UUID id) {
         return ApiResponse.success(paymentWebhookService.getLogsForPayment(id));
     }
 
     @Operation(summary = "[Admin] Get MoMo payment provider configuration")
     @GetMapping("/integration/momo")
+    @PreAuthorize("hasAuthority('permission:payment.read')")
     public ApiResponse<MomoPaymentConfigResponse> getMomoConfig() {
         return ApiResponse.success(paymentConfigService.getMomoConfig());
     }
 
     @Operation(summary = "[Admin] Save MoMo payment provider configuration")
     @PutMapping("/integration/momo")
+    @PreAuthorize("hasAuthority('permission:payment.write')")
     public ApiResponse<MomoPaymentConfigResponse> updateMomoConfig(
             @Valid @RequestBody MomoPaymentConfigRequest request) {
         return ApiResponse.success(paymentConfigService.updateMomoConfig(request));
@@ -144,12 +154,14 @@ public class AdminPaymentController {
 
     @Operation(summary = "[Admin] Get PayPal payment provider configuration")
     @GetMapping("/integration/paypal")
+    @PreAuthorize("hasAuthority('permission:payment.read')")
     public ApiResponse<PaypalPaymentConfigResponse> getPaypalConfig() {
         return ApiResponse.success(paymentConfigService.getPaypalConfig());
     }
 
     @Operation(summary = "[Admin] Save PayPal payment provider configuration")
     @PutMapping("/integration/paypal")
+    @PreAuthorize("hasAuthority('permission:payment.write')")
     public ApiResponse<PaypalPaymentConfigResponse> updatePaypalConfig(
             @Valid @RequestBody PaypalPaymentConfigRequest request) {
         return ApiResponse.success(paymentConfigService.updatePaypalConfig(request));

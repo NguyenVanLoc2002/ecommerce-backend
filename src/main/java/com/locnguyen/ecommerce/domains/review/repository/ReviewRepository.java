@@ -3,11 +3,13 @@ package com.locnguyen.ecommerce.domains.review.repository;
 import com.locnguyen.ecommerce.domains.review.dto.RatingCount;
 import com.locnguyen.ecommerce.domains.review.entity.Review;
 import com.locnguyen.ecommerce.domains.review.enums.ReviewStatus;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.EntityGraph;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.data.jpa.domain.Specification;
@@ -22,6 +24,14 @@ public interface ReviewRepository extends JpaRepository<Review, UUID>, JpaSpecif
     boolean existsByOrderItemId(UUID orderItemId);
 
     Optional<Review> findByIdAndDeletedFalse(UUID id);
+
+    Optional<Review> findByIdAndCustomerIdAndDeletedFalse(UUID id, UUID customerId);
+
+    Optional<Review> findByIdAndProductIdAndStatusAndDeletedFalse(UUID id, UUID productId, ReviewStatus status);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT r FROM Review r WHERE r.id = :id AND r.deleted = false")
+    Optional<Review> findForModeration(@Param("id") UUID id);
 
     // The unique order-item constraint applies to every stored review, including soft-deleted reviews.
     @Query("SELECT r.orderItem.id FROM Review r WHERE r.customer.id = :customerId AND r.orderItem.order.id = :orderId")

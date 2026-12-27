@@ -12,17 +12,19 @@ import org.springframework.web.bind.annotation.*;
 
 @RestController
 @RequestMapping(AppConstants.API_V1 + "/admin/shipping/free-shipping-policy")
-@PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN')")
 @RequiredArgsConstructor
+@PreAuthorize("denyAll()")
 public class FreeShippingPolicyController {
     private final FreeShippingPolicyService service;
 
     @GetMapping
+    @PreAuthorize("hasAuthority('permission:shipping.free.read')")
     public ApiResponse<Policy> get() {
         return ApiResponse.success(service.get());
     }
 
     @PutMapping
+    @PreAuthorize("hasAuthority('permission:shipping.free.write')")
     public ApiResponse<Policy> update(@Valid @RequestBody Change change) {
         return ApiResponse.success(service.update(change));
     }

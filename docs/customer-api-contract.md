@@ -234,7 +234,7 @@ These non-admin paths exist in code but are admin/staff endpoints, not customer 
   - `id`, `email`, `firstName`, `lastName`, `phoneNumber`
   - `status`, `roles`
   - `emailVerified` (boolean, false until the dedicated OTP flow succeeds)
-  - `customerId`, `gender`, `birthDate`, `avatarUrl`, `loyaltyPoints`
+  - `customerId`, `gender`, `birthDate`, `avatarUrl`, `loyaltyPoints`, `membership`
   - `createdAt`
 - `UpdateProfileRequest`
   - `firstName`: optional, max 100
@@ -249,6 +249,13 @@ These non-admin paths exist in code but are admin/staff endpoints, not customer 
 - Description: get current user profile
 - Response:
   - `ApiResponse<UserProfileResponse>`
+
+For a customer profile, `membership` provides `availablePoints`, `qualifyingPoints`, `tier`, `nextTier`, `pointsToNextTier`, and `progressPercent`. `loyaltyPoints` remains the available balance for existing clients. `DIAMOND` returns `nextTier: null`, `pointsToNextTier: 0`, and `progressPercent: 100`. Profiles on older Backend versions may omit `membership`.
+
+### GET `/api/v1/loyalty/ledger`
+
+- Access is limited to the authenticated customer's own history.
+- The response wraps `PagedResponse<LedgerEntry>`. Filters, ordering, and nullable fields are defined in [Customer membership](customer-membership.md#membership-api).
 
 ### PATCH `/api/v1/me`
 
@@ -270,20 +277,21 @@ These non-admin paths exist in code but are admin/staff endpoints, not customer 
   - `streetAddress`, `ward`, `district`, `city`, `postalCode`
   - `addressType`, `isDefault`, `label`, `fullAddress`
   - `createdAt`
+  - `isDefault` is the persisted default flag. The response also includes the legacy `default` key with the same value. Send `isDefault` in requests.
 - `CreateAddressRequest`
   - `receiverName`: required, max 100
   - `phoneNumber`: required, `@PhoneNumber`
   - `streetAddress`: required, max 255
-  - `ward`: required, max 100
-  - `district`: required, max 100
-  - `city`: required, max 100
+  - `provinceCode`: required, 2 digits as a string
+  - `wardCode`: required, 5 digits as a string, active within the province
   - `postalCode`: optional, max 20
   - `addressType`: required
   - `isDefault`: optional
   - `label`: optional, max 50
 - `UpdateAddressRequest`
   - partial update version of:
-  - `receiverName`, `phoneNumber`, `streetAddress`, `ward`, `district`, `city`, `postalCode`, `addressType`, `isDefault`, `label`
+  - `receiverName`, `phoneNumber`, `streetAddress`, `provinceCode`, `wardCode`, `postalCode`, `addressType`, `isDefault`, `label`
+  - To change location, send both codes. For other edits, omit both codes. Backend resolves the names.
 
 ### GET `/api/v1/addresses`
 
@@ -877,6 +885,9 @@ An exchange replacement can appear in the order history with paymentMethod EXCHA
 
 ## 12. Reviews
 
+The [review image contract](review-media-contract.md) documents upload, `mediaAssetIds`, attachment metadata and read permissions under BE #116.
+The [private asset contract](private-asset-storage.md) covers optional review videos, resumable uploads and private return PDFs under BE #47.
+
 ### DTOs
 
 - `CreateReviewRequest`
@@ -940,13 +951,14 @@ An exchange replacement can appear in the order history with paymentMethod EXCHA
 
 ### GET `/api/v1/reviews/product/{productId}`
 
-- Access: public
-- Description: list approved reviews for one product
+- Access: authenticated
+- Description: list approved, non-deleted reviews for one product
 - Filters:
   - practical filters: `minRating`, `maxRating`
   - the service overrides:
     - `productId` from the path
     - `status=APPROVED`
+    - `isDeleted=false`, `includeDeleted=false`
 - Pagination:
   - `page`, `size`, `sort`
   - controller default: `size=20`
@@ -1028,3 +1040,7 @@ See [Cart shipping and VAT presentation](cart-free-shipping-and-vat.md) for opti
 See [Shipping policy API](shipping-policy.md#api) for versioned publication, live visibility and permissions.
 
 See also [Vietnam province/ward lookup](address-catalog.md) for the independent reference-data APIs.
+
+## Loyalty Redemption
+
+Xem [hợp đồng đổi quà và lịch sử điểm](loyalty-redemption-api.md) và [OpenAPI](loyalty-redemption-openapi.yaml).

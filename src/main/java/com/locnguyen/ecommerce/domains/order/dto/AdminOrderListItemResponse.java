@@ -39,6 +39,7 @@ public class AdminOrderListItemResponse {
     private ShipmentStatus shipmentStatus;
     private String carrier;
     private String trackingNumber;
+    private boolean shipmentCreationEligible;
     private String attention;
     private String attentionReason;
 

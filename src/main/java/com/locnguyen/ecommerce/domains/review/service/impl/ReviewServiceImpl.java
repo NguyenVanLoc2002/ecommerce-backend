@@ -17,6 +17,13 @@ import com.locnguyen.ecommerce.domains.review.dto.CreateReviewRequest;
 import com.locnguyen.ecommerce.domains.review.dto.ModerateReviewRequest;
 import com.locnguyen.ecommerce.domains.review.dto.RatingCount;
 import com.locnguyen.ecommerce.domains.review.dto.ReviewFilter;
+import com.locnguyen.ecommerce.domains.review.dto.ReviewImageContent;
+import com.locnguyen.ecommerce.domains.review.dto.ReviewMediaResponse;
+import com.locnguyen.ecommerce.domains.storedasset.dto.AssetDownload;
+import com.locnguyen.ecommerce.domains.storedasset.dto.AssetMetadata;
+import com.locnguyen.ecommerce.domains.storedasset.model.AssetScope;
+import com.locnguyen.ecommerce.domains.storedasset.model.AssetPurpose;
+import com.locnguyen.ecommerce.domains.storedasset.service.AssetAttachments;
 import com.locnguyen.ecommerce.domains.review.dto.ReviewResponse;
 import com.locnguyen.ecommerce.domains.review.dto.UpdateReviewStatusRequest;
 import com.locnguyen.ecommerce.domains.review.entity.Review;
@@ -24,6 +31,7 @@ import com.locnguyen.ecommerce.domains.review.enums.ReviewStatus;
 import com.locnguyen.ecommerce.domains.review.mapper.ReviewMapper;
 import com.locnguyen.ecommerce.domains.review.repository.ReviewRepository;
 import com.locnguyen.ecommerce.domains.review.service.ReviewService;
+import com.locnguyen.ecommerce.domains.review.service.impl.ReviewMediaService.Audience;
 import com.locnguyen.ecommerce.domains.review.specification.ReviewSpecification;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -31,6 +39,8 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -46,6 +56,9 @@ public class ReviewServiceImpl implements ReviewService {
     private final ReviewMapper reviewMapper;
     private final NotificationService notificationService;
     private final AuditLogService auditLogService;
+    private final ReviewMediaService reviewMedia;
+    private final AssetAttachments privateAssets;
+    private final TransactionTemplate transactions;
 
     // ─── Customer operations ─────────────────────────────────────────────────
 
@@ -61,29 +74,17 @@ public class ReviewServiceImpl implements ReviewService {
      */
     @Transactional
     public ReviewResponse createReview(Customer customer, CreateReviewRequest request) {
-        // 1. Load order item
-        OrderItem orderItem = orderItemRepository.findById(request.getOrderItemId())
-                .orElseThrow(() -> new AppException(ErrorCode.REVIEW_NOT_ELIGIBLE));
-
-        // 2. Ownership check — use ORDER_NOT_FOUND to avoid leaking existence
-        Order order = orderItem.getOrder();
-        if (!order.getCustomer().getId().equals(customer.getId())) {
-            throw new AppException(ErrorCode.ORDER_NOT_FOUND);
-        }
-
-        // 3. Order must be COMPLETED
-        if (order.getStatus() != OrderStatus.COMPLETED) {
-            throw new AppException(ErrorCode.REVIEW_NOT_ELIGIBLE);
-        }
-
-        // 4. Duplicate check
-        if (reviewRepository.existsByOrderItemId(orderItem.getId())) {
-            throw new AppException(ErrorCode.REVIEW_ALREADY_EXISTS);
+        OrderItem orderItem = eligibleOrderItem(customer.getId(), request.getOrderItemId(), true);
+        Customer author = orderItem.getOrder().getCustomer();
+        var videoIds = request.getVideoAssetIds() == null ? List.<UUID>of() : request.getVideoAssetIds();
+        int imageCount = request.getMediaAssetIds() == null ? 0 : request.getMediaAssetIds().size();
+        if (imageCount + videoIds.size() > CreateReviewRequest.MAX_MEDIA_ASSETS) {
+            throw new AppException(ErrorCode.BAD_REQUEST, "Too many review attachments");
         }
 
         // 5. Persist review
         Review review = new Review();
-        review.setCustomer(customer);
+        review.setCustomer(author);
         review.setProduct(orderItem.getVariant().getProduct());
         review.setVariant(orderItem.getVariant());
         review.setOrderItem(orderItem);
@@ -92,10 +93,13 @@ public class ReviewServiceImpl implements ReviewService {
         review.setStatus(ReviewStatus.PENDING);
 
         review = reviewRepository.save(review);
+        reviewMedia.attach(request.getMediaAssetIds(), review.getId(), author.getId(), orderItem.getId());
+        privateAssets.attach(new AssetScope(author.getId(), AssetPurpose.REVIEW_VIDEO, orderItem.getId(), false),
+                review.getId(), videoIds, imageCount);
 
         // 6. Notify customer that review is under moderation
         notificationService.send(
-                customer,
+                author,
                 NotificationType.REVIEW_SUBMITTED,
                 "Review submitted",
                 "Your review for \"" + orderItem.getProductName() + "\" has been submitted and is under review.",
@@ -104,27 +108,97 @@ public class ReviewServiceImpl implements ReviewService {
         );
 
         log.info("Review submitted: id={} customerId={} orderItemId={} rating={}",
-                review.getId(), customer.getId(), orderItem.getId(), request.getRating());
+                review.getId(), author.getId(), orderItem.getId(), request.getRating());
         auditLogService.log(AuditAction.REVIEW_SUBMITTED, "REVIEW", String.valueOf(review.getId()),
                 "orderItemId=" + orderItem.getId() + " rating=" + request.getRating());
 
-        return reviewMapper.toResponse(review);
+        return detail(review, Audience.OWNER);
+    }
+
+    @Override
+    public ReviewMediaResponse.Upload uploadImage(Customer customer, UUID orderItemId, MultipartFile file) {
+        UUID customerId = customer.getId();
+        transactions.executeWithoutResult(status -> eligibleOrderItem(customerId, orderItemId, false));
+        return reviewMedia.upload(customerId, orderItemId, file, () -> eligibleOrderItem(customerId, orderItemId, true));
+    }
+
+    @Override
+    @Transactional
+    public void requireVideoUpload(UUID customerId, UUID orderItemId) {
+        eligibleOrderItem(customerId, orderItemId, true);
+    }
+
+    @Override
+    public AssetDownload ownVideo(UUID customerId, UUID reviewId, UUID assetId) {
+        reviewRepository.findByIdAndCustomerIdAndDeletedFalse(reviewId, customerId)
+                .orElseThrow(() -> new AppException(ErrorCode.REVIEW_NOT_FOUND));
+        return privateAssets.download(AssetPurpose.REVIEW_VIDEO, reviewId, assetId, "owner");
+    }
+
+    @Override
+    public AssetDownload productVideo(UUID productId, UUID reviewId, UUID assetId) {
+        reviewRepository.findByIdAndProductIdAndStatusAndDeletedFalse(reviewId, productId, ReviewStatus.APPROVED)
+                .orElseThrow(() -> new AppException(ErrorCode.REVIEW_NOT_FOUND));
+        return privateAssets.download(AssetPurpose.REVIEW_VIDEO, reviewId, assetId, "storefront");
+    }
+
+    @Override
+    public AssetDownload moderationVideo(UUID reviewId, UUID assetId) {
+        findOrThrow(reviewId);
+        return privateAssets.download(AssetPurpose.REVIEW_VIDEO, reviewId, assetId, "moderator");
+    }
+
+    @Override
+    public AssetDownload moderationVideoPoster(UUID reviewId, UUID assetId) {
+        findOrThrow(reviewId);
+        return privateAssets.downloadReviewPoster(reviewId, assetId);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public ReviewResponse getMyReview(Customer customer, UUID reviewId) {
+        return detail(reviewRepository.findByIdAndCustomerIdAndDeletedFalse(reviewId, customer.getId())
+                .orElseThrow(() -> new AppException(ErrorCode.REVIEW_NOT_FOUND)), Audience.OWNER);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public ReviewResponse getProductReview(UUID productId, UUID reviewId) {
+        return detail(reviewRepository.findByIdAndProductIdAndStatusAndDeletedFalse(reviewId, productId, ReviewStatus.APPROVED)
+                .orElseThrow(() -> new AppException(ErrorCode.REVIEW_NOT_FOUND)), Audience.STOREFRONT);
+    }
+
+    @Override
+    public ReviewImageContent readOwnImage(Customer customer, UUID reviewId, UUID assetId, boolean thumbnail) {
+        return reviewMedia.read(reviewId, assetId, customer.getId(), null, thumbnail);
+    }
+
+    @Override
+    public ReviewImageContent readProductImage(UUID productId, UUID reviewId, UUID assetId, boolean thumbnail) {
+        return reviewMedia.read(reviewId, assetId, null, productId, thumbnail);
+    }
+
+    @Override
+    public ReviewImageContent readModerationImage(UUID reviewId, UUID assetId, boolean thumbnail) {
+        return reviewMedia.read(reviewId, assetId, null, null, thumbnail);
     }
 
     // ─── Read operations ─────────────────────────────────────────────────────
 
     @Transactional(readOnly = true)
     public ReviewResponse getReviewById(UUID id) {
-        return reviewMapper.toResponse(findOrThrow(id));
+        return detail(findOrThrow(id), Audience.MODERATOR);
     }
 
-    /** Returns APPROVED reviews for a product — public endpoint. Supports rating filter. */
+    /** Returns active APPROVED reviews for a product. Supports rating filters. */
     @Transactional(readOnly = true)
     public PagedResponse<ReviewResponse> getProductReviews(UUID productId, ReviewFilter filter, Pageable pageable) {
         filter.setProductId(productId);
         filter.setStatus(ReviewStatus.APPROVED);
+        filter.setIncludeDeleted(false);
+        filter.setIsDeleted(false);
         Page<Review> page = reviewRepository.findAll(ReviewSpecification.withFilter(filter), pageable);
-        return PagedResponse.of(page.map(reviewMapper::toResponse));
+        return pageWithMedia(page, Audience.STOREFRONT);
     }
 
     @Override
@@ -139,7 +213,7 @@ public class ReviewServiceImpl implements ReviewService {
         Page<Review> page = rating == null
                 ? reviewRepository.findByCustomerIdAndDeletedFalseOrderByCreatedAtDesc(customer.getId(), pageable)
                 : reviewRepository.findByCustomerIdAndDeletedFalseAndRatingOrderByCreatedAtDesc(customer.getId(), rating, pageable);
-        return PagedResponse.of(page.map(reviewMapper::toResponse));
+        return pageWithMedia(page, Audience.OWNER);
     }
 
     @Override
@@ -155,14 +229,14 @@ public class ReviewServiceImpl implements ReviewService {
             filter.setStatus(ReviewStatus.PENDING);
         }
         Page<Review> page = reviewRepository.findAll(ReviewSpecification.withFilter(filter), pageable);
-        return PagedResponse.of(page.map(reviewMapper::toResponse));
+        return pageWithMedia(page, Audience.MODERATOR);
     }
 
     /** Admin list: any status, fully filterable. */
     @Transactional(readOnly = true)
     public PagedResponse<ReviewResponse> listReviews(ReviewFilter filter, Pageable pageable) {
         Page<Review> page = reviewRepository.findAll(ReviewSpecification.withFilter(filter), pageable);
-        return PagedResponse.of(page.map(reviewMapper::toResponse));
+        return pageWithMedia(page, Audience.MODERATOR);
     }
 
     /** Admin lookup by ID — alias for {@link #getReviewById(Long)}. */
@@ -193,7 +267,8 @@ public class ReviewServiceImpl implements ReviewService {
      */
     @Transactional
     public ReviewResponse moderateReview(UUID reviewId, ModerateReviewRequest request) {
-        Review review = findOrThrow(reviewId);
+        Review review = reviewRepository.findForModeration(reviewId)
+                .orElseThrow(() -> new AppException(ErrorCode.REVIEW_NOT_FOUND));
         String actor = SecurityUtils.getCurrentUsernameOrSystem();
 
         if (review.getStatus() != ReviewStatus.PENDING) {
@@ -217,31 +292,29 @@ public class ReviewServiceImpl implements ReviewService {
         String productName = review.getVariant().getProduct().getName();
 
         if (newStatus == ReviewStatus.APPROVED) {
-            notificationService.send(
+            notificationService.recordReviewModeration(
                     customer,
                     NotificationType.REVIEW_APPROVED,
                     "Review approved",
                     "Your review for \"" + productName + "\" has been approved and is now visible.",
-                    review.getId(),
-                    "REVIEW"
+                    review.getId()
             );
-            auditLogService.log(AuditAction.REVIEW_APPROVED, "REVIEW", String.valueOf(reviewId));
+            auditLogService.logInTransaction(AuditAction.REVIEW_APPROVED, "REVIEW", String.valueOf(reviewId), null);
         } else {
             String noteDetail = request.getAdminNote() != null ? " Reason: " + request.getAdminNote() : "";
-            notificationService.send(
+            notificationService.recordReviewModeration(
                     customer,
                     NotificationType.REVIEW_REJECTED,
                     "Review not published",
                     "Your review for \"" + productName + "\" could not be published." + noteDetail,
-                    review.getId(),
-                    "REVIEW"
+                    review.getId()
             );
-            auditLogService.log(AuditAction.REVIEW_REJECTED, "REVIEW", String.valueOf(reviewId),
+            auditLogService.logInTransaction(AuditAction.REVIEW_REJECTED, "REVIEW", String.valueOf(reviewId),
                     "adminNote=" + request.getAdminNote());
         }
 
         log.info("Review moderated: id={} status={} by={}", reviewId, newStatus, actor);
-        return reviewMapper.toResponse(review);
+        return detail(review, Audience.MODERATOR);
     }
 
     /**
@@ -249,14 +322,71 @@ public class ReviewServiceImpl implements ReviewService {
      */
     @Transactional
     public void deleteReview(UUID reviewId) {
-        Review review = findOrThrow(reviewId);
+        Review review = reviewRepository.findForModeration(reviewId)
+                .orElseThrow(() -> new AppException(ErrorCode.REVIEW_NOT_FOUND));
         String actor = SecurityUtils.getCurrentUsernameOrSystem();
         review.softDelete(actor);
         reviewRepository.save(review);
+        privateAssets.expireAttachments(AssetPurpose.REVIEW_VIDEO, reviewId, java.time.Instant.now());
         log.info("Review soft-deleted: id={} by={}", reviewId, actor);
     }
 
     // ─── Helpers ─────────────────────────────────────────────────────────────
+
+    private OrderItem eligibleOrderItem(UUID customerId, UUID orderItemId, boolean lock) {
+        OrderItem item = (lock ? orderItemRepository.lockById(orderItemId) : orderItemRepository.findById(orderItemId))
+                .orElseThrow(() -> new AppException(ErrorCode.REVIEW_NOT_ELIGIBLE));
+        Order order = item.getOrder();
+        if (!order.getCustomer().getId().equals(customerId)) {
+            throw new AppException(ErrorCode.ORDER_NOT_FOUND);
+        }
+        if (order.getStatus() != OrderStatus.COMPLETED) {
+            throw new AppException(ErrorCode.REVIEW_NOT_ELIGIBLE);
+        }
+        if (reviewRepository.existsByOrderItemId(orderItemId)) {
+            throw new AppException(ErrorCode.REVIEW_ALREADY_EXISTS);
+        }
+        return item;
+    }
+
+    private ReviewResponse detail(Review review, Audience audience) {
+        var attachments = reviewMedia.findAttachments(List.of(review));
+        var videos = privateAssets.list(AssetPurpose.REVIEW_VIDEO, List.of(review.getId()));
+        var response = reviewMedia.addMetadata(reviewMapper.toResponse(review),
+                attachments.getOrDefault(review.getId(), List.of()), audience, true);
+        return addVideoMetadata(response, videos.getOrDefault(review.getId(), List.of()), audience, true);
+    }
+
+    private PagedResponse<ReviewResponse> pageWithMedia(Page<Review> page, Audience audience) {
+        var attachments = reviewMedia.findAttachments(page.getContent());
+        var videos = privateAssets.list(AssetPurpose.REVIEW_VIDEO,
+                page.getContent().stream().filter(review -> !review.isDeleted()).map(Review::getId).toList());
+        return PagedResponse.of(page.map(review -> addVideoMetadata(
+                reviewMedia.addMetadata(reviewMapper.toResponse(review),
+                        attachments.getOrDefault(review.getId(), List.of()), audience, false),
+                videos.getOrDefault(review.getId(), List.of()), audience, false)));
+    }
+
+    private ReviewResponse addVideoMetadata(ReviewResponse response, List<AssetMetadata> videos,
+                                            Audience audience, boolean detail) {
+        response.setMediaCount(response.getMediaCount() + videos.size());
+        if (!detail || videos.isEmpty()) return response;
+        String prefix = switch (audience) {
+            case OWNER -> "/reviews/my/";
+            case MODERATOR -> "/admin/reviews/";
+            case STOREFRONT -> "/reviews/product/" + response.getProductId() + "/";
+        };
+        var all = new java.util.ArrayList<>(response.getMedia());
+        for (AssetMetadata item : videos) {
+            String url = com.locnguyen.ecommerce.common.constants.AppConstants.API_V1 + prefix + response.getId()
+                    + "/videos/" + item.assetId();
+            String posterUrl = audience == Audience.MODERATOR && item.hasPoster() ? url + "/poster" : null;
+            all.add(new ReviewMediaResponse(item.assetId(), "VIDEO", item.contentType(), Math.toIntExact(item.sizeBytes()),
+                    item.width(), item.height(), item.position(), url, null, item.durationMillis(), posterUrl));
+        }
+        response.setMedia(List.copyOf(all));
+        return response;
+    }
 
     private Review findOrThrow(UUID id) {
         return reviewRepository.findByIdAndDeletedFalse(id)

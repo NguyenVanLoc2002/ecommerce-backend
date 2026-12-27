@@ -23,13 +23,14 @@ import java.util.UUID;
 @RequiredArgsConstructor
 @RequestMapping(AppConstants.API_V1 + "/admin/carriers")
 @SecurityRequirement(name = "bearerAuth")
-@PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN', 'STAFF')")
+@PreAuthorize("denyAll()")
 public class AdminCarrierController {
 
     private final CarrierService carrierService;
 
     @Operation(summary = "List carriers")
     @GetMapping
+    @PreAuthorize("hasAuthority('permission:carrier.read')")
     public ApiResponse<PagedResponse<CarrierResponse>> getCarriers(
             @ModelAttribute CarrierFilter filter,
             @PageableDefault(size = AppConstants.DEFAULT_PAGE_SIZE, sort = "createdAt") Pageable pageable) {
@@ -38,6 +39,7 @@ public class AdminCarrierController {
 
     @Operation(summary = "Get carrier by ID")
     @GetMapping("/{id}")
+    @PreAuthorize("hasAuthority('permission:carrier.read')")
     public ApiResponse<CarrierResponse> getCarrierById(@PathVariable UUID id) {
         return ApiResponse.success(carrierService.getCarrierById(id));
     }
@@ -45,12 +47,14 @@ public class AdminCarrierController {
     @Operation(summary = "Create carrier")
     @ResponseStatus(HttpStatus.CREATED)
     @PostMapping
+    @PreAuthorize("hasAuthority('permission:carrier.write')")
     public ApiResponse<CarrierResponse> createCarrier(@Valid @RequestBody CreateCarrierRequest request) {
         return ApiResponse.created(carrierService.createCarrier(request));
     }
 
     @Operation(summary = "Update carrier")
     @PatchMapping("/{id}")
+    @PreAuthorize("hasAuthority('permission:carrier.write')")
     public ApiResponse<CarrierResponse> updateCarrier(
             @PathVariable UUID id,
             @Valid @RequestBody UpdateCarrierRequest request) {
@@ -59,6 +63,7 @@ public class AdminCarrierController {
 
     @Operation(summary = "Save carrier config")
     @PutMapping("/{id}/config")
+    @PreAuthorize("hasAuthority('permission:carrier.write')")
     public ApiResponse<CarrierResponse> updateConfig(
             @PathVariable UUID id,
             @Valid @RequestBody UpdateCarrierConfigRequest request) {
@@ -67,6 +72,7 @@ public class AdminCarrierController {
 
     @Operation(summary = "Enable or disable a carrier")
     @PatchMapping("/{id}/toggle")
+    @PreAuthorize("hasAuthority('permission:carrier.write')")
     public ApiResponse<CarrierResponse> toggleCarrier(
             @PathVariable UUID id,
             @Valid @RequestBody ToggleCarrierRequest request) {
@@ -75,12 +81,14 @@ public class AdminCarrierController {
 
     @Operation(summary = "Get typed AhaMove integration config")
     @GetMapping("/{id}/integration/ahamove")
+    @PreAuthorize("hasAuthority('permission:carrier.read')")
     public ApiResponse<AhamoveIntegrationResponse> getAhamoveIntegration(@PathVariable UUID id) {
         return ApiResponse.success(carrierService.getAhamoveIntegration(id));
     }
 
     @Operation(summary = "Save typed AhaMove integration config")
     @PutMapping("/{id}/integration/ahamove")
+    @PreAuthorize("hasAuthority('permission:carrier.write')")
     public ApiResponse<AhamoveIntegrationResponse> updateAhamoveIntegration(
             @PathVariable UUID id,
             @Valid @RequestBody UpdateAhamoveIntegrationRequest request) {
@@ -89,6 +97,7 @@ public class AdminCarrierController {
 
     @Operation(summary = "Test AhaMove API connection")
     @PostMapping("/{id}/integration/ahamove/test-connection")
+    @PreAuthorize("hasAuthority('permission:carrier.write')")
     public ApiResponse<AhamoveConnectionTestResponse> testAhamoveConnection(
             @PathVariable UUID id,
             @Valid @RequestBody(required = false) TestAhamoveConnectionRequest request) {
@@ -98,12 +107,14 @@ public class AdminCarrierController {
 
     @Operation(summary = "Generate and save a new AhaMove webhook token")
     @PostMapping("/{id}/integration/ahamove/webhook-token")
+    @PreAuthorize("hasAuthority('permission:carrier.write')")
     public ApiResponse<AhamoveWebhookTokenResponse> generateAhamoveWebhookToken(@PathVariable UUID id) {
         return ApiResponse.success(carrierService.generateAhamoveWebhookToken(id));
     }
 
     @Operation(summary = "Get AhaMove webhook setup instructions")
     @GetMapping("/{id}/integration/ahamove/webhook-setup")
+    @PreAuthorize("hasAuthority('permission:carrier.read')")
     public ApiResponse<AhamoveWebhookSetupResponse> getAhamoveWebhookSetup(@PathVariable UUID id) {
         return ApiResponse.success(carrierService.getAhamoveWebhookSetup(id));
     }

@@ -44,6 +44,9 @@ public class StockMovement extends BaseEntity {
     @Column(name = "reference_id", length = 100)
     private String referenceId;
 
+    @Column(name = "source_row")
+    private Integer sourceRow;
+
     @Column(name = "note", length = 500)
     private String note;
 
@@ -64,4 +67,24 @@ public class StockMovement extends BaseEntity {
 
     @Column(name = "after_available", nullable = false)
     private Integer afterAvailable = 0;
+
+    public static StockMovement capture(Inventory inventory, StockMovementType type, int quantity,
+                                        int beforeOnHand, int beforeReserved, String note,
+                                        String referenceType, String referenceId) {
+        var movement = new StockMovement();
+        movement.setVariant(inventory.getVariant());
+        movement.setWarehouse(inventory.getWarehouse());
+        movement.setMovementType(type);
+        movement.setQuantity(quantity);
+        movement.setReferenceType(referenceType);
+        movement.setReferenceId(referenceId);
+        movement.setNote(note);
+        movement.setBeforeOnHand(beforeOnHand);
+        movement.setBeforeReserved(beforeReserved);
+        movement.setBeforeAvailable(beforeOnHand - beforeReserved);
+        movement.setAfterOnHand(inventory.getOnHand());
+        movement.setAfterReserved(inventory.getReserved());
+        movement.setAfterAvailable(inventory.getAvailable());
+        return movement;
+    }
 }
