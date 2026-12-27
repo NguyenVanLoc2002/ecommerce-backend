@@ -80,6 +80,10 @@ public class EffectivePermissions {
                 "shipment.exceptions.close").contains(code);
     }
 
+    public static boolean isLoyaltyOperationsPermission(String code) {
+        return Set.of("loyalty.assignment.manage", "loyalty.preparation.write", "loyalty.report.read").contains(code);
+    }
+
     public static boolean isFinancePermission(String code) {
         return "finance.read".equals(code);
     }
@@ -118,6 +122,13 @@ public class EffectivePermissions {
     }
 
     public boolean canUseScope(Set<RoleName> roles, Scope scope, Definition definition) {
+        if (isLoyaltyOperationsPermission(definition.code())) {
+            if (!Scope.GLOBAL.equals(scope) || roles.contains(RoleName.CUSTOMER)) {
+                return false;
+            }
+            boolean manager = roles.contains(RoleName.ADMIN) || roles.contains(RoleName.SUPER_ADMIN);
+            return manager || ("loyalty.preparation.write".equals(definition.code()) && roles.contains(RoleName.STAFF));
+        }
         if (isIndependentRefundPermission(definition.code()) || isFinancePermission(definition.code())) {
             return Scope.GLOBAL.equals(scope) && !roles.contains(RoleName.CUSTOMER)
                     && (roles.contains(RoleName.ADMIN) || roles.contains(RoleName.SUPER_ADMIN));
@@ -186,7 +197,7 @@ public class EffectivePermissions {
                 // even if malformed data or an old writer inserts a role-wide grant.
                 .filter(role -> !"shipping.policy.read".equals(definition.code()) || role != RoleName.STAFF)
                 .filter(role -> !isShipmentExceptionPermission(definition.code()) && !isIndependentRefundPermission(definition.code())
-                        && !isFinancePermission(definition.code()))
+                        && !isFinancePermission(definition.code()) && !isLoyaltyOperationsPermission(definition.code()))
                 .sorted().toList();
         Effect effect = override == null ? null : override.effect();
         boolean eligible = canUseScope(account.roles(), scope, definition);
@@ -223,6 +234,9 @@ public class EffectivePermissions {
     }
 
     public void setRoleGrant(RoleName role, String code, boolean granted) {
+        if (granted && isLoyaltyOperationsPermission(code)) {
+            throw new AppException(ErrorCode.FORBIDDEN, "Loyalty operations permissions are per-account only");
+        }
         if (granted && isFinancePermission(code)) {
             throw new AppException(ErrorCode.FORBIDDEN, "Finance permission is per-account only");
         }

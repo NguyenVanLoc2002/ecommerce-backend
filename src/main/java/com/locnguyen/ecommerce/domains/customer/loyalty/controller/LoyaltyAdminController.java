@@ -6,6 +6,10 @@ import com.locnguyen.ecommerce.common.constants.AppConstants;
 import com.locnguyen.ecommerce.common.response.ApiResponse;
 import com.locnguyen.ecommerce.common.response.PagedResponse;
 import com.locnguyen.ecommerce.domains.customer.loyalty.dto.LoyaltyDtos.*;
+import com.locnguyen.ecommerce.domains.customer.loyalty.dto.LoyaltyOperationsModels.*;
+import com.locnguyen.ecommerce.domains.customer.loyalty.service.LoyaltyOperations;
+import com.locnguyen.ecommerce.domains.customer.loyalty.service.LoyaltyReports;
+import java.util.List;
 import com.locnguyen.ecommerce.domains.customer.loyalty.service.LoyaltyAccess;
 import com.locnguyen.ecommerce.domains.customer.loyalty.service.LoyaltyCatalog;
 import com.locnguyen.ecommerce.domains.customer.loyalty.service.LoyaltyRedemptions;
@@ -27,10 +31,61 @@ public class LoyaltyAdminController {
     private final LoyaltyCatalog catalog;
     private final LoyaltyRedemptions redemptions;
     private final LoyaltyAccess access;
+    private final LoyaltyOperations operations;
+    private final LoyaltyReports reports;
 
     @GetMapping("/capabilities")
     public ApiResponse<Set<LoyaltyAccess.Permission>> capabilities() {
         return ApiResponse.success(access.adminCapabilities());
+    }
+
+    @GetMapping("/operations/capabilities")
+    public ApiResponse<Capabilities> operationsCapabilities() {
+        return ApiResponse.success(operations.capabilities());
+    }
+
+    @GetMapping("/operations/redemptions")
+    public ApiResponse<List<Operations>> batchOperations(@RequestParam List<UUID> ids) {
+        return ApiResponse.success(operations.batch(ids));
+    }
+
+    @GetMapping("/operations/assignees")
+    public ApiResponse<List<Assignee>> assignees() {
+        return ApiResponse.success(operations.assignees());
+    }
+
+    @GetMapping("/redemptions/{redemptionId}/operations")
+    public ApiResponse<Operations> operations(@PathVariable UUID redemptionId) {
+        return ApiResponse.success(operations.get(redemptionId));
+    }
+
+    @GetMapping("/redemptions/{redemptionId}/operations/history")
+    public ApiResponse<PagedResponse<Change>> operationsHistory(@PathVariable UUID redemptionId,
+            @RequestParam(defaultValue = "0") int page,@RequestParam(defaultValue = "20") int size) {
+        return ApiResponse.success(operations.history(redemptionId,LoyaltyPages.request(page,size)));
+    }
+
+    @PutMapping("/redemptions/{redemptionId}/operations/assignment")
+    public ApiResponse<Operations> assignment(@PathVariable UUID redemptionId,
+            @RequestHeader(value=KEY,required=false) String key,@Valid @RequestBody AssignmentInput input) {
+        return ApiResponse.success(operations.assign(redemptionId,input,key));
+    }
+
+    @PutMapping("/redemptions/{redemptionId}/operations/preparation")
+    public ApiResponse<Operations> preparation(@PathVariable UUID redemptionId,
+            @RequestHeader(value=KEY,required=false) String key,@Valid @RequestBody PreparationInput input) {
+        return ApiResponse.success(operations.prepare(redemptionId,input,key));
+    }
+
+    @PostMapping("/operations/report-snapshots")
+    public ApiResponse<Snapshot> reportSnapshot(@RequestBody ReportRequest request) {
+        return ApiResponse.success(reports.create(request));
+    }
+
+    @GetMapping("/operations/report-snapshots/{token}/rows")
+    public ApiResponse<PagedResponse<ReportRow>> reportRows(@PathVariable String token,@RequestParam Section section,
+            @RequestParam(defaultValue="0") int page,@RequestParam(defaultValue="20") int size) {
+        return ApiResponse.success(reports.rows(token,section,LoyaltyPages.request(page,size)));
     }
 
     @GetMapping("/programs")
