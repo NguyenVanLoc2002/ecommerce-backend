@@ -1,0 +1,62 @@
+name: F07 exact application supplemental acceptance
+on:
+  push:
+    branches: ['qa/f07-acceptance-supplement-e576']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      APP_CANDIDATE: e576a6bac1fc5bc929b1a5d762284fb4b459c4e8
+      SPRING_PROFILES_ACTIVE: test
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify exact application, only proof test and workflow differ
+        run: |
+          set -euo pipefail
+          git diff --exit-code "$APP_CANDIDATE" HEAD -- src/main pom.xml
+          test "$(git diff --name-only "$APP_CANDIDATE" HEAD | wc -l)" -eq 2
+          git diff --name-only "$APP_CANDIDATE" HEAD | grep -Fx .github/workflows/f07-acceptance-supplement.yml
+          git diff --name-only "$APP_CANDIDATE" HEAD | grep -Fx src/test/java/com/locnguyen/ecommerce/integration/FinanceReportIntegrationTest.java
+          mkdir -p qa-evidence/junit
+          printf 'application_sha=%s\nqa_launcher_sha=%s\n' "$APP_CANDIDATE" "$(git rev-parse HEAD)" > qa-evidence/provenance.txt
+          git diff "$APP_CANDIDATE" HEAD -- src/test/java/com/locnguyen/ecommerce/integration/FinanceReportIntegrationTest.java > qa-evidence/test-only.diff
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+      - name: Real HTTP fixture, query count and wire payload, concurrent writers
+        run: |
+          result=0
+          bash ./mvnw -B -ntp -Dapi.version=1.44 -Dtest=FinanceReportIntegrationTest test > /tmp/f07-supplement.log 2>&1 || result=$?
+          grep -E '^FIN_PERF|^FIN_SNAPSHOT|Tests run:|BUILD (SUCCESS|FAILURE)|^\[ERROR\] (.*\.java:\[|.*Tests run:|.*Assertion)' /tmp/f07-supplement.log | tail -70 || true
+          exit "$result"
+      - name: Safe evidence
+        if: always()
+        run: |
+          mkdir -p qa-evidence/junit
+          grep -E '^FIN_PERF|^FIN_SNAPSHOT|Tests run:|BUILD (SUCCESS|FAILURE)' /tmp/f07-supplement.log > qa-evidence/measurements.log || true
+          python3 - <<'PY'
+          import pathlib,xml.etree.ElementTree as E
+          for p in pathlib.Path('target/surefire-reports').glob('TEST-*.xml'):
+              root=E.parse(p).getroot()
+              for node in root.iter():
+                  for child in list(node):
+                      if child.tag in ('properties','system-out','system-err'): node.remove(child)
+                      elif child.tag in ('error','failure'):
+                          child.text='Redacted; inspect restricted CI.'
+                          child.attrib.pop('message',None)
+              E.ElementTree(root).write(pathlib.Path('qa-evidence/junit')/p.name,encoding='utf-8',xml_declaration=True)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: f07-exact-acceptance-supplement
+          path: qa-evidence/
+          if-no-files-found: error

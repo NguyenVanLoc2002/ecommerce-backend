@@ -79,7 +79,7 @@ class FinanceReportIntegrationTest {
         p.add("app.carrier.config-encryption-key",()->java.util.Base64.getEncoder().encodeToString(new byte[32]));
     }
     @LocalServerPort int port;
-    @Autowired JdbcTemplate jdbc;
+    @SpyBean JdbcTemplate jdbc;
     @Autowired StringRedisTemplate redis;
     @Autowired com.locnguyen.ecommerce.domains.payment.service.impl.FinanceReportCache cache;
     @Autowired ObjectMapper json;
@@ -102,6 +102,7 @@ class FinanceReportIntegrationTest {
     private static final String BASE="/api/v1/admin/finance";
     private static final String PASS="FinanceFixture123!";
     private final HttpClient http=HttpClient.newHttpClient();
+    private int lastResponseBytes;
     private record Actor(String id,String token) {}
     private static final Instant D1=Instant.parse("2025-03-03T16:59:59.999999Z");
     private static final Instant D2=Instant.parse("2025-03-03T17:00:00Z");
@@ -278,13 +279,28 @@ class FinanceReportIntegrationTest {
         for(int attempt=0;attempt<5;attempt++){
             clearReports();
             long begin=System.nanoTime();
+            long beforeQueries=projectionQueries();
             JsonNode report=expect(200,"GET",report("2025-04-01","2025-04-01")+"&method=COD",reportActor,null);
             times.add((System.nanoTime()-begin)/1000000);
+            long summaryQueryCount=projectionQueries()-beforeQueries;
+            int summaryBytes=lastResponseBytes;
+            assertThat(summaryQueryCount).isEqualTo(8);
+            Set<String> activeKeys=redis.keys("locen:{finance-report-v1}:slot:*");
+            assertThat(activeKeys).hasSize(1);
+            Object cached=redis.opsForHash().get(activeKeys.iterator().next(),"payload");
+            assertThat(cached).isInstanceOf(String.class);
+            int snapshotBytes=((String)cached).getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+            assertThat(snapshotBytes).isPositive().isLessThanOrEqualTo(32*1024*1024);
+            long beforePage=projectionQueries();
             // V86 corpus has exactly 1000 known collection/refund/order rows on this day.
             assertThat(new BigDecimal(report.at("/metrics/RECORDED_COLLECTED/knownSubtotal").asText())).isEqualByComparingTo("100000000");
             assertThat(new BigDecimal(report.at("/metrics/RECORDED_REFUNDED/knownSubtotal").asText())).isEqualByComparingTo("10000000");
             JsonNode last=expect(200,"GET",detail(report.path("reportToken").asText(),"NET_RECORDED")+"&size=100&page=19",reportActor,null);
             assertThat(last.path("totalRows").asInt()).isEqualTo(2000);assertThat(last.path("rows").size()).isEqualTo(100);
+            long pageQueryCount=projectionQueries()-beforePage;
+            assertThat(pageQueryCount).isZero();
+            System.out.printf("FIN_PERF_PAYLOAD iteration=%d summaryHTTPBytes=%d pageHTTPBytes=%d snapshotJSONBytes=%d projectionSQLSummary=%d projectionSQLPage=%d%n",
+                    attempt+1,summaryBytes,lastResponseBytes,snapshotBytes,summaryQueryCount,pageQueryCount);
         }
         times.sort(Long::compare);
         System.out.printf("FIN_PERF cardinality=100000 narrowRows=3000 runs=5 p50ms=%d p95ms=%d%n",times.get(2),times.get(4));
@@ -322,6 +338,47 @@ class FinanceReportIntegrationTest {
             """,UUID.randomUUID().toString(),customer,start);
         expect(422,"GET",report("2025-04-01","2025-05-20")+"&method=COD",reportActor,null);
         clearReports();
+    }
+    private long projectionQueries() {
+        return org.mockito.Mockito.mockingDetails(jdbc).getInvocations().stream()
+                .filter(inv->inv.getMethod().getName().equals("query") && inv.getLocation().toString().contains("FinanceReportRepository."))
+                .count();
+    }
+    @Test @org.junit.jupiter.api.Order(3) void tokenPagingDuringIndependentActualPaymentRefundCancellation() throws Exception {
+        clearReports();
+        Actor root=actor("SUPER_ADMIN"), reader=actor("ADMIN");
+        grant(root,reader,"ALLOW",200);
+        Instant now=Instant.parse("2025-06-25T03:00:00Z");
+        doReturn(now).when(clock).now();
+        Order a=checkout("100000",PaymentMethod.COD),b=checkout("200000",PaymentMethod.COD);
+        deliverAndCollect(a);deliverAndCollect(b);
+        Order unpaid=checkout("300000",PaymentMethod.COD),cancel=checkout("400000",PaymentMethod.COD);
+        JsonNode first=expect(200,"GET",report("2025-06-25","2025-06-25")+"&method=COD",reader,null);
+        amount(first,"NET_RECORDED","300000");amount(first,"OUTSTANDING","700000");
+        String token=first.path("reportToken").asText();
+        JsonNode p0=expect(200,"GET",detail(token,"NET_RECORDED")+"&size=1&page=0",reader,null);
+        java.util.concurrent.ExecutorService pool=java.util.concurrent.Executors.newFixedThreadPool(4);
+        java.util.concurrent.CountDownLatch begin=new java.util.concurrent.CountDownLatch(1);
+        try {
+            var pay=pool.submit(()->{begin.await();deliverAndCollect(unpaid);return true;});
+            var refund=pool.submit(()->{begin.await();var row=payments.findByOrderId(a.getId()).orElseThrow();
+                var rr=refundService.initiateRefund(row.getId(),new RefundRequest(new BigDecimal("100000"),"FIN synthetic concurrent refund",null));
+                refundService.completeRefund(rr.refundCode(),"FIN-CONCURRENT-"+UUID.randomUUID()); return true;});
+            var cancellation=pool.submit(()->{begin.await();orderService.cancelOrder(cancel.getId());return true;});
+            var page=pool.submit(()->{begin.await();return expect(200,"GET",detail(token,"NET_RECORDED")+"&size=1&page=1",reader,null);});
+            begin.countDown();
+            assertThat(pay.get(30,java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            assertThat(refund.get(30,java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            assertThat(cancellation.get(30,java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            JsonNode p1=page.get(30,java.util.concurrent.TimeUnit.SECONDS);
+            assertThat(p1.path("totalRows").asInt()).isEqualTo(2);
+            assertThat(p1.at("/metric/value").asText()).isEqualTo("300000.00");
+            assertThat(p0.at("/rows/0/id").asText()).isNotEqualTo(p1.at("/rows/0/id").asText());
+            JsonNode second=expect(200,"GET",report("2025-06-25","2025-06-25")+"&method=COD",reader,null);
+            amount(second,"RECORDED_COLLECTED","600000");amount(second,"RECORDED_REFUNDED","100000");amount(second,"NET_RECORDED","500000");
+            amount(second,"ORDER_GROSS","1000000");amount(second,"CANCELLED_VALUE","400000");amount(second,"OUTSTANDING","0");
+            System.out.println("FIN_SNAPSHOT_CONCURRENT actualPayment=true actualRefund=true actualCancellation=true oldNet=300000 oldRows=2 freshNet=500000 freshOutstanding=0");
+        }finally{pool.shutdownNow();clearReports();}
     }
     private Order checkout(String amount,PaymentMethod method) {
         String s=UUID.randomUUID().toString();
@@ -367,6 +424,7 @@ class FinanceReportIntegrationTest {
         if(actor!=null)b.header("Authorization","Bearer "+actor.token());
         var response=http.send(b.method(method,payload==null?HttpRequest.BodyPublishers.noBody():HttpRequest.BodyPublishers.ofString(json.writeValueAsString(payload))).build(),HttpResponse.BodyHandlers.ofString());
         // Do not print request URLs or bodies containing opaque tokens or fixture credentials.
+        lastResponseBytes=response.body().getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
         assertThat(response.statusCode()).as("finance HTTP %s",method).isEqualTo(status);
         return json.readTree(response.body()).path("data");
     }
