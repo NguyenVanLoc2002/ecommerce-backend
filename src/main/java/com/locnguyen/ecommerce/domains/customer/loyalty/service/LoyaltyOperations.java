@@ -11,6 +11,7 @@ import com.locnguyen.ecommerce.domains.customer.loyalty.repository.LoyaltyRedemp
 import com.locnguyen.ecommerce.domains.customer.repository.CustomerRepository;
 import com.locnguyen.ecommerce.domains.customer.repository.MembershipLedgerRepository;
 import com.locnguyen.ecommerce.domains.user.permission.service.EffectivePermissions;
+import com.locnguyen.ecommerce.domains.user.enums.RoleName;
 import com.locnguyen.ecommerce.domains.user.service.ActiveActorLookup.Actor;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -45,7 +46,7 @@ public class LoyaltyOperations {
 
     @Transactional(readOnly=true,isolation=Isolation.READ_COMMITTED)
     public Capabilities capabilities() {
-        Actor actor=access.require(LoyaltyAccess.Permission.READ);
+        Actor actor=requireCurrentRead();
         return capabilities(actor,eligibleIds());
     }
 
@@ -53,7 +54,7 @@ public class LoyaltyOperations {
     public List<Operations> batch(List<UUID> ids) {
         if(ids==null||ids.isEmpty()||ids.size()>100||Set.copyOf(ids).size()!=ids.size())
             throw new AppException(ErrorCode.BAD_REQUEST,"Select 1 to 100 distinct redemptions");
-        Actor actor=access.require(LoyaltyAccess.Permission.READ);
+        Actor actor=requireCurrentRead();
         Set<UUID> eligible=eligibleIds();
         Capabilities caps=capabilities(actor,eligible);
         var rows=operations.current(ids);
@@ -68,14 +69,14 @@ public class LoyaltyOperations {
 
     @Transactional(readOnly=true,isolation=Isolation.READ_COMMITTED)
     public List<Assignee> assignees() {
-        Actor actor=access.require(LoyaltyAccess.Permission.READ);
+        Actor actor=requireCurrentRead();
         if(!manager(actor)||!permissions.hasCurrentGlobalPermission(actor.id(),ASSIGNMENT)) deny();
         return operations.eligible(groupedIds());
     }
 
     @Transactional(readOnly=true,isolation=Isolation.READ_COMMITTED)
     public PagedResponse<Change> history(UUID id,Pageable page) {
-        access.require(LoyaltyAccess.Permission.READ);
+        requireCurrentRead();
         operations.current(id).orElseThrow(()->new AppException(ErrorCode.NOT_FOUND));
         return PagedResponse.of(operations.history(id,page));
     }
@@ -90,14 +91,14 @@ public class LoyaltyOperations {
 
     private Operations command(UUID id,boolean assignment,long revision,UUID target,Preparation preparation,
             String reason,Object payload,String key) {
-        UUID initiatingActor=access.require(LoyaltyAccess.Permission.READ).id();
+        UUID initiatingActor=requireCurrentRead().id();
         AtomicReference<Authorized> context=new AtomicReference<>();
         return commands.runAuthorized(initiatingActor,assignment?"LOY_OP_ASSIGN":"LOY_OP_PREP",key,
                 List.of(id,payload),Operations.class,()->{
                     // Serialize privilege changes under the existing staff control-plane lock;
                     // retain existing command -> account -> redemption lock order.
                     permissions.lockStaffWrites();
-                    Actor actor=access.require(LoyaltyAccess.Permission.READ);
+                    Actor actor=requireCurrentRead();
                     if(!initiatingActor.equals(actor.id())) deny();
                     Set<UUID> eligible=eligibleIds();
                     Capabilities caps=capabilities(actor,eligible);
@@ -177,7 +178,7 @@ public class LoyaltyOperations {
     }
 
     public UUID requireReport() {
-        Actor actor=access.require(LoyaltyAccess.Permission.READ);
+        Actor actor=requireCurrentRead();
         if(!manager(actor)||!permissions.hasCurrentGlobalPermission(actor.id(),REPORT)) deny();
         return actor.id();
     }
@@ -190,6 +191,18 @@ public class LoyaltyOperations {
 
     private Set<UUID> eligibleIds() {
         return operations.eligible(groupedIds()).stream().map(Assignee::id).collect(Collectors.toUnmodifiableSet());
+    }
+
+    // Current JDBC-policy roles must agree with the signed and base-authorized actor.
+    // In particular, avoid a persistence-context role cached before a staff-write lock.
+    private Actor requireCurrentRead() {
+        Actor session=access.require(LoyaltyAccess.Permission.READ);
+        var account=permissions.activeAccount(session.id()).orElseThrow(()->new AppException(ErrorCode.FORBIDDEN));
+        Set<String> actual=account.roles().stream().map(RoleName::name)
+                .filter(session.roles()::contains).collect(Collectors.toUnmodifiableSet());
+        Actor current=new Actor(session.id(),actual);
+        if(!manager(current)&&(!actual.contains("STAFF")||!groupedIds().contains(current.id()))) deny();
+        return current;
     }
 
     private static boolean manager(Actor actor) {

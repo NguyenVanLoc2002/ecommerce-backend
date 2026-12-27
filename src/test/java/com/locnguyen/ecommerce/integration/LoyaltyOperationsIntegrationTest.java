@@ -245,7 +245,7 @@ class LoyaltyOperationsIntegrationTest {
         assertThat(count("SELECT COUNT(*) FROM loyalty_redemption_events WHERE redemption_id=? AND operations_assignment_known IS NULL",LEGACY_REDEMPTION)).isEqualTo(1);
     }
 
-    @Test void reportSnapshotSignedLedgerDistinctStreamsOwnershipLimitsRevocationAndUtcHistory() {
+    @Test void reportSnapshotSignedLedgerDistinctStreamsOwnershipLimitsRevocationAndUtcHistory() throws Exception {
         Actor root=actor(RoleName.SUPER_ADMIN),manager=actor(RoleName.ADMIN),other=actor(RoleName.ADMIN);
         Actor staff=grouped(SUPPORT);
         grant(root,manager,REPORT,"ALLOW",HttpStatus.OK);grant(root,manager,ASSIGN,"ALLOW",HttpStatus.OK);
@@ -300,6 +300,12 @@ class LoyaltyOperationsIntegrationTest {
         expect(call(HttpMethod.GET,OPS+"/report-snapshots/"+second.path("token").asText()+"/rows?section=LEDGER",
                 manager.token(),null,null),HttpStatus.FORBIDDEN,"FORBIDDEN");
         redis.delete(findSlot(second.path("token").asText()));
+        grant(root,manager,REPORT,"ALLOW",HttpStatus.OK);
+        var simultaneous=race(()->call(HttpMethod.POST,OPS+"/report-snapshots",manager.token(),null,filter),
+                ()->call(HttpMethod.POST,OPS+"/report-snapshots",manager.token(),null,filter));
+        assertThat(simultaneous.stream().map(ResponseEntity::getStatusCode)).containsExactly(HttpStatus.OK,HttpStatus.OK);
+        expect(call(HttpMethod.POST,OPS+"/report-snapshots",manager.token(),null,filter),HttpStatus.UNPROCESSABLE_ENTITY,"VALIDATION_ERROR");
+        for(var response:simultaneous) redis.delete(findSlot(response.getBody().path("data").path("token").asText()));
     }
 
     @Test void independentVietnamDayBoundariesAndLegacyWorkloadUnknown() {

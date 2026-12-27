@@ -40,7 +40,6 @@ public class LoyaltyReportCache {
                 if not owner then
                     if available==0 then available=i end
                 elseif owner==ARGV[1] then
-                    if redis.call('HGET',key,'state')=='BUILDING' then return -1 end
                     count=count+1
                 end
             end
