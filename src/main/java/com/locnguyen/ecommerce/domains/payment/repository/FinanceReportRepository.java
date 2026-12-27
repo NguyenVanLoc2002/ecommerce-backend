@@ -56,6 +56,9 @@ public class FinanceReportRepository {
             AND EXISTS (SELECT 1 FROM payment_transactions t WHERE t.payment_id=p.id
               AND t.status='REFUNDED' AND t.reference_type='REFUND' AND t.reference_id=r.refund_code
               AND t.amount=r.amount AND t.method=p.method)
+            AND NOT EXISTS (SELECT 1 FROM payment_transactions t WHERE t.payment_id=p.id
+              AND t.status='REFUNDED' AND t.reference_type='REFUND' AND t.reference_id=r.refund_code
+              AND NOT (t.amount <=> r.amount AND t.method <=> p.method))
             """;
     public List<Row> rows(Filter f) {
         List<Row> all = new ArrayList<>();

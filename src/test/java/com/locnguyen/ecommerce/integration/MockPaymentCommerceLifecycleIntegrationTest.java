@@ -1892,6 +1892,15 @@ class MockPaymentCommerceLifecycleIntegrationTest {
         paymentRefundService.submitCodReturnRefundEvidence(order.getId(), returned.id(), "receipt-" + order.getId(), "maker");
         paymentRefundService.confirmCodReturnRefund(order.getId(), returned.id(), "checker");
         paymentRefundService.confirmCodReturnRefund(order.getId(), returned.id(), "checker");
+        // The real Return writer shares finalizeRefund; its replay still produces one canonical projection.
+        var canonical=paymentRefundRepository.findByReturnId(returned.id()).orElseThrow();
+        var day=canonical.getCompletionRecordedAtUtc().atZone(ZoneId.of("Asia/Ho_Chi_Minh")).toLocalDate();
+        var reportFilter=com.locnguyen.ecommerce.domains.payment.service.impl.FinanceReportProjection.filter(day,day,
+                com.locnguyen.ecommerce.domains.payment.dto.FinanceReportModels.Method.COD,day);
+        var refundKey=com.locnguyen.ecommerce.domains.payment.dto.FinanceReportModels.MetricKey.RECORDED_REFUNDED;
+        assertThat(financeReader.read(reportFilter).rows()).filteredOn(row->canonical.getId().toString().equals(row.id()))
+                .singleElement().satisfies(row->assertThat(row.amounts().get(refundKey)).isEqualByComparingTo(verified.amount()));
+
         var member = customerRepository.findById(fixture.customer().getId()).orElseThrow();
         assertThat(member.getQualifyingPoints()).isEqualTo(10);
         assertThat(member.getLoyaltyPoints()).isEqualTo(10);

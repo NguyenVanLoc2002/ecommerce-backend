@@ -371,6 +371,12 @@ class IndependentRefundCaseIntegrationTest {
         assertThatThrownBy(()->jdbc.update("UPDATE payment_refunds SET status='COMPLETED' WHERE id=?",unknown.path("refundId").asText()))
                 .isInstanceOf(org.springframework.dao.DataAccessException.class);
         assertThat(jdbc.queryForObject("SELECT status FROM payment_refunds WHERE id=?",String.class,unknown.path("refundId").asText())).isEqualTo("PROCESSING");
+        // An actual UNKNOWN case owns only a PROCESSING hold, not a recorded refund.
+        var reportDay=java.time.LocalDate.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh"));
+        var reportFilter=com.locnguyen.ecommerce.domains.payment.service.impl.FinanceReportProjection.filter(reportDay,reportDay,
+                com.locnguyen.ecommerce.domains.payment.dto.FinanceReportModels.Method.ALL,reportDay);
+        assertThat(financeReader.read(reportFilter).rows()).noneMatch(row->unknown.path("refundId").asText().equals(row.id()));
+
         assertThatThrownBy(()->jdbc.update("UPDATE independent_refund_control SET enabled=FALSE WHERE id=1"))
                 .isInstanceOf(org.springframework.dao.DataAccessException.class);
         Map<String,Object> release=command(unknown);
