@@ -80,6 +80,10 @@ public class EffectivePermissions {
                 "shipment.exceptions.close").contains(code);
     }
 
+    public static boolean isFinancePermission(String code) {
+        return "finance.read".equals(code);
+    }
+
     public static boolean isIndependentRefundPermission(String code) {
         return Set.of("payment.refund.cases.read", "payment.refund.cases.request", "payment.refund.cases.approve",
                 "payment.refund.cases.execute", "payment.refund.cases.verify").contains(code);
@@ -114,7 +118,7 @@ public class EffectivePermissions {
     }
 
     public boolean canUseScope(Set<RoleName> roles, Scope scope, Definition definition) {
-        if (isIndependentRefundPermission(definition.code())) {
+        if (isIndependentRefundPermission(definition.code()) || isFinancePermission(definition.code())) {
             return Scope.GLOBAL.equals(scope) && !roles.contains(RoleName.CUSTOMER)
                     && (roles.contains(RoleName.ADMIN) || roles.contains(RoleName.SUPER_ADMIN));
         }
@@ -181,7 +185,8 @@ public class EffectivePermissions {
                 // This permission is intentionally not delegable through the STAFF role,
                 // even if malformed data or an old writer inserts a role-wide grant.
                 .filter(role -> !"shipping.policy.read".equals(definition.code()) || role != RoleName.STAFF)
-                .filter(role -> !isShipmentExceptionPermission(definition.code()) && !isIndependentRefundPermission(definition.code()))
+                .filter(role -> !isShipmentExceptionPermission(definition.code()) && !isIndependentRefundPermission(definition.code())
+                        && !isFinancePermission(definition.code()))
                 .sorted().toList();
         Effect effect = override == null ? null : override.effect();
         boolean eligible = canUseScope(account.roles(), scope, definition);
@@ -218,6 +223,9 @@ public class EffectivePermissions {
     }
 
     public void setRoleGrant(RoleName role, String code, boolean granted) {
+        if (granted && isFinancePermission(code)) {
+            throw new AppException(ErrorCode.FORBIDDEN, "Finance permission is per-account only");
+        }
         if (granted && (isShipmentExceptionPermission(code) || isIndependentRefundPermission(code))) {
             throw new AppException(ErrorCode.FORBIDDEN, "Shipment exception permissions are per-account only");
         }

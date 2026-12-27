@@ -141,6 +141,7 @@ class IndependentRefundCaseIntegrationTest {
     @Autowired OrderService orderService;
     @Autowired PaymentService paymentService;
     @Autowired InvoiceService invoiceService;
+    @Autowired com.locnguyen.ecommerce.domains.payment.service.impl.FinanceReportReader financeReader;
     private final HttpClient http=HttpClient.newHttpClient();
     private Actor root,maker,checker,executor,verifier;
 
@@ -370,6 +371,12 @@ class IndependentRefundCaseIntegrationTest {
         assertThatThrownBy(()->jdbc.update("UPDATE payment_refunds SET status='COMPLETED' WHERE id=?",unknown.path("refundId").asText()))
                 .isInstanceOf(org.springframework.dao.DataAccessException.class);
         assertThat(jdbc.queryForObject("SELECT status FROM payment_refunds WHERE id=?",String.class,unknown.path("refundId").asText())).isEqualTo("PROCESSING");
+        // An actual UNKNOWN case owns only a PROCESSING hold, not a recorded refund.
+        var reportDay=java.time.LocalDate.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh"));
+        var reportFilter=com.locnguyen.ecommerce.domains.payment.service.impl.FinanceReportProjection.filter(reportDay,reportDay,
+                com.locnguyen.ecommerce.domains.payment.dto.FinanceReportModels.Method.ALL,reportDay);
+        assertThat(financeReader.read(reportFilter).rows()).noneMatch(row->unknown.path("refundId").asText().equals(row.id()));
+
         assertThatThrownBy(()->jdbc.update("UPDATE independent_refund_control SET enabled=FALSE WHERE id=1"))
                 .isInstanceOf(org.springframework.dao.DataAccessException.class);
         Map<String,Object> release=command(unknown);
@@ -570,6 +577,18 @@ class IndependentRefundCaseIntegrationTest {
         assertThat(customers.findById(customer.getId()).orElseThrow().getQualifyingPoints()).isZero();
         assertThat(orders.findById(order.getId()).orElseThrow().getMembershipSnapshot().isNeedsReconciliation()).isFalse();
         assertThat(refundEvents(p)).isEqualTo(2);
+        var financeDate=java.time.LocalDate.of(2026,12,26);
+        var filter=com.locnguyen.ecommerce.domains.payment.service.impl.FinanceReportProjection.filter(financeDate,financeDate,
+                com.locnguyen.ecommerce.domains.payment.dto.FinanceReportModels.Method.ALL,financeDate);
+        var financeRows=financeReader.read(filter).rows().stream()
+                .filter(row->p.getPaymentCode().equals(row.paymentCode()) && row.kind()!=com.locnguyen.ecommerce.domains.payment.dto.FinanceReportModels.Kind.ORDER).toList();
+        var collectedKey=com.locnguyen.ecommerce.domains.payment.dto.FinanceReportModels.MetricKey.RECORDED_COLLECTED;
+        var refundKey=com.locnguyen.ecommerce.domains.payment.dto.FinanceReportModels.MetricKey.RECORDED_REFUNDED;
+        assertThat(financeRows).filteredOn(row->row.amounts().containsKey(collectedKey)).hasSize(1);
+        assertThat(financeRows).filteredOn(row->row.amounts().containsKey(refundKey)).hasSize(2);
+        assertThat(financeRows.stream().filter(row->row.amounts().containsKey(refundKey))
+                .map(row->row.amounts().get(refundKey)).reduce(BigDecimal.ZERO,BigDecimal::add)).isEqualByComparingTo(p.getAmount());
+
         assertThat(jdbc.queryForList("SELECT source_type FROM customer_membership_ledger WHERE order_id=?",orderId))
                 .extracting(row->row.get("source_type")).contains("ORDER_COMPLETED","RECONCILIATION_REQUIRED","REFUND_SETTLED");
         assertThat(jdbc.queryForList("SELECT id,on_hand,reserved FROM inventories WHERE id=?",inventoryId)).isEqualTo(stock);

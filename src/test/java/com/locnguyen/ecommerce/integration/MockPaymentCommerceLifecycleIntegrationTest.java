@@ -209,6 +209,7 @@ class MockPaymentCommerceLifecycleIntegrationTest {
     @LocalServerPort private int serverPort;
     @Autowired private FreeShippingPolicyService freeShippingPolicy;
     @Autowired private JwtTokenProvider tokenProvider;
+    @Autowired private com.locnguyen.ecommerce.domains.payment.service.impl.FinanceReportReader financeReader;
     @Autowired private JdbcClient jdbc;
     @Autowired private DataSource dataSource;
     @Autowired private CustomerRepository customerRepository;
@@ -1891,6 +1892,15 @@ class MockPaymentCommerceLifecycleIntegrationTest {
         paymentRefundService.submitCodReturnRefundEvidence(order.getId(), returned.id(), "receipt-" + order.getId(), "maker");
         paymentRefundService.confirmCodReturnRefund(order.getId(), returned.id(), "checker");
         paymentRefundService.confirmCodReturnRefund(order.getId(), returned.id(), "checker");
+        // The real Return writer shares finalizeRefund; its replay still produces one canonical projection.
+        var canonical=paymentRefundRepository.findByReturnId(returned.id()).orElseThrow();
+        var day=canonical.getCompletionRecordedAtUtc().atZone(ZoneId.of("Asia/Ho_Chi_Minh")).toLocalDate();
+        var reportFilter=com.locnguyen.ecommerce.domains.payment.service.impl.FinanceReportProjection.filter(day,day,
+                com.locnguyen.ecommerce.domains.payment.dto.FinanceReportModels.Method.COD,day);
+        var refundKey=com.locnguyen.ecommerce.domains.payment.dto.FinanceReportModels.MetricKey.RECORDED_REFUNDED;
+        assertThat(financeReader.read(reportFilter).rows()).filteredOn(row->canonical.getId().toString().equals(row.id()))
+                .singleElement().satisfies(row->assertThat(row.amounts().get(refundKey)).isEqualByComparingTo(verified.amount()));
+
         var member = customerRepository.findById(fixture.customer().getId()).orElseThrow();
         assertThat(member.getQualifyingPoints()).isEqualTo(10);
         assertThat(member.getLoyaltyPoints()).isEqualTo(10);
@@ -2810,6 +2820,15 @@ class MockPaymentCommerceLifecycleIntegrationTest {
         paymentService.processCallback(callback);
         var canonicalLate = paymentRepository.findByOrderId(order.getId()).orElseThrow();
         assertCanonical("payments","collection",canonicalLate.getId(),FIN_MIDNIGHT.plusNanos(1_000),RecordedEventSource.PAYMENT_CALLBACK_V1);
+        var lateDate=FIN_MIDNIGHT.atZone(ZoneId.of("Asia/Ho_Chi_Minh")).toLocalDate();
+        var finFilter=com.locnguyen.ecommerce.domains.payment.service.impl.FinanceReportProjection.filter(lateDate,lateDate,
+                com.locnguyen.ecommerce.domains.payment.dto.FinanceReportModels.Method.ONLINE,lateDate);
+        var key=com.locnguyen.ecommerce.domains.payment.dto.FinanceReportModels.MetricKey.RECORDED_COLLECTED;
+        var reported=financeReader.read(finFilter).rows().stream().filter(row->row.kind()==com.locnguyen.ecommerce.domains.payment.dto.FinanceReportModels.Kind.COLLECTION
+                &&canonicalLate.getId().toString().equals(row.id())).toList();
+        assertThat(reported).hasSize(1);
+        assertThat(reported.get(0).amounts().get(key)).isEqualByComparingTo(canonicalLate.getAmount());
+
 
         entityManager.clear();
         assertThat(orderService.getOrderById(order.getId(), fixture.customer()).getStatus())
