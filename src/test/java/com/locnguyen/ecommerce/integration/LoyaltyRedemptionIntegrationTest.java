@@ -353,6 +353,19 @@ class LoyaltyRedemptionIntegrationTest {
         String support = staff(SUPPORT_ACTOR);
         String warehouse = staff(WAREHOUSE_ACTOR);
         Account account = customer(120, 600, 0, "79");
+        String capabilities = ADMIN + "/capabilities";
+        assertThat(capabilities(support)).containsExactlyInAnyOrder("READ", "HISTORY", "CANCEL");
+        assertThat(capabilities(warehouse)).containsExactlyInAnyOrder("READ", "HANDOVER");
+        assertThat(capabilities(admin)).containsExactlyInAnyOrder(
+                "READ", "HISTORY", "CATALOG", "PUBLISH", "HANDOVER", "CANCEL", "RESOLVE", "ADJUST");
+        assertThat(capabilities(superAdmin)).containsExactlyInAnyOrder(
+                "READ", "HISTORY", "CATALOG", "PUBLISH", "HANDOVER", "CANCEL", "RESOLVE", "APPROVE", "ADJUST");
+        expect(call(HttpMethod.GET, capabilities, actor(RoleName.STAFF), null, null),
+                HttpStatus.FORBIDDEN, "FORBIDDEN");
+        assertThat(call(HttpMethod.GET, capabilities, account.token(), null, null).getStatusCode())
+                .isEqualTo(HttpStatus.FORBIDDEN);
+        expect(call(HttpMethod.GET, capabilities, null, null, null),
+                HttpStatus.UNAUTHORIZED, "UNAUTHORIZED");
         Gift gift = gift(admin, 2, 2);
         String id = data(redeem(account, gift, key()), HttpStatus.CREATED).path("redemptionId").asText();
         expect(action(support, id, "BEGIN_HANDOVER", null, false), HttpStatus.FORBIDDEN, "FORBIDDEN");
@@ -384,6 +397,17 @@ class LoyaltyRedemptionIntegrationTest {
         assertThat(entry.path("type").asText()).isEqualTo("MANUAL_ADJUSTMENT");
         assertThat(entry.path("tierBefore").asText()).isEqualTo("SILVER");
         assertThat(entry.path("tierAfter").asText()).isEqualTo("BRONZE");
+
+        // The configured support UUID alone does not grant access after its role is revoked.
+        jdbc.update("DELETE FROM user_roles WHERE user_id = ?", SUPPORT_ACTOR.toString());
+        assertThat(call(HttpMethod.GET, capabilities, support, null, null).getStatusCode().is4xxClientError())
+                .isTrue();
+    }
+
+    private List<String> capabilities(String token) {
+        JsonNode response = data(call(HttpMethod.GET, ADMIN + "/capabilities", token, null, null), HttpStatus.OK);
+        assertThat(response.isArray()).isTrue();
+        return java.util.stream.StreamSupport.stream(response.spliterator(), false).map(JsonNode::asText).toList();
     }
 
     @Test
